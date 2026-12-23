@@ -120,9 +120,10 @@ theorem runRounds_sat {p : Problem} {limits : Limits} {es : List Engine} {round 
 theorem solve_unsat {p : Problem} {limits : Limits} (h : solve p limits = .unsat) :
     smt_satisfiability p.toSmt false := by
   unfold solve at h
+  dsimp only at h
   split at h
   · next hp =>
-    exact unsat_of_den hp
+    split at h <;> exact unsat_of_den hp
       (runRounds_unsat hp (fun e he => engines_sound e (List.mem_filter.1 he).1) h)
   · simp at h
 
@@ -130,8 +131,9 @@ theorem solve_unsat {p : Problem} {limits : Limits} (h : solve p limits = .unsat
 theorem solve_sat {p : Problem} {limits : Limits} {m : Model} (h : solve p limits = .sat m) :
     smt_satisfiability p.toSmt true := by
   unfold solve at h
+  dsimp only at h
   split at h
-  · next hp => exact sat_of_holds hp (runRounds_sat h)
+  · next hp => split at h <;> exact sat_of_holds hp (runRounds_sat h)
   · simp at h
 
 end Eremos

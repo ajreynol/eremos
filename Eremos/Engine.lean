@@ -22,7 +22,7 @@ deriving Inhabited
 /-- How much work an engine may do. The unit is the engine's own, but the answer
 must depend on nothing else, such as the time taken. -/
 structure Limits where
-  steps : Nat := 100000000
+  steps : Nat := 10000000000
   /-- The name of the only engine to use, if not all of them. -/
   engine : Option String := none
 
@@ -30,6 +30,8 @@ structure Engine where
   name : String
   /-- How many steps to do in the first round (`solve`). -/
   first : Nat
+  /-- Whether there is any use in running it on a problem. -/
+  handles : Problem → Bool := fun _ => true
   /-- The problem is well-formed. -/
   run : Problem → Limits → Result
 

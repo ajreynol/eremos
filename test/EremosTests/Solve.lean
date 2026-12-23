@@ -102,6 +102,10 @@ def word (n : Nat) : Node := ⟨.word 64 n, []⟩
 -- A limit on the steps gives `unknown`, not a wrong answer.
 #guard solve { nodes := #[p, x, y, ⟨.le, [1, 2]⟩, ⟨.eq, [0, 3]⟩], asserts := #[4] } { steps := 0 } matches .unknown _
 
+-- An engine that cannot do anything for a problem says so.
+#guard Repair.engine.handles { nodes := #[x, y, ⟨.le, [0, 1]⟩], asserts := #[2] }
+#guard !Repair.engine.handles { nodes := #[⟨.const "a" (.declared 0), []⟩] }
+
 /-- An engine's model is checked, not believed. -/
 def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .sat {} }
 

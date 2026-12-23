@@ -131,7 +131,9 @@ Mathlib.
 
 Engines run in rounds. In the first, each gets a share of steps that takes it well under
 a second on most files. In each later one it starts again with eight times as many. Steps
-count work and not time, so an answer does not depend on the machine.
+count work and not time, so an answer does not depend on the machine. If only one engine
+[handles](../Eremos/Engine.lean) a problem, it gets all steps at once: starting again took about
+half of the time on large files with quantifiers.
 
 ### Theories are added, not built in
 
@@ -421,18 +423,18 @@ Without functions the closure stays off. Turning it on for all products lost 2 o
 QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.
 
 **The sample of the target.** In 5 seconds, Eremos and cvc5 refute the same 82 of the 96 files.
-Of 120 other random files, drawn after all of these changes, Eremos refutes 96 and cvc5 101. One
-of the 96 is not refuted by cvc5.
+Of 120 other random files, Eremos refutes 103 and cvc5 101. Two of these are refuted only by cvc5,
+and four only by Eremos.
 
 **Still to do:**
 
 1. **Cheaper rounds.** The large files need few conflicts, but up to 90 rounds of instances. Each
    round propagates everything from the start and matches all patterns again. That takes about
-   0.05 seconds for 80,000 nodes. Of the six new files that only cvc5 refutes, five are large.
+   0.05 seconds for 80,000 nodes.
 2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 3. **Models with datatypes,** which `sat` needs.
-4. **Shifts by terms.** The sixth of those files is about `((1 << n) - 1) << o` at width 64. No
-   cover says anything about such a shift until `n` and `o` have values.
+4. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover
+   says anything about such a shift until `n` and `o` have values.
 
 ## Measuring success
 

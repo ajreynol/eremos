@@ -44,9 +44,12 @@ def runRounds (p : Problem) (limits : Limits) (es : List Engine) (round : Nat) :
       | rest => runRounds p limits rest (round + 1) more
     | result => result
 
+/-- The rounds are there for the engines to take turns. One alone gets all the steps at once. -/
 def solve (p : Problem) (limits : Limits := {}) : Result :=
   let chosen := engines.filter fun e => limits.engine.all (· == e.name)
-  if p.wellFormed then runRounds p limits chosen 0 10
+  let able := chosen.filter (·.handles p)
+  if p.wellFormed then
+    if able.length ≤ 1 then runRounds p limits chosen 0 0 else runRounds p limits chosen 0 10
   else .unknown "the problem is not well-formed"
 
 end Eremos

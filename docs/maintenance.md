@@ -29,6 +29,7 @@ not mention is free to change**, including the architecture.
    answer needs a proof, and that part must be a total function.
    Its steps must count all of its work, because engines share time by steps. Choose
    `first`, its steps in the first round, so that they take well under a second.
+   If it can do nothing for some problems, say so in `handles`.
 2. Add it to `engines` in [`Eremos/Solve.lean`](../Eremos/Solve.lean). The option
    `--engine NAME` runs it alone.
 3. Prove `Engine.Sound` for it under `verification/EremosProofs/`, and use the
