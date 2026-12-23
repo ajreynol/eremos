@@ -13,7 +13,7 @@ name to a node, so sharing in the input is kept.
 `Problem` it is given. That this is the problem in the input is up to the code
 below, which is tested and not proven.
 
-Operators that `Node` does not have are expressed through the ones it has:
+Operators that `Op` does not have are expressed through the ones it has:
 `a < b` becomes `¬ (b ≤ a)`, for example. An operator or a sort that Eremos does
 not know is `Failure.unsupported`, which leads to the answer `unknown`.
 -/
@@ -55,37 +55,42 @@ def unsupported (message : String) : ReadM α := throw (.unsupported message)
 
 /-! ## Building nodes -/
 
-/-- The index of a node, which is added if it is new. `op` names the operator in
-an error message. -/
-def mk (n : Node) (op : String) : ReadM Nat := do
+/-- The index of a node, which is added if it is new. `name` is for an error message. -/
+def mk (op : Op) (args : List Nat) (name : String) : ReadM Nat := do
   let b ← get
-  if let some i := b.index[n]? then return i
-  match n.sort (b.sorts[·]?) with
-  | none => malformed s!"the arguments of {op} have the wrong sorts"
+  if let some i := b.index[(⟨op, args⟩ : Node)]? then return i
+  match (args.mapM (b.sorts[·]?)).bind op.sort with
+  | none => malformed s!"the arguments of {name} have the wrong sorts"
   | some s =>
     modifyGet fun b =>
       let i := b.nodes.size
-      (i, { b with nodes := b.nodes.push n, sorts := b.sorts.push s, index := b.index.insert n i })
+      (i, { b with
+        nodes := b.nodes.push ⟨op, args⟩, sorts := b.sorts.push s
+        index := b.index.insert ⟨op, args⟩ i })
 
-def mkInt (n : Int) : ReadM Nat := mk (.int n) "a numeral"
-def mkNot (a : Nat) (op : String) : ReadM Nat := mk (.not a) op
+def mkInt (n : Int) : ReadM Nat := mk (.int n) [] "a numeral"
+def mkNot (a : Nat) (name : String) : ReadM Nat := mk .not [a] name
+
+/-- The integer that a node is, if it is a literal. -/
+def literal? (a : Nat) : ReadM (Option Int) := do
+  match (← get).nodes[a]? with
+  | some ⟨.int n, _⟩ => return some n
+  | _ => return none
 
 /-- SMT-LIB has no negative literals, so `(- 5)` is read as one. -/
 def mkNeg (a : Nat) : ReadM Nat := do
-  if let some (.int n) := (← get).nodes[a]? then mkInt (-n)
-  else mk (.mul (← mkInt (-1)) a) "-"
+  if let some n ← literal? a then mkInt (-n) else mk .mul [← mkInt (-1), a] "-"
 
-def mkSub (a b : Nat) : ReadM Nat := do mk (.add a (← mkNeg b)) "-"
+def mkSub (a b : Nat) : ReadM Nat := do mk .add [a, ← mkNeg b] "-"
 
-def mkLt (a b : Nat) (op : String) : ReadM Nat := do mkNot (← mk (.le b a) op) op
+def mkLt (a b : Nat) (name : String) : ReadM Nat := do mkNot (← mk .le [b, a] name) name
 
 /-- `div` and `mod` by a literal other than `0`. Division by `0` has whatever
-value the model gives it, and `Node` has no operator for that. -/
-def mkDivMod (node : Nat → Int → Node) (op : String) (a b : Nat) : ReadM Nat := do
-  match (← get).nodes[b]? with
-  | some (.int k) =>
-    if k = 0 then unsupported s!"{op} by 0" else mk (node a k) op
-  | _ => unsupported s!"{op} by a term that is not a literal"
+value the model gives it, and there is no operator for that yet. -/
+def mkDivMod (op : Int → Op) (name : String) (a b : Nat) : ReadM Nat := do
+  match ← literal? b with
+  | some k => if k = 0 then unsupported s!"{name} by 0" else mk (op k) [a] name
+  | none => unsupported s!"{name} by a term that is not a literal"
 
 /-- Combine terms from the left: `f (f a b) c`. -/
 def leftAssoc (f : Nat → Nat → ReadM Nat) : List Nat → ReadM Nat
@@ -93,7 +98,7 @@ def leftAssoc (f : Nat → Nat → ReadM Nat) : List Nat → ReadM Nat
   | a :: as => as.foldlM f a
 
 def conjunction (as : List Nat) : ReadM Nat :=
-  if as.isEmpty then mk (.bool true) "true" else leftAssoc (fun a b => mk (.and a b) "and") as
+  if as.isEmpty then mk (.bool true) [] "true" else leftAssoc (fun a b => mk .and [a, b] "and") as
 
 /-- `f a b ∧ f b c ∧ …` -/
 def chain (f : Nat → Nat → ReadM Nat) (as : List Nat) : ReadM Nat := do
@@ -103,7 +108,7 @@ def mkDistinct (as : List Nat) : ReadM Nat := do
   let rec go : List Nat → ReadM (List Nat)
     | [] => return []
     | a :: as => do
-      let here ← as.mapM fun b => do mkNot (← mk (.eq a b) "distinct") "distinct"
+      let here ← as.mapM fun b => do mkNot (← mk .eq [a, b] "distinct") "distinct"
       return here ++ (← go as)
   conjunction (← go as)
 
@@ -125,30 +130,30 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
   | "=>", as =>
     match as.reverse with
     | [] => malformed "=> has no arguments"
-    | last :: init => init.foldlM (fun r a => do mk (.or (← mkNot a op) r) op) last
-  | "and", [a] => mk (.and a a) op
-  | "and", as => leftAssoc (fun a b => mk (.and a b) op) as
-  | "or", [a] => mk (.or a a) op
-  | "or", as => leftAssoc (fun a b => mk (.or a b) op) as
+    | last :: init => init.foldlM (fun r a => do mk .or [← mkNot a op, r] op) last
+  | "and", [a] => mk .and [a, a] op
+  | "and", as => leftAssoc (fun a b => mk .and [a, b] op) as
+  | "or", [a] => mk .or [a, a] op
+  | "or", as => leftAssoc (fun a b => mk .or [a, b] op) as
   | "xor", as => leftAssoc (fun a b => do
       -- The sorts must be `Bool`, which `=` does not check.
-      let _ ← mk (.and a b) op
-      mkNot (← mk (.eq a b) op) op) as
-  | "=", as => chain (fun a b => mk (.eq a b) op) as
+      let _ ← mk .and [a, b] op
+      mkNot (← mk .eq [a, b] op) op) as
+  | "=", as => chain (fun a b => mk .eq [a, b] op) as
   | "distinct", as => mkDistinct as
-  | "ite", [c, a, b] => mk (.ite c a b) op
-  | "+", as => leftAssoc (fun a b => mk (.add a b) op) as
+  | "ite", [c, a, b] => mk .ite [c, a, b] op
+  | "+", as => leftAssoc (fun a b => mk .add [a, b] op) as
   | "-", [a] => mkNeg a
   | "-", as => leftAssoc mkSub as
-  | "*", as => leftAssoc (fun a b => mk (.mul a b) op) as
+  | "*", as => leftAssoc (fun a b => mk .mul [a, b] op) as
   | "div", as => leftAssoc (mkDivMod .div op) as
   | "mod", [a, b] => mkDivMod .mod op a b
   | "abs", [a] => do
-    let positive ← mk (.le (← mkInt 0) a) op
-    mk (.ite positive a (← mkNeg a)) op
-  | "<=", as => chain (fun a b => mk (.le a b) op) as
+    let positive ← mk .le [← mkInt 0, a] op
+    mk .ite [positive, a, ← mkNeg a] op
+  | "<=", as => chain (fun a b => mk .le [a, b] op) as
   | "<", as => chain (fun a b => mkLt a b op) as
-  | ">=", as => chain (fun a b => mk (.le b a) op) as
+  | ">=", as => chain (fun a b => mk .le [b, a] op) as
   | ">", as => chain (fun a b => mkLt b a op) as
   | _, _ => malformed s!"wrong number of arguments for {op}"
 
@@ -217,12 +222,12 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
   | .symbol s =>
     if let some i := locals[s]? then return .inl i
     match (← get).globals[s]? with
-    | some (.const srt) => return .inl (← mk (.const srt s) s)
+    | some (.const srt) => return .inl (← mk (.const s srt) [] s)
     | some (.term i) => return .inl i
     | some (.function ..) => malformed s!"{Sexp.quote s} needs arguments"
     | none =>
-      if s == "true" then return .inl (← mk (.bool true) s)
-      if s == "false" then return .inl (← mk (.bool false) s)
+      if s == "true" then return .inl (← mk (.bool true) [] s)
+      if s == "false" then return .inl (← mk (.bool false) [] s)
       if isTheorySymbol s then malformed s!"{s} needs arguments"
       unsupported s!"{Sexp.quote s} is not declared, or not known to Eremos"
   | .string _ => unsupported "strings"
@@ -285,7 +290,7 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
   | .divisible n :: tasks, done => do
     let (args, done) := popArgs 1 done
     let r ← leftAssoc (mkDivMod .mod "divisible") (args ++ [← mkInt n])
-    run tasks ((← mk (.eq r (← mkInt 0)) "divisible") :: done)
+    run tasks ((← mk .eq [r, ← mkInt 0] "divisible") :: done)
   | .call f params result body :: tasks, done => do
     let (args, done) := popArgs params.length done
     let b ← get
@@ -342,29 +347,15 @@ def problem (b : Builder) (asserts : Array Nat) : Problem := Id.run do
   let mut used := Array.replicate b.nodes.size false
   for a in asserts do used := used.setIfInBounds a true
   used := Nat.foldRev b.nodes.size (init := used) fun i _ used =>
-    if used.getD i false then b.nodes[i].children.foldl (·.setIfInBounds · true) used else used
+    if used.getD i false then b.nodes[i].args.foldl (·.setIfInBounds · true) used else used
   let mut renamed := Array.replicate b.nodes.size 0
   let mut nodes := #[]
   for i in [0:b.nodes.size] do
     if used.getD i false then
       renamed := renamed.setIfInBounds i nodes.size
-      nodes := nodes.push (rename (renamed.getD · 0) (b.nodes.getD i default))
+      let n := b.nodes.getD i default
+      nodes := nodes.push { n with args := n.args.map (renamed.getD · 0) }
   return { nodes, asserts := asserts.map (renamed.getD · 0) }
-where
-  rename (f : Nat → Nat) : Node → Node
-    | .const s x => .const s x
-    | .bool b => .bool b
-    | .int n => .int n
-    | .not a => .not (f a)
-    | .and a b => .and (f a) (f b)
-    | .or a b => .or (f a) (f b)
-    | .eq a b => .eq (f a) (f b)
-    | .ite c a b => .ite (f c) (f a) (f b)
-    | .add a b => .add (f a) (f b)
-    | .mul a b => .mul (f a) (f b)
-    | .le a b => .le (f a) (f b)
-    | .div a k => .div (f a) k
-    | .mod a k => .mod (f a) k
 
 end Reader
 

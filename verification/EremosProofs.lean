@@ -1,8 +1,11 @@
 import EremosProofs.Bridge
-import EremosProofs.Cells
 import EremosProofs.Correct
+import EremosProofs.Cover.Check
+import EremosProofs.Dom
 import EremosProofs.Itv
 import EremosProofs.Meaning
 import EremosProofs.Model
 import EremosProofs.Problem
+import EremosProofs.Rules
+import EremosProofs.Semantics
 import EremosProofs.Value

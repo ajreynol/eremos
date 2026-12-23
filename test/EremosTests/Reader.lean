@@ -87,37 +87,38 @@ def reads (text : String) (nodes : List Node) : Bool :=
 def isMalformed (text : String) : Bool := read text matches .error "malformed"
 def isUnsupported (text : String) : Bool := read text matches .error "unsupported"
 
-def p : Node := .const .bool "p"
-def q : Node := .const .bool "q"
-def x : Node := .const .int "x"
-def y : Node := .const .int "y"
+def p : Node := ⟨.const "p" .bool, []⟩
+def q : Node := ⟨.const "q" .bool, []⟩
+def x : Node := ⟨.const "x" .int, []⟩
+def y : Node := ⟨.const "y" .int, []⟩
+def int (n : Int) : Node := ⟨.int n, []⟩
 
-#guard reads "true" [.bool true]
-#guard reads "7" [.int 7]
-#guard reads "(- 7)" [.int (-7)]
-#guard reads "(- x)" [x, .int (-1), .mul 1 0]
-#guard reads "(- x y)" [x, y, .int (-1), .mul 2 1, .add 0 3]
-#guard reads "(+ x y 3)" [x, y, .int 3, .add 0 1, .add 3 2]
-#guard reads "(* x x)" [x, .mul 0 0]
-#guard reads "(<= x y)" [x, y, .le 0 1]
-#guard reads "(>= x y)" [x, y, .le 1 0]
-#guard reads "(< x y)" [x, y, .le 1 0, .not 2]
-#guard reads "(> x y)" [x, y, .le 0 1, .not 2]
-#guard reads "(=> p q)" [p, q, .not 0, .or 2 1]
-#guard reads "(and p)" [p, .and 0 0]
-#guard reads "(ite p x y)" [p, x, y, .ite 0 1 2]
-#guard reads "(div x (- 2))" [x, .div 0 (-2)]
-#guard reads "(mod x 3)" [x, .mod 0 3]
-#guard reads "((_ divisible 3) x)" [x, .mod 0 3, .int 0, .eq 1 2]
-#guard reads "(f y)" [y, x, .add 0 1]
+#guard reads "true" [⟨.bool true, []⟩]
+#guard reads "7" [int 7]
+#guard reads "(- 7)" [int (-7)]
+#guard reads "(- x)" [x, int (-1), ⟨.mul, [1, 0]⟩]
+#guard reads "(- x y)" [x, y, int (-1), ⟨.mul, [2, 1]⟩, ⟨.add, [0, 3]⟩]
+#guard reads "(+ x y 3)" [x, y, int 3, ⟨.add, [0, 1]⟩, ⟨.add, [3, 2]⟩]
+#guard reads "(* x x)" [x, ⟨.mul, [0, 0]⟩]
+#guard reads "(<= x y)" [x, y, ⟨.le, [0, 1]⟩]
+#guard reads "(>= x y)" [x, y, ⟨.le, [1, 0]⟩]
+#guard reads "(< x y)" [x, y, ⟨.le, [1, 0]⟩, ⟨.not, [2]⟩]
+#guard reads "(> x y)" [x, y, ⟨.le, [0, 1]⟩, ⟨.not, [2]⟩]
+#guard reads "(=> p q)" [p, q, ⟨.not, [0]⟩, ⟨.or, [2, 1]⟩]
+#guard reads "(and p)" [p, ⟨.and, [0, 0]⟩]
+#guard reads "(ite p x y)" [p, x, y, ⟨.ite, [0, 1, 2]⟩]
+#guard reads "(div x (- 2))" [x, ⟨.div (-2), [0]⟩]
+#guard reads "(mod x 3)" [x, ⟨.mod 3, [0]⟩]
+#guard reads "((_ divisible 3) x)" [x, ⟨.mod 3, [0]⟩, int 0, ⟨.eq, [1, 2]⟩]
+#guard reads "(f y)" [y, x, ⟨.add, [0, 1]⟩]
 #guard reads "(! p :note (a b) :flag)" [p]
 
 -- `let` binds in parallel, hides outer names, and shares.
-#guard reads "(let ((x y) (y x)) (<= x y))" [y, x, .le 0 1]
-#guard reads "(let ((p x)) (let ((x p)) (<= p x)))" [x, .le 0 0]
-#guard reads "(let ((z (+ x y))) (* z z))" [x, y, .add 0 1, .mul 2 2]
+#guard reads "(let ((x y) (y x)) (<= x y))" [y, x, ⟨.le, [0, 1]⟩]
+#guard reads "(let ((p x)) (let ((x p)) (<= p x)))" [x, ⟨.le, [0, 0]⟩]
+#guard reads "(let ((z (+ x y))) (* z z))" [x, y, ⟨.add, [0, 1]⟩, ⟨.mul, [2, 2]⟩]
 -- The body of a definition does not see the names bound where it is used.
-#guard reads "(let ((x 5) (a 6)) (f x))" [.int 5, x, .add 0 1]
+#guard reads "(let ((x 5) (a 6)) (f x))" [int 5, x, ⟨.add, [0, 1]⟩]
 
 #guard isMalformed "()"
 #guard isMalformed "(p)"

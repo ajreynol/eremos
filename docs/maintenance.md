@@ -31,24 +31,37 @@ not mention is free to change**, including the architecture.
 3. Prove `Engine.Sound` for it under `verification/EremosProofs/`, and use the
    proof in `engines_sound` in
    [`Correct.lean`](../verification/EremosProofs/Correct.lean).
-   [`Problem.lean`](../verification/EremosProofs/Problem.lean) there has the facts
-   to start from, such as the value of a node in terms of its children's. No proof
-   about an engine needs Logos.
+   Start from the facts about values in
+   [`Semantics.lean`](../verification/EremosProofs/Semantics.lean) there.
 4. Add tests under `test/EremosTests/`, and import them in
    `test/EremosTests.lean`. Include inputs the engine must *not* answer.
 
-[`Eremos/Cells.lean`](../Eremos/Cells.lean) and
-[its proof](../verification/EremosProofs/Cells.lean) are the example. Its
-heuristics, such as `chooseSplit`, are arguments of the proven search, so they can
-change without touching the proof.
+[`Eremos/Cover`](../Eremos/Cover) and
+[its proof](../verification/EremosProofs/Cover/Check.lean) are the example. The search
+is not proven, so it can change freely. Only the checker has a proof.
 
 ## Adding an operator or a sort
 
-Prefer to express an operator through existing ones in
-[`Reader.applyOperator`](../Eremos/Reader.lean), because every engine must handle
-each constructor of `Node`. A new constructor needs a case in `Node.children`,
-`sort` and `value`, in `Node.toSmt`, in `Reader.problem`, and in the proof of
-`eval_term` in [`Bridge.lean`](../verification/EremosProofs/Bridge.lean).
+Do not assume a fixed list of sorts, operators or arities anywhere else. Prefer to
+express an operator through existing ones in
+[`Reader.applyOperator`](../Eremos/Reader.lean) if that loses nothing. Otherwise:
+
+1. **[`Problem.lean`](../Eremos/Problem.lean):** add a constructor to `Op` or `Srt`,
+   with its case in `Op.sort` and `Op.eval`. `Op.eval` returns `none` where the value
+   depends on more than a `Model` says. A sort whose values can be computed also gets
+   a constructor of `Val`.
+2. **[`Meaning.lean`](../verification/EremosProofs/Meaning.lean):** say what it means
+   in Logos. This is trusted.
+3. **[`Semantics.lean`](../verification/EremosProofs/Semantics.lean) and
+   [`Bridge.lean`](../verification/EremosProofs/Bridge.lean):** add a case to `Op.Spec`
+   and to the proofs that Logos and `Op.eval` agree with it.
+4. **[`Reader.lean`](../Eremos/Reader.lean):** read it, and add it to
+   `scripts/compare.py`.
+
+That is enough for a correct solver, which answers `unknown` when the new operator
+matters. To reason about it, add a rule to [`Rules.lean`](../Eremos/Rules.lean) and
+its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort that
+intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 
 A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
 which prepares the evaluator's equations once. Otherwise each file that unfolds it
@@ -57,7 +70,7 @@ takes about 15 seconds longer to build.
 ## Checks
 
 `bash scripts/run-ci.sh` runs what CI runs, and accepts the names of the groups
-to run. `lake -d verification build EremosProofs.Cells` checks one proof.
+to run. `lake -d verification build EremosProofs.Rules` checks one proof.
 
 The audit covers every module that `Eremos.lean` and
 `verification/EremosProofs.lean` import, so list new files there.

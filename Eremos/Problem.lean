@@ -1,16 +1,24 @@
+import Std.Data.HashMap
+
 /-!
 # Problems
 
 A problem is a list of assertions over a shared graph of terms. The graph is an
-array of nodes in which each node refers to earlier ones by index, so a term that
-occurs many times is stored once.
+array of nodes. A node is an operator applied to earlier nodes, which it names by
+their index, so a term that occurs many times is stored once.
 
-Anything computed for every term, such as its sort, its value or bounds on it, is
-one pass over the array: `Problem.fold`. The meaning of a problem in Logos is such
-a pass too (`verification/EremosProofs/Meaning.lean`).
+Everything about an operator is a function of the operator and its arguments:
 
-The operators are few on purpose, because every engine must handle each of them.
-The reader expresses the others through these.
+| | |
+| --- | --- |
+| `Op.sort` | the sort of the result, or `none` if the arguments have the wrong sorts |
+| `Op.eval` | the value of the result, or `none` if it cannot be computed |
+| `Op.toSmt` | what it means in Logos (`verification/EremosProofs/Meaning.lean`) |
+
+The rest of the solver treats operators, sorts and values it does not know as
+opaque, so that adding one does not mean changing every engine. A sort must
+describe itself completely. The sort of a datatype has to contain its
+constructors, as it does in Logos, and not refer to a table elsewhere.
 -/
 
 namespace Eremos
@@ -21,57 +29,98 @@ inductive Srt where
   | int
 deriving DecidableEq, Repr, Hashable, Inhabited
 
-/-- The value of a term. -/
+/-- A value that can be computed with. A sort may have other values too: only some
+real numbers have a finite description. So this is enough to describe a model that
+was found, but **"no `Val` works" does not mean "unsatisfiable"**. -/
 inductive Val where
   | bool (b : Bool)
   | int (n : Int)
 deriving DecidableEq, Repr, Inhabited
 
-namespace Val
-
-def srt : Val → Srt
+def Val.srt : Val → Srt
   | bool _ => .bool
   | int _ => .int
 
-/-- The value as a Boolean, and `false` if it is not one. -/
-def asBool : Val → Bool
-  | bool b => b
-  | int _ => false
+/-- The value of a constant that a model does not mention, for sorts where there is
+an obvious one. -/
+def Srt.default : Srt → Option Val
+  | .bool => some (.bool false)
+  | .int => some (.int 0)
 
-/-- The value as an integer, and `0` if it is not one. -/
-def asInt : Val → Int
-  | bool _ => 0
-  | int n => n
+/-- Values for the constants of a problem. -/
+structure Model where
+  values : Std.HashMap (String × Srt) Val := {}
+deriving Inhabited
 
-end Val
+/-- The value of a constant. Constants of different sorts are different, even if
+they share a name. -/
+def Model.get (m : Model) (name : String) (s : Srt) : Option Val :=
+  match m.values[(name, s)]? with
+  | some v => if v.srt = s then some v else none
+  | none => s.default
 
-/-- One operator applied to earlier nodes, which it names by their index. -/
-inductive Node where
+def Model.set (m : Model) (name : String) (v : Val) : Model :=
+  { values := m.values.insert (name, v.srt) v }
+
+inductive Op where
   /-- A declared constant. -/
-  | const (srt : Srt) (name : String)
+  | const (name : String) (srt : Srt)
   | bool (b : Bool)
   | int (n : Int)
-  | not (a : Nat)
-  | and (a b : Nat)
-  | or (a b : Nat)
-  /-- Equality of two terms of the same sort. -/
-  | eq (a b : Nat)
-  | ite (c a b : Nat)
-  | add (a b : Nat)
-  | mul (a b : Nat)
-  | le (a b : Nat)
+  | not
+  | and
+  | or
+  /-- Equality of two terms of the same sort, whatever it is. -/
+  | eq
+  | ite
+  | add
+  | mul
+  | le
   /-- Division by a literal other than `0`, rounded as in SMT-LIB. -/
-  | div (a : Nat) (k : Int)
+  | div (k : Int)
   /-- The remainder of `div`, which is never negative. -/
-  | mod (a : Nat) (k : Int)
+  | mod (k : Int)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
-/-- The nodes that a node refers to. -/
-def Node.children : Node → List Nat
-  | .const _ _ | .bool _ | .int _ => []
-  | .not a | .div a _ | .mod a _ => [a]
-  | .and a b | .or a b | .eq a b | .add a b | .mul a b | .le a b => [a, b]
-  | .ite c a b => [c, a, b]
+def Op.sort : Op → List Srt → Option Srt
+  | .const _ s, [] => some s
+  | .bool _, [] => some .bool
+  | .int _, [] => some .int
+  | .not, [.bool] => some .bool
+  | .and, [.bool, .bool] => some .bool
+  | .or, [.bool, .bool] => some .bool
+  | .eq, [s, t] => if s = t then some .bool else none
+  | .ite, [.bool, s, t] => if s = t then some s else none
+  | .add, [.int, .int] => some .int
+  | .mul, [.int, .int] => some .int
+  | .le, [.int, .int] => some .bool
+  | .div k, [.int] => if k = 0 then none else some .int
+  | .mod k, [.int] => if k = 0 then none else some .int
+  | _, _ => none
+
+/-- The value of an application, given the constants and the arguments. `none` means
+that this evaluator cannot tell, not that there is no value. -/
+def Op.eval (m : Model) : Op → List Val → Option Val
+  | .const x s, [] => m.get x s
+  | .bool b, [] => some (.bool b)
+  | .int n, [] => some (.int n)
+  | .not, [.bool x] => some (.bool !x)
+  | .and, [.bool x, .bool y] => some (.bool (x && y))
+  | .or, [.bool x, .bool y] => some (.bool (x || y))
+  | .eq, [u, v] => some (.bool (decide (u = v)))
+  | .ite, [.bool c, u, v] => some (if c then u else v)
+  | .add, [.int x, .int y] => some (.int (x + y))
+  | .mul, [.int x, .int y] => some (.int (x * y))
+  | .le, [.int x, .int y] => some (.bool (decide (x ≤ y)))
+  | .div k, [.int x] => if k = 0 then none else some (.int (x / k))
+  | .mod k, [.int x] => if k = 0 then none else some (.int (x % k))
+  | _, _ => none
+
+structure Node where
+  op : Op
+  /-- The indices of the arguments. -/
+  args : List Nat := []
+deriving DecidableEq, Repr, Hashable, Inhabited
 
 structure Problem where
   nodes : Array Node := #[]
@@ -81,37 +130,20 @@ deriving Repr, Inhabited
 
 namespace Problem
 
-/-- Compute something for every node, in order. `step` gets a function that looks
-up what was computed for an earlier node. It returns `default` for a node that is
-not earlier. -/
-@[specialize] def fold {α : Type u} [Inhabited α] (p : Problem) (step : (Nat → α) → Node → α) :
+/-- Compute something for every node, in order, from the operator and what was
+computed for the arguments. For an argument that is not an earlier node, that is
+`default`. -/
+@[specialize] def fold {α : Type u} [Inhabited α] (p : Problem) (step : Op → List α → α) :
     Array α :=
   p.nodes.foldl (init := Array.mkEmpty p.nodes.size) fun done n =>
-    done.push (step (fun i => done.getD i default) n)
+    done.push (step n.op (n.args.map fun a => done.getD a default))
 
-end Problem
+/-- Apply `f` if every argument is there. -/
+def lift {α : Type u} (f : List α → Option α) (args : List (Option α)) : Option α :=
+  (args.mapM id).bind f
 
-/-! ## Sorts -/
-
-/-- The sort of a node given the sorts of earlier nodes, or `none` if the node is
-ill-sorted. -/
-def Node.sort (get : Nat → Option Srt) : Node → Option Srt
-  | .const s _ => some s
-  | .bool _ => some .bool
-  | .int _ => some .int
-  | .not a => if get a = some .bool then some .bool else none
-  | .and a b | .or a b =>
-    if get a = some .bool ∧ get b = some .bool then some .bool else none
-  | .eq a b => if get a = get b ∧ (get a).isSome then some .bool else none
-  | .ite c a b => if get c = some .bool ∧ get a = get b then get a else none
-  | .add a b | .mul a b =>
-    if get a = some .int ∧ get b = some .int then some .int else none
-  | .le a b => if get a = some .int ∧ get b = some .int then some .bool else none
-  | .div a k | .mod a k => if get a = some .int ∧ k ≠ 0 then some .int else none
-
-namespace Problem
-
-def sorts (p : Problem) : Array (Option Srt) := p.fold Node.sort
+/-- The sort of every node, or `none` where it is ill-sorted. -/
+def sorts (p : Problem) : Array (Option Srt) := p.fold fun op => lift op.sort
 
 /-- Every node is well-sorted, which includes that it refers only to earlier
 nodes, and every assertion is a Boolean term. -/
@@ -119,42 +151,13 @@ def wellFormed (p : Problem) : Bool :=
   let sorts := p.sorts
   sorts.all (·.isSome) && p.asserts.all fun a => sorts.getD a none == some .bool
 
-end Problem
+/-- The value of every node in a model, or `none` where it cannot be computed. -/
+def values (p : Problem) (m : Model) : Array (Option Val) := p.fold fun op => lift (op.eval m)
 
-/-! ## Values -/
-
-/-- A value for every constant. Constants of different sorts are different, even
-if they share a name. -/
-structure Assignment where
-  bool : String → Bool
-  int : String → Int
-deriving Inhabited
-
-/-- The value of a node given the values of earlier nodes. -/
-def Node.value (ρ : Assignment) (get : Nat → Val) : Node → Val
-  | .const .bool s => .bool (ρ.bool s)
-  | .const .int s => .int (ρ.int s)
-  | .bool b => .bool b
-  | .int n => .int n
-  | .not a => .bool !(get a).asBool
-  | .and a b => .bool ((get a).asBool && (get b).asBool)
-  | .or a b => .bool ((get a).asBool || (get b).asBool)
-  | .eq a b => .bool (get a == get b)
-  | .ite c a b => if (get c).asBool then get a else get b
-  | .add a b => .int ((get a).asInt + (get b).asInt)
-  | .mul a b => .int ((get a).asInt * (get b).asInt)
-  | .le a b => .bool ((get a).asInt ≤ (get b).asInt)
-  | .div a k => .int ((get a).asInt / k)
-  | .mod a k => .int ((get a).asInt % k)
-
-namespace Problem
-
-def values (p : Problem) (ρ : Assignment) : Array Val := p.fold (Node.value ρ)
-
-/-- Every assertion is true under `ρ`. -/
-def holds (p : Problem) (ρ : Assignment) : Bool :=
-  let values := p.values ρ
-  p.asserts.all fun a => (values.getD a default).asBool
+/-- Every assertion evaluates to `true` in the model. -/
+def holds (p : Problem) (m : Model) : Bool :=
+  let values := p.values m
+  p.asserts.all fun a => values.getD a none == some (.bool true)
 
 end Problem
 

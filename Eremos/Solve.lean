@@ -1,4 +1,4 @@
-import Eremos.Cells
+import Eremos.Cover.Search
 
 /-!
 # The solver
@@ -17,13 +17,13 @@ def runEngines (p : Problem) (limits : Limits) : List Engine → (reasons : List
     match e.run p limits with
     | .unsat => .unsat
     | .sat m =>
-      if p.holds m.assignment then .sat m
+      if p.holds m then .sat m
       else runEngines p limits es (s!"{e.name}: the model it found is wrong" :: reasons)
     | .unknown r => runEngines p limits es (s!"{e.name}: {r}" :: reasons)
 
 /-- The engines, in the order they run. To add one, also prove it sound in
 `verification/EremosProofs/Correct.lean`. -/
-def engines : List Engine := [Cells.engine]
+def engines : List Engine := [Cover.engine]
 
 def solve (p : Problem) (limits : Limits := {}) : Result :=
   if p.wellFormed then runEngines p limits engines []

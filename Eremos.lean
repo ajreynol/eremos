@@ -1,8 +1,12 @@
-import Eremos.Cells
+import Eremos.Cover.Check
+import Eremos.Cover.Heap
+import Eremos.Cover.Search
+import Eremos.Dom
 import Eremos.Engine
 import Eremos.Itv
 import Eremos.Problem
 import Eremos.Reader
+import Eremos.Rules
 import Eremos.Script
 import Eremos.Sexp
 import Eremos.Solve

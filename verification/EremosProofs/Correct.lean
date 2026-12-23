@@ -1,6 +1,6 @@
 import Eremos.Solve
 import EremosProofs.Bridge
-import EremosProofs.Cells
+import EremosProofs.Cover.Check
 
 /-!
 # The solver is correct
@@ -16,19 +16,29 @@ namespace Eremos
 
 open Smtm
 
-/-- When the engine answers `unsat`, no assignment satisfies the problem. -/
+/-- When the engine answers `unsat`, no model of Logos makes the assertions true.
+
+This is about Logos's models and not about `Model`, which can only describe values
+that a program can compute with. -/
 def Engine.Sound (e : Engine) : Prop :=
   ∀ (p : Problem) (limits : Limits), p.wellFormed = true → e.run p limits = .unsat →
-    ∀ ρ, p.holds ρ = false
+    ∀ M, model_wf M → ¬ p.True M
 
 /-- Every engine is sound. This is where a new engine's proof goes. -/
 theorem engines_sound : ∀ e ∈ engines, e.Sound := by
   simp only [engines, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
-  exact fun p limits hp h => Cells.engine_sound hp limits h
+  intro p limits hp h M hM
+  unfold Cover.engine at h
+  dsimp only at h
+  split at h
+  · split at h
+    · next hc => exact Cover.check_sound hp hM hc
+    · simp at h
+  · next hs => exact absurd h hs
 
 theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
     {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons : List String}
-    (h : runEngines p limits es reasons = .unsat) : ∀ ρ, p.holds ρ = false := by
+    (h : runEngines p limits es reasons = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
   induction es generalizing reasons with
   | nil => simp [runEngines] at h
   | cons e es ih =>
@@ -42,7 +52,7 @@ theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limi
     · exact ih hes.2 h
 
 theorem runEngines_sat {p : Problem} {limits : Limits} {es : List Engine} {reasons : List String}
-    {m : Model} (h : runEngines p limits es reasons = .sat m) : p.holds m.assignment = true := by
+    {m : Model} (h : runEngines p limits es reasons = .sat m) : p.holds m = true := by
   induction es generalizing reasons with
   | nil => simp [runEngines] at h
   | cons e es ih =>
@@ -59,7 +69,7 @@ theorem solve_unsat {p : Problem} {limits : Limits} (h : solve p limits = .unsat
     smt_satisfiability p.toSmt false := by
   unfold solve at h
   split at h
-  · next hp => exact unsat_of_not_holds hp (runEngines_unsat hp engines_sound h)
+  · next hp => exact unsat_of_den hp (runEngines_unsat hp engines_sound h)
   · simp at h
 
 /-- If the solver answers `sat`, the problem is satisfiable. -/

@@ -1,48 +1,19 @@
 import Eremos.Problem
+import Mathlib.Data.List.Forall2
 
 /-!
 # Facts about problems
 
-What an engine's proof needs to know about sorts and values. Nothing here
-mentions Logos: `verification/EremosProofs/Bridge.lean` makes the connection once,
-for every engine.
-
-* `Problem.fold_getD` says what a pass computes for one node.
-* `Problem.fold_rel` relates two passes over the same problem.
-* `Problem.value_eq` gives the value of a node in terms of its children's.
-* `Problem.srt_value` says that the value of a node has the node's sort.
+What a pass over a problem computes, and what being well-formed gives.
 -/
 
-namespace Eremos
-
-/-! ## Children -/
-
-/-- `f` and `g` agree on the children of `n`. -/
-def Node.Agree {α : Type u} (n : Node) (f g : Nat → α) : Prop :=
-  ∀ a ∈ n.children, f a = g a
-
-theorem Node.sort_congr {n : Node} {f g : Nat → Option Srt} (h : n.Agree f g) :
-    n.sort f = n.sort g := by
-  cases n <;> simp_all [Node.Agree, Node.children, Node.sort]
-
-theorem Node.value_congr {n : Node} {ρ : Assignment} {f g : Nat → Val} (h : n.Agree f g) :
-    n.value ρ f = n.value ρ g := by
-  cases n with
-  | const s x => cases s <;> rfl
-  | _ => simp_all [Node.Agree, Node.children, Node.value]
-
-/-- The children of a well-sorted node are well-sorted. -/
-theorem Node.sort_children {n : Node} {f : Nat → Option Srt} (h : (n.sort f).isSome) :
-    ∀ a ∈ n.children, (f a).isSome := by
-  cases n <;> simp_all [Node.children, Node.sort] <;> grind
-
-namespace Problem
+namespace Eremos.Problem
 
 /-! ## Passes -/
 
 section fold
 
-variable {α : Type u} [Inhabited α] (p : Problem) (step : (Nat → α) → Node → α)
+variable {α : Type u} [Inhabited α] (p : Problem) (step : Op → List α → α)
 
 theorem size_fold : (p.fold step).size = p.nodes.size := by
   unfold fold
@@ -52,17 +23,17 @@ theorem size_fold : (p.fold step).size = p.nodes.size := by
 
 /-- What a pass computes for a node, given what it computes for earlier ones. -/
 theorem fold_getD (i : Nat) (hi : i < p.nodes.size) :
-    (p.fold step).getD i default =
-      step (fun a => if a < i then (p.fold step).getD a default else default) p.nodes[i] := by
+    (p.fold step).getD i default = step p.nodes[i].op
+      (p.nodes[i].args.map fun a => if a < i then (p.fold step).getD a default else default) := by
   -- After `k` nodes, the entries so far satisfy the equation.
   have key : ∀ (j : Nat) (hj : j < p.nodes.size), j < (p.fold step).size →
-      (p.fold step).getD j default =
-        step (fun a => if a < j then (p.fold step).getD a default else default) p.nodes[j] := by
+      (p.fold step).getD j default = step p.nodes[j].op
+        (p.nodes[j].args.map fun a => if a < j then (p.fold step).getD a default else default) := by
     unfold fold
     refine Array.foldl_induction
       (motive := fun k (acc : Array α) => acc.size = k ∧ ∀ (j : Nat) (hj : j < p.nodes.size),
-        j < acc.size → acc.getD j default =
-          step (fun a => if a < j then acc.getD a default else default) p.nodes[j])
+        j < acc.size → acc.getD j default = step p.nodes[j].op
+          (p.nodes[j].args.map fun a => if a < j then acc.getD a default else default))
       (by simp) ?_ |>.2
     rintro ⟨k, hk⟩ acc ⟨hsize, hacc⟩
     refine ⟨by simp [hsize], fun j hj hlt => ?_⟩
@@ -72,7 +43,7 @@ theorem fold_getD (i : Nat) (hi : i < p.nodes.size) :
     · subst hjk
       simp only [↓reduceIte, Option.getD_some, Fin.getElem_fin]
       subst hsize
-      congr 1
+      congr 2
       funext a
       by_cases ha : a < acc.size
       · simp [ha, Nat.ne_of_lt ha]
@@ -80,7 +51,7 @@ theorem fold_getD (i : Nat) (hi : i < p.nodes.size) :
     · have hj' : j < acc.size := by omega
       simp only [hjk, ↓reduceIte]
       rw [hacc j hj hj']
-      congr 1
+      congr 2
       funext a
       by_cases ha : a < j
       · simp [ha, show a ≠ acc.size by omega]
@@ -94,100 +65,97 @@ theorem fold_getD_of_le (i : Nat) (hi : p.nodes.size ≤ i) :
 
 end fold
 
-/-- If `R` holds between the defaults, and each step preserves it, then it holds
-between the results of two passes. -/
-theorem fold_rel {α : Type u} {β : Type v} [Inhabited α] [Inhabited β] (p : Problem)
-    {f : (Nat → α) → Node → α} {g : (Nat → β) → Node → β} (R : α → β → Prop)
-    (h0 : R default default)
-    (h : ∀ n s t, (∀ a, R (s a) (t a)) → R (f s n) (g t n)) (i : Nat) :
-    R ((p.fold f).getD i default) ((p.fold g).getD i default) := by
-  induction i using Nat.strongRecOn with
-  | ind i ih =>
-    by_cases hi : i < p.nodes.size
-    · rw [fold_getD _ _ _ hi, fold_getD _ _ _ hi]
-      refine h _ _ _ fun a => ?_
-      by_cases ha : a < i <;> simp only [ha, ↓reduceIte]
-      · exact ih a ha
-      · exact h0
-    · rw [fold_getD_of_le _ _ _ (Nat.le_of_not_lt hi), fold_getD_of_le _ _ _ (Nat.le_of_not_lt hi)]
-      exact h0
+theorem lift_eq_some {α : Type u} {f : List α → Option α} {args : List (Option α)} {r : α}
+    (h : lift f args = some r) : ∃ as : List α, args = as.map some ∧ f as = some r := by
+  unfold lift at h
+  obtain ⟨as, has, hf⟩ := Option.bind_eq_some_iff.1 h
+  refine ⟨as, ?_, hf⟩
+  clear h hf
+  induction args generalizing as with
+  | nil => simp at has; simp [has]
+  | cons a args ih =>
+    simp only [List.mapM_cons, id_eq, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at has
+    obtain ⟨x, hx, xs, hxs, rfl⟩ := has
+    simp [hx, ih xs hxs]
 
-/-! ## Sorts and values -/
+theorem exists_of_mem {α : Type u} {β : Type v} {R : α → β → Prop} {l : List α} {l' : List β}
+    (h : List.Forall₂ R l l') : ∀ a ∈ l, ∃ b ∈ l', R a b := by
+  induction h with
+  | nil => simp
+  | cons h _ ih =>
+    intro a ha
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact ⟨_, by simp, h⟩
+    · obtain ⟨b, hb, h⟩ := ih a ha
+      exact ⟨b, by simp [hb], h⟩
+
+/-- If a pass that can fail succeeds at a node, then it succeeds at the arguments,
+which are earlier nodes. -/
+theorem fold_lift {α : Type u} (p : Problem) (f : Op → List α → Option α) {i : Nat} {r : α}
+    (h : (p.fold fun op => lift (f op)).getD i none = some r) :
+    ∃ (hi : i < p.nodes.size) (as : List α), f p.nodes[i].op as = some r ∧
+      List.Forall₂ (fun a x => a < i ∧ (p.fold fun op => lift (f op)).getD a none = some x)
+        p.nodes[i].args as := by
+  have hi : i < p.nodes.size := by
+    refine Decidable.byContradiction fun hi => ?_
+    have := fold_getD_of_le p (fun op => lift (f op)) i (Nat.le_of_not_lt hi)
+    rw [show (default : Option α) = none from rfl] at this
+    simp [this] at h
+  refine ⟨hi, ?_⟩
+  have heq := fold_getD p (fun op => lift (f op)) i hi
+  rw [show (default : Option α) = none from rfl] at heq
+  rw [heq] at h
+  obtain ⟨as, hargs, hf⟩ := lift_eq_some h
+  refine ⟨as, hf, ?_⟩
+  clear hf h heq
+  generalize p.nodes[i].args = args at hargs
+  induction args generalizing as with
+  | nil => cases as with
+    | nil => exact .nil
+    | cons => simp at hargs
+  | cons a args ih => cases as with
+    | nil => simp at hargs
+    | cons x as =>
+      simp only [List.map_cons, List.cons.injEq] at hargs
+      refine .cons ?_ (ih as hargs.2)
+      by_cases ha : a < i
+      · exact ⟨ha, by simpa [ha] using hargs.1⟩
+      · simp [ha] at hargs
+
+/-! ## Sorts -/
 
 /-- The sort of a node, if it is well-sorted. -/
 def sortOf (p : Problem) (i : Nat) : Option Srt := p.sorts.getD i none
 
-/-- The value of a node under `ρ`. -/
-def value (p : Problem) (ρ : Assignment) (i : Nat) : Val := (p.values ρ).getD i default
+theorem sortOf_node {p : Problem} {i : Nat} {s : Srt} (h : p.sortOf i = some s) :
+    ∃ (hi : i < p.nodes.size) (ss : List Srt), p.nodes[i].op.sort ss = some s ∧
+      List.Forall₂ (fun a t => a < i ∧ p.sortOf a = some t) p.nodes[i].args ss :=
+  fold_lift p Op.sort h
 
-theorem holds_iff {p : Problem} {ρ : Assignment} :
-    p.holds ρ = true ↔ ∀ a ∈ p.asserts, (p.value ρ a).asBool = true := by
-  simp only [holds, value, Array.all_eq_true']
+/-- The value of a node in a model, if it can be computed. -/
+def valueOf (p : Problem) (m : Model) (i : Nat) : Option Val := (p.values m).getD i none
 
-theorem lt_size_of_sortOf {p : Problem} {i : Nat} {s : Srt} (h : p.sortOf i = some s) :
-    i < p.nodes.size := by
-  refine Decidable.byContradiction fun hi => ?_
-  rw [sortOf, sorts, show (none : Option Srt) = default from rfl,
-    fold_getD_of_le _ _ _ (Nat.le_of_not_lt hi)] at h
-  exact absurd h (by simp [show (default : Option Srt) = none from rfl])
+theorem valueOf_node {p : Problem} {m : Model} {i : Nat} {v : Val} (h : p.valueOf m i = some v) :
+    ∃ (hi : i < p.nodes.size) (vs : List Val), p.nodes[i].op.eval m vs = some v ∧
+      List.Forall₂ (fun a u => a < i ∧ p.valueOf m a = some u) p.nodes[i].args vs :=
+  fold_lift p (Op.eval m) h
+
+theorem holds_iff {p : Problem} {m : Model} :
+    p.holds m = true ↔ ∀ a ∈ p.asserts, p.valueOf m a = some (.bool true) := by
+  simp only [holds, valueOf, Array.all_eq_true', beq_iff_eq]
 
 variable {p : Problem} (hp : p.wellFormed = true)
 include hp
 
-theorem isSome_sortOf {i : Nat} (hi : i < p.nodes.size) : (p.sortOf i).isSome := by
+theorem exists_sortOf {i : Nat} (hi : i < p.nodes.size) : ∃ s, p.sortOf i = some s := by
   simp only [wellFormed, Bool.and_eq_true, Array.all_eq_true] at hp
   have h : i < p.sorts.size := by rw [sorts, size_fold]; exact hi
   have := hp.1 i h
-  simpa [sortOf, h] using this
+  exact Option.isSome_iff_exists.1 (by simpa [sortOf, h] using this)
 
 theorem sortOf_assert {a : Nat} (ha : a ∈ p.asserts) : p.sortOf a = some .bool := by
   simp only [wellFormed, Bool.and_eq_true, Array.all_eq_true'] at hp
   simpa [sortOf] using hp.2 a ha
 
-/-- The nodes of a well-formed problem refer only to earlier ones. -/
-theorem child_lt {i : Nat} (hi : i < p.nodes.size) : ∀ a ∈ p.nodes[i].children, a < i := by
-  intro a ha
-  have h := isSome_sortOf hp hi
-  rw [sortOf, sorts, show (none : Option Srt) = default from rfl, fold_getD _ _ _ hi] at h
-  have := Node.sort_children h a ha
-  by_cases hlt : a < i
-  · exact hlt
-  · simp [hlt] at this
-    exact absurd this (by decide)
-
-/-- The sort of a node, from the sorts of its children. -/
-theorem sortOf_eq {i : Nat} (hi : i < p.nodes.size) :
-    p.sortOf i = p.nodes[i].sort p.sortOf := by
-  rw [sortOf, sorts, show (none : Option Srt) = default from rfl, fold_getD _ _ _ hi]
-  exact Node.sort_congr fun a ha => by simp [child_lt hp hi a ha, sortOf, sorts]; rfl
-
-/-- The value of a node, from the values of its children. -/
-theorem value_eq (ρ : Assignment) {i : Nat} (hi : i < p.nodes.size) :
-    p.value ρ i = p.nodes[i].value ρ (p.value ρ) := by
-  rw [value, values, fold_getD _ _ _ hi]
-  exact Node.value_congr fun a ha => by simp [child_lt hp hi a ha, value, values]
-
-omit hp in
-/-- The value of a well-sorted node has its sort. -/
-theorem srt_value (ρ : Assignment) {i : Nat} {s : Srt} (h : p.sortOf i = some s) :
-    (p.value ρ i).srt = s := by
-  refine fold_rel p (f := Node.sort) (g := Node.value ρ)
-    (fun s v => ∀ t, s = some t → v.srt = t) (by simp [show (default : Option Srt) = none from rfl])
-    ?_ i s h
-  intro n f g hfg t ht
-  cases n with
-  | const s x => cases s <;> simp_all [Node.sort, Node.value, Val.srt]
-  | ite c a b =>
-    simp only [Node.sort] at ht
-    split at ht
-    · next h =>
-      simp only [Node.value]
-      split
-      · exact hfg a t ht
-      · exact hfg b t (h.2 ▸ ht)
-    · simp at ht
-  | _ => simp_all [Node.sort, Node.value, Val.srt]
-
-end Problem
-
-end Eremos
+end Eremos.Problem

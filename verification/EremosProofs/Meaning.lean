@@ -17,24 +17,26 @@ def Srt.toSmt : Srt → SmtType
   | .bool => .Bool
   | .int => .Int
 
-/-- The Logos term for a node, given those for earlier nodes. -/
-def Node.toSmt (get : Nat → SmtTerm) : Node → SmtTerm
-  | .const s x => .UConst (native_string_lit x) s.toSmt
-  | .bool b => .Boolean b
-  | .int n => .Numeral n
-  | .not a => .not (get a)
-  | .and a b => .and (get a) (get b)
-  | .or a b => .or (get a) (get b)
-  | .eq a b => .eq (get a) (get b)
-  | .ite c a b => .ite (get c) (get a) (get b)
-  | .add a b => .plus (get a) (get b)
-  | .mul a b => .mult (get a) (get b)
-  | .le a b => .leq (get a) (get b)
-  | .div a k => .div (get a) (.Numeral k)
-  | .mod a k => .mod (get a) (.Numeral k)
+/-- The Logos term for an operator applied to terms. A wrong number of arguments,
+which a well-formed problem does not have, gives a term with no value. -/
+def Op.toSmt : Op → List SmtTerm → SmtTerm
+  | .const x s, [] => .UConst (native_string_lit x) s.toSmt
+  | .bool b, [] => .Boolean b
+  | .int n, [] => .Numeral n
+  | .not, [a] => .not a
+  | .and, [a, b] => .and a b
+  | .or, [a, b] => .or a b
+  | .eq, [a, b] => .eq a b
+  | .ite, [c, a, b] => .ite c a b
+  | .add, [a, b] => .plus a b
+  | .mul, [a, b] => .mult a b
+  | .le, [a, b] => .leq a b
+  | .div k, [a] => .div a (.Numeral k)
+  | .mod k, [a] => .mod a (.Numeral k)
+  | _, _ => .None
 
 /-- The Logos term for every node. -/
-def Problem.terms (p : Problem) : Array SmtTerm := p.fold Node.toSmt
+def Problem.terms (p : Problem) : Array SmtTerm := p.fold Op.toSmt
 
 /-- The Logos term for the node with index `i`. -/
 def Problem.term (p : Problem) (i : Nat) : SmtTerm := p.terms.getD i default

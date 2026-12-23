@@ -91,11 +91,16 @@ allowed. `p` is a `Problem`, an array of nodes that refer to earlier ones, and
 `toSmt` is its trusted meaning, so `toSmt` must stay small and readable. The
 reader is outside the theorems, so it is tested against another solver.
 
-**One bridge serves every engine.** `Problem` has a semantics of its own, a
-Boolean function `holds` of the values of the constants. The
-[bridge](../verification/EremosProofs/Bridge.lean) proves once that a problem is
-satisfiable in Logos exactly when `holds` is true for some values. Proofs about
-engines use `holds` and need nothing from Logos.
+**Engines reason about Logos's own values.** A model of Logos gives each node a
+value, and [`Op.Spec`](../verification/EremosProofs/Semantics.lean) says once what
+each operator does to values. A proof about an engine starts from there, and does not
+unfold Logos's evaluator.
+
+**A model that Eremos finds is a different thing.** It assigns values that a program
+can compute with, and some sorts have others: most real numbers have no finite
+description. So "no computable value works" does not mean `unsat`, and
+[the bridge](../verification/EremosProofs/Bridge.lean) uses such models for `sat`
+only.
 
 The [maintenance guide](maintenance.md#rules) has the rules that protect this
 contract.
@@ -111,7 +116,7 @@ structure Engine where
   run : Problem → Limits → Result
 
 def Engine.Sound (e : Engine) : Prop :=
-  ∀ p limits, p.wellFormed → e.run p limits = .unsat → ∀ ρ, p.holds ρ = false
+  ∀ p limits, p.wellFormed → e.run p limits = .unsat → ∀ M, model_wf M → ¬ p.True M
 ```
 
 - **An engine owes a proof of its `unsat` answers only.** The solver evaluates the
@@ -124,19 +129,47 @@ def Engine.Sound (e : Engine) : Prop :=
 `Sound` is stated and proven in `verification/`, so the solver compiles without
 Mathlib.
 
+### Theories are added, not built in
+
+Datatypes and the other theories in [scope](../README.md#scope) have to fit without
+changing what is there. These choices keep room for them:
+
+- **A node is an operator with a list of arguments**, of any length. Its sort, value
+  and meaning are functions of the operator alone, so nothing else lists operators.
+- **A sort describes itself completely**, as in Logos. The sort of a datatype will
+  contain its constructors, and no table has to be passed around. Lean derives
+  decidable equality for such a sort if its lists are its own mutual types, and not
+  `List`.
+- **Evaluation can decline.** The value of a selector on the wrong constructor, or of
+  a division by zero, depends on the model.
+- **Engines treat what they do not know as opaque.** A term of a new sort has the
+  domain `any`, and an operator without a rule implies nothing. Both are sound, so an
+  engine keeps working while support for a theory grows.
+
+The [maintenance guide](maintenance.md#adding-an-operator-or-a-sort) has the steps.
+
 ### First hypothesis: refutation by covering
 
-Split the space of models into finitely many cells, and show by abstract
-evaluation that the formula is false on each cell. The
-[first engine](../Eremos/Cells.lean) does this with an interval for each term.
-Congruence classes, bit patterns, automata and algebraic cells could fit the same
-theorem.
+Split the space of models into finitely many cells, and show that the formula is
+false on each. The [covering engine](../Eremos/Cover) does this:
+
+- **A cell gives each term a domain**, which describes the values it may have. For
+  Booleans and integers that is an interval. For a datatype it could be a set of
+  constructors.
+- **Rules shrink cells.** A [rule](../Eremos/Rules.lean) says what an operator implies
+  about the domains of its arguments and its result.
+- **A refuted cell teaches a cover**: a list of facts of which one must hold in every
+  model. It rules out many other cells too.
+- **Explanations need no code from the theory.** To find out which facts a deduction
+  needed, the search repeats the rule with fewer and weaker facts. So a rule and its
+  proof are all that a new operator costs.
+- **The search is not proven.** It returns its covers with hints, and a small
+  [checker](../Eremos/Cover/Check.lean) replays them. Only the checker has a proof.
 
 This could give one soundness argument for many theories, and combine theories by
 intersecting cells rather than exchanging equalities. **The main risk** is that
-covers become too large without learned relational facts. The first engine already
-shows it: it cannot refute `x < y ∧ y < x` for unbounded `x` and `y`. Milestone 2
-tests how far this goes before anything else depends on it.
+covers become too large without facts that relate terms. The engine cannot refute
+`x < y ∧ y < x` for unbounded `x` and `y`, because a domain is about one term.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -152,10 +185,14 @@ Each has a result that would change the plan.
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Combination and breadth** | sharing facts between engines, then arrays, datatypes and quantifiers | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
-**The baseline for milestone 2** is the first engine as it stands. On 90 random
-files from each logic of the 2026 SMT-LIB release, with 2.5 seconds for each file,
-it decides 35 in QF_LIA, 10 in QF_NIA and 13 in QF_IDL. No answer contradicts the
-status recorded in the file. The sample was not used for tuning.
+**Milestone 2 so far**, on 90 random files from each logic of the 2026 SMT-LIB
+release, with 2.5 seconds for each file. No answer contradicts the status recorded in
+the file.
+
+| Engine | QF_LIA | QF_NIA | QF_IDL | Total |
+| --- | --- | --- | --- | --- |
+| Splits cells and learns nothing | 35 | 10 | 13 | 58 |
+| Learns covers | 45 | 13 | 14 | 72 |
 
 ## Measuring success
 

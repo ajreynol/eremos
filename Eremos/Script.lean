@@ -42,14 +42,19 @@ def quoteString (s : String) : String := s!"\"{s.replace "\"" "\"\""}\""
 
 def errorLine (message : String) : String := s!"(error {quoteString message})"
 
-def showInt (n : Int) : String := if n < 0 then s!"(- {n.natAbs})" else toString n
+def showSort : Srt → String
+  | .bool => "Bool"
+  | .int => "Int"
+
+def showVal : Val → String
+  | .bool b => toString b
+  | .int n => if n < 0 then s!"(- {n.natAbs})" else toString n
 
 /-- The values of the declared constants. -/
 def showModel (globals : Std.TreeMap String Global) (m : Model) : String :=
-  let ρ := m.assignment
   let lines := globals.toList.filterMap fun
-    | (s, .const .bool) => some s!"  (define-fun {Sexp.quote s} () Bool {ρ.bool s})"
-    | (s, .const .int) => some s!"  (define-fun {Sexp.quote s} () Int {showInt (ρ.int s)})"
+    | (x, .const s) =>
+      (m.get x s).map fun v => s!"  (define-fun {Sexp.quote x} () {showSort s} {showVal v})"
     | _ => none
   "\n".intercalate (["("] ++ lines ++ [")"])
 

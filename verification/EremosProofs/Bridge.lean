@@ -1,191 +1,137 @@
 import Cpc.Proofs.ModelEval
-import EremosProofs.Meaning
 import EremosProofs.Model
-import EremosProofs.Problem
+import EremosProofs.Semantics
 
 /-!
-# Eremos's semantics agrees with Logos's
+# From facts about terms to answers
 
-A well-formed problem is satisfiable in Logos exactly when some assignment makes
-its assertions true (`sat_of_holds`, `unsat_of_not_holds`). Proofs about engines
-therefore use `Problem.holds`, and need nothing from Logos.
+* `unsat_of_den`: a problem is unsatisfiable if no model of Logos makes all of its
+  assertions true. Engines prove this.
+* `sat_of_holds`: a problem is satisfiable if its assertions evaluate to `true` in a
+  model that Eremos found. This is proven here for every engine.
 -/
 
 namespace Eremos
 
 open Smtm SmtEval
 
-def Val.toSmt : Val → SmtValue
-  | .bool b => .Boolean b
-  | .int n => .Numeral n
+/-- The assertions are true in `M`. -/
+def Problem.True (p : Problem) (M : SmtModel) : Prop :=
+  ∀ a ∈ p.asserts, p.den M a = .Boolean true
 
-/-- `M` gives every constant the value that `ρ` does. -/
-def Agree (M : SmtModel) (ρ : Assignment) : Prop :=
-  ∀ s, native_model_lookup M (native_string_lit s) .Bool = .Boolean (ρ.bool s) ∧
-    native_model_lookup M (native_string_lit s) .Int = .Numeral (ρ.int s)
-
-theorem native_string_lit_inj {s t : String} (h : native_string_lit s = native_string_lit t) :
-    s = t := by
-  have : s.toList = t.toList :=
-    (List.map_inj_right fun _ _ h => Char.toNat_inj.1 h).1 h
-  exact String.toList_inj.1 this
-
-theorem exists_agree_assignment {M : SmtModel} (hM : model_wf M) : ∃ ρ, Agree M ρ := by
-  choose b hb using lookup_bool hM
-  choose n hn using lookup_int hM
-  exact ⟨⟨fun s => b (native_string_lit s), fun s => n (native_string_lit s)⟩,
-    fun s => ⟨hb _, hn _⟩⟩
-
-theorem exists_agree_model (ρ : Assignment) : ∃ M, model_wf M ∧ Agree M ρ := by
-  classical
-  let name (s : native_String) : String :=
-    if h : ∃ t, native_string_lit t = s then h.choose else ""
-  have hname (t : String) : name (native_string_lit t) = t := by
-    have h : ∃ u, native_string_lit u = native_string_lit t := ⟨t, rfl⟩
-    simp only [name, h, ↓reduceDIte]
-    exact native_string_lit_inj h.choose_spec
-  obtain ⟨M, hM, h⟩ := exists_model (fun s => ρ.bool (name s)) (fun s => ρ.int (name s))
-  exact ⟨M, hM, fun s => by simpa [hname] using h (native_string_lit s)⟩
-
-/-! ## Values of terms -/
-
-theorem Node.toSmt_congr {n : Node} {f g : Nat → SmtTerm} (h : n.Agree f g) :
-    n.toSmt f = n.toSmt g := by
-  cases n <;> simp_all [Node.Agree, Node.children, Node.toSmt]
-
-theorem eq_bool_of_srt {v : Val} (h : v.srt = .bool) : ∃ b, v = .bool b := by
-  cases v <;> simp_all [Val.srt]
-
-theorem eq_int_of_srt {v : Val} (h : v.srt = .int) : ∃ n, v = .int n := by
-  cases v <;> simp_all [Val.srt]
-
-variable {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} {ρ : Assignment} (hM : Agree M ρ)
-include hp hM
-
-/-- The value of a node is the value of its term in Logos. -/
-theorem eval_term (i : Nat) (hi : i < p.nodes.size) :
-    __smtx_model_eval M (p.term i) = (p.value ρ i).toSmt := by
-  induction i using Nat.strongRecOn with
-  | ind i ih =>
-    have hlt := p.child_lt hp hi
-    have hsort := p.isSome_sortOf hp hi
-    rw [p.sortOf_eq hp hi] at hsort
-    have hterm : p.term i = p.nodes[i].toSmt p.term := by
-      rw [Problem.term, Problem.terms, p.fold_getD _ _ hi]
-      exact Node.toSmt_congr fun a ha => by simp [hlt a ha, Problem.term, Problem.terms]
-    rw [hterm, p.value_eq hp ρ hi]
-    have ih : ∀ a ∈ p.nodes[i].children,
-        __smtx_model_eval M (p.term a) = (p.value ρ a).toSmt :=
-      fun a ha => ih a (hlt a ha) (Nat.lt_trans (hlt a ha) hi)
-    have hbool : ∀ a, p.sortOf a = some .bool → ∃ b, p.value ρ a = .bool b :=
-      fun a h => eq_bool_of_srt (p.srt_value ρ h)
-    have hint : ∀ a, p.sortOf a = some .int → ∃ n, p.value ρ a = .int n :=
-      fun a h => eq_int_of_srt (p.srt_value ρ h)
-    clear hterm hlt
-    generalize p.nodes[i] = n at *
-    cases n with
-    | const s x =>
-      cases s <;> simp [Node.toSmt, Srt.toSmt, Node.value, Val.toSmt, __smtx_model_eval, hM x]
-    | bool b => simp [Node.toSmt, Node.value, Val.toSmt, __smtx_model_eval]
-    | int n => simp [Node.toSmt, Node.value, Val.toSmt, __smtx_model_eval]
-    | not a =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hbool a hsort
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asBool, __smtx_model_eval,
-        ih a (by simp [Node.children]), hx, __smtx_model_eval_not, native_not]
-    | and a b =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hbool a hsort.1
-      obtain ⟨y, hy⟩ := hbool b hsort.2
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asBool, __smtx_model_eval,
-        ih a (by simp [Node.children]), ih b (by simp [Node.children]), hx, hy,
-        __smtx_model_eval_and, SmtEval.native_and]
-    | or a b =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hbool a hsort.1
-      obtain ⟨y, hy⟩ := hbool b hsort.2
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asBool, __smtx_model_eval,
-        ih a (by simp [Node.children]), ih b (by simp [Node.children]), hx, hy,
-        __smtx_model_eval_or, SmtEval.native_or]
-    | eq a b =>
-      simp only [Node.toSmt, Node.value, __smtx_model_eval,
-        ih a (by simp [Node.children]), ih b (by simp [Node.children])]
-      cases p.value ρ a <;> cases p.value ρ b <;>
-        simp [Val.toSmt, __smtx_model_eval_eq, native_veq, beq_eq_decide]
-    | ite c a b =>
-      simp only [Node.sort] at hsort
-      split at hsort
-      · next h =>
-        obtain ⟨x, hx⟩ := hbool c h.1
-        cases x <;>
-          simp [Node.toSmt, Node.value, Val.toSmt, Val.asBool, __smtx_model_eval,
-            ih a (by simp [Node.children]), ih b (by simp [Node.children]),
-            ih c (by simp [Node.children]), hx, __smtx_model_eval_ite]
-      · simp at hsort
-    | add a b =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hint a hsort.1
-      obtain ⟨y, hy⟩ := hint b hsort.2
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asInt, __smtx_model_eval,
-        ih a (by simp [Node.children]), ih b (by simp [Node.children]), hx, hy,
-        __smtx_model_eval_plus, native_zplus]
-    | mul a b =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hint a hsort.1
-      obtain ⟨y, hy⟩ := hint b hsort.2
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asInt, __smtx_model_eval,
-        ih a (by simp [Node.children]), ih b (by simp [Node.children]), hx, hy,
-        __smtx_model_eval_mult, native_zmult]
-    | le a b =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hint a hsort.1
-      obtain ⟨y, hy⟩ := hint b hsort.2
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asInt, __smtx_model_eval,
-        ih a (by simp [Node.children]), ih b (by simp [Node.children]), hx, hy,
-        __smtx_model_eval_leq, native_zleq]
-    | div a k =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hint a hsort.1
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asInt, __smtx_model_eval,
-        ih a (by simp [Node.children]), hx, __smtx_model_eval_eq, native_veq, hsort.2,
-        __smtx_model_eval_ite, __smtx_model_eval_div_total, native_div_total]
-    | mod a k =>
-      simp only [Node.sort, Option.isSome_ite] at hsort
-      obtain ⟨x, hx⟩ := hint a hsort.1
-      simp [Node.toSmt, Node.value, Val.toSmt, Val.asInt, __smtx_model_eval,
-        ih a (by simp [Node.children]), hx, __smtx_model_eval_eq, native_veq, hsort.2,
-        __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
-
-/-- The value of a problem in Logos says whether its assertions hold. -/
-theorem eval_toSmt : __smtx_model_eval M p.toSmt = .Boolean (p.holds ρ) := by
-  have hassert : ∀ a ∈ p.asserts.toList,
-      __smtx_model_eval M (p.term a) = .Boolean (p.value ρ a).asBool := by
-    intro a ha
-    have hsort := p.sortOf_assert hp (Array.mem_toList_iff.1 ha)
-    obtain ⟨b, hb⟩ := eq_bool_of_srt (p.srt_value ρ hsort)
-    rw [eval_term hp hM a (p.lt_size_of_sortOf hsort), hb]
-    rfl
-  have hholds : p.holds ρ = p.asserts.toList.all fun a => (p.value ρ a).asBool := by
-    simp [Problem.holds, Problem.value]
-  rw [hholds, Problem.toSmt]
+/-- The conjunction of the assertions is true or false, and says whether all are
+true. -/
+theorem eval_toSmt {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} (hM : model_wf M) :
+    ∃ b, __smtx_model_eval M p.toSmt = .Boolean b ∧ (b = true ↔ p.True M) := by
+  have hassert : ∀ a ∈ p.asserts.toList, ∃ b, __smtx_model_eval M (p.term a) = .Boolean b :=
+    fun a ha => eq_boolean_of_typeof
+      (p.typeof_den hM (p.sortOf_assert hp (Array.mem_toList_iff.1 ha)))
+  simp only [Problem.True, ← Array.mem_toList_iff, Problem.toSmt, Problem.den]
   generalize p.asserts.toList = l at hassert
   induction l with
-  | nil => simp [__smtx_model_eval]
+  | nil => exact ⟨true, by simp [__smtx_model_eval]⟩
   | cons a l ih =>
     simp only [List.mem_cons, forall_eq_or_imp] at hassert
-    simp [__smtx_model_eval, hassert.1, ih hassert.2, __smtx_model_eval_and, SmtEval.native_and]
+    obtain ⟨x, hx⟩ := hassert.1
+    obtain ⟨y, hy, hiff⟩ := ih hassert.2
+    refine ⟨x && y, ?_, ?_⟩
+    · simp [__smtx_model_eval, hx, hy, __smtx_model_eval_and, SmtEval.native_and]
+    · simp [hx, hiff]
 
-omit hM in
-/-- A problem that some assignment satisfies is satisfiable in Logos. -/
-theorem sat_of_holds (h : p.holds ρ = true) : smt_satisfiability p.toSmt true := by
-  obtain ⟨M, hwf, hM⟩ := exists_agree_model ρ
-  exact .intro_true _ ⟨M, hwf, by rw [eval_toSmt hp hM, h]⟩
+/-- A problem is unsatisfiable in Logos if no model makes its assertions true. -/
+theorem unsat_of_den {p : Problem} (hp : p.wellFormed = true)
+    (h : ∀ M, model_wf M → ¬ p.True M) : smt_satisfiability p.toSmt false := by
+  refine .intro_false _ fun M hM => ?_
+  obtain ⟨b, hb, hiff⟩ := eval_toSmt hp hM
+  cases b
+  · exact hb
+  · exact absurd (hiff.1 rfl) (h M hM)
 
-omit hM ρ in
-/-- A problem that no assignment satisfies is unsatisfiable in Logos. -/
-theorem unsat_of_not_holds (h : ∀ ρ, p.holds ρ = false) : smt_satisfiability p.toSmt false := by
-  refine .intro_false _ fun M hwf => ?_
-  obtain ⟨ρ, hM⟩ := exists_agree_assignment hwf
-  rw [eval_toSmt hp hM, h ρ]
+/-! ## Evaluation -/
+
+theorem Val.eval_eq (u v : Val) :
+    __smtx_model_eval_eq u.toSmt v.toSmt = .Boolean (decide (u = v)) := by
+  have hinj : u.toSmt = v.toSmt ↔ u = v := by cases u <;> cases v <;> simp [toSmt]
+  unfold __smtx_model_eval_eq
+  split
+  · next h _ => cases u <;> simp [toSmt] at h
+  · simp only [native_veq, hinj]
+
+/-- Where the evaluator gives a value, Logos gives the same one. -/
+theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs : List Val}
+    {v : Val} (h : op.eval m vs = some v) {ts : List SmtTerm}
+    (hts : List.Forall₂ (fun t u => __smtx_model_eval M t = Val.toSmt u) ts vs) :
+    __smtx_model_eval M (op.toSmt ts) = v.toSmt := by
+  unfold Op.eval at h
+  split at h
+  · cases hts
+    simpa [Op.toSmt, __smtx_model_eval] using hm _ _ _ h
+  · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt]
+  · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt]
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_not, native_not]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_and,
+      SmtEval.native_and]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_or,
+      SmtEval.native_or]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp only [Op.toSmt, __smtx_model_eval, ha, hb]
+    exact Val.eval_eq _ _
+  · next c u w =>
+    obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hts
+    cases h
+    simp only [Op.toSmt, __smtx_model_eval, ha, hb, hc]
+    cases c <;> simp [Val.toSmt, __smtx_model_eval_ite]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_plus, native_zplus]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_mult, native_zmult]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_leq, native_zleq]
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · simp at h
+    · next hk =>
+      cases h
+      simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, __smtx_model_eval_div_total, native_div_total]
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · simp at h
+    · next hk =>
+      cases h
+      simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
+  · simp at h
+
+theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m) (i : Nat)
+    (v : Val) (h : p.valueOf m i = some v) : p.den M i = v.toSmt := by
+  induction i using Nat.strongRecOn generalizing v with
+  | ind i ih =>
+    obtain ⟨hi, vs, hv, hargs⟩ := p.valueOf_node h
+    have hlt : ∀ a ∈ p.nodes[i].args, a < i := by
+      intro a ha
+      obtain ⟨_, _, h⟩ := Problem.exists_of_mem hargs a ha
+      exact h.1
+    rw [Problem.den, p.term_node hi hlt]
+    refine Op.eval_sound hm hv (List.forall₂_map_left_iff.2 ?_)
+    exact hargs.imp fun a u h => ih a h.1 u h.2
+
+/-- A problem is satisfiable in Logos if its assertions evaluate to `true`. -/
+theorem sat_of_holds {p : Problem} (hp : p.wellFormed = true) {m : Model} (h : p.holds m = true) :
+    smt_satisfiability p.toSmt true := by
+  obtain ⟨M, hM, hm⟩ := exists_agree m
+  obtain ⟨b, hb, hiff⟩ := eval_toSmt hp hM
+  refine .intro_true _ ⟨M, hM, ?_⟩
+  rw [hb, hiff.2 fun a ha => den_of_valueOf hm a _ (p.holds_iff.1 h a ha)]
 
 end Eremos

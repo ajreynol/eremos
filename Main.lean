@@ -7,11 +7,11 @@ import Eremos.Script
 input.
 -/
 
-def usage : String := "usage: eremos [--steps N] [FILE]
+def usage : String := s!"usage: eremos [--steps N] [FILE]
 
 Run the SMT-LIB script in FILE, or in standard input if there is no FILE.
 
-  --steps N   give up on a problem after N steps (default 100000)"
+  --steps N   give up on a problem after N steps (default {({} : Eremos.Limits).steps})"
 
 structure Options where
   limits : Eremos.Limits := {}
