@@ -403,9 +403,12 @@ Eremos refutes none that cvc5 does not.
 
 **Still to do:**
 
-1. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
-2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
-3. **Models with datatypes,** which `sat` needs.
+1. **Bit-vectors that are equal bit by bit.** Covers do not refute
+   `a & (2^31 - 1) ≠ a urem 2^31` at width 64 in 20 seconds, with no quantifier around it. Four
+   of the 19 files that only cvc5 refutes need this or something similar.
+2. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
+3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
+4. **Models with datatypes,** which `sat` needs.
 
 ## Measuring success
 
