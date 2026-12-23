@@ -151,9 +151,6 @@ theorem spec_int {k : Int} {us : List SmtValue} {w : SmtValue} (h : Op.Spec (.in
 theorem spec_add {us : List SmtValue} {w : SmtValue} (h : Op.Spec .add us w) :
     ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral (x + y) := by cases h; exact ⟨_, _, rfl, rfl⟩
 
-theorem spec_mul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .mul us w) :
-    ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral (x * y) := by cases h; exact ⟨_, _, rfl, rfl⟩
-
 theorem spec_le {us : List SmtValue} {w : SmtValue} (h : Op.Spec .le us w) :
     ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Boolean (decide (x ≤ y)) := by
   cases h; exact ⟨_, _, rfl, rfl⟩
@@ -513,9 +510,10 @@ theorem Itv.of_within {I : Itv} {n k : Int} (hn : n ∈ I) {upper : Bool}
     obtain ⟨u, hu, h⟩ := h
     exact (hn.2 u hu).trans h
 
-theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
+theorem simpleInequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
     {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v) {s : Source}
-    {x : Linear} (h : inequality p sorts p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
+    {x : Linear} (h : simpleInequality p sorts p.linears get s = some x) :
+    0 ≤ x.eval (numOf v) := by
   have hl := linears_sound hp
   -- What the domain of a Boolean says about its value.
   have hbool : ∀ {i : Nat} {b : Bool}, v i = .Boolean b →
@@ -527,7 +525,7 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
       cases b <;> simp_all
     · have := Itv.le_zero_of_isFalse hmem h
       cases b <;> simp_all
-  unfold inequality at h
+  unfold simpleInequality at h
   dsimp only at h
   split at h
   · split at h
@@ -727,6 +725,75 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
       cases h
       simp only [Linear.eval_sub, hl, numOf, this, sub_self, le_refl]
     · cases h
+  · cases h
+
+omit hp in
+/-- The product of two expressions has the product of their values. -/
+theorem eval_times {f : Nat → Int} {name : Nat → Nat → Option Nat}
+    (hname : ∀ i j n, name i j = some n → f n = f i * f j) {x y z : Linear}
+    (h : x.times name y = some z) : z.eval f = x.eval f * y.eval f := by
+  have row : ∀ (i : Nat) (ys : List (Nat × Int)) (r : Linear),
+      (ys.foldr (init := some ((Linear.term i).scale y.const)) fun (j, b) row => do
+        return (← row).add ((Linear.term (← name i j)).scale b)) = some r →
+      r.eval f = f i * (y.const + Linear.evalTerms f ys) := by
+    intro i ys
+    induction ys with
+    | nil => intro r h; cases h; simp [Linear.evalTerms, mul_comm]
+    | cons t ys ih =>
+      intro r h
+      simp only [List.foldr_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] at h
+      obtain ⟨s, hs, n, hn, rfl⟩ := h
+      rw [Linear.eval_add, Linear.eval_scale, Linear.eval_term, ih s hs, hname i _ n hn]
+      simp only [Linear.evalTerms]
+      ring
+  have rows : ∀ (xs : List (Nat × Int)) (r : Linear),
+      (xs.foldr (init := some (y.scale x.const)) fun (i, a) sum => do
+        let row ← y.terms.foldr (init := some ((Linear.term i).scale y.const)) fun (j, b) row => do
+          return (← row).add ((Linear.term (← name i j)).scale b)
+        return (← sum).add (row.scale a)) = some r →
+      r.eval f = (x.const + Linear.evalTerms f xs) * y.eval f := by
+    intro xs
+    induction xs with
+    | nil => intro r h; cases h; simp [Linear.evalTerms]
+    | cons t xs ih =>
+      intro r h
+      simp only [List.foldr_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] at h
+      obtain ⟨q, hq, s, hs, rfl⟩ := h
+      have hq := row t.1 y.terms q (by simpa using hq)
+      have hs := ih s (by simpa using hs)
+      rw [Linear.eval_add, Linear.eval_scale, hs, hq]
+      simp only [Linear.evalTerms, Linear.eval]
+      ring
+  exact rows x.terms z h
+
+theorem productOf_sound {nodes : List Nat} {i j n : Nat}
+    (h : productOf p p.linears nodes i j = some n) : numOf v n = numOf v i * numOf v j := by
+  have h := List.find?_some h
+  split at h
+  · next a b hn =>
+    obtain ⟨x, y, ha, hb, hr⟩ := mul_node hp hn
+    have hla := linears_sound hp a
+    have hlb := linears_sound hp b
+    rw [numOf_numeral ha] at hla
+    rw [numOf_numeral hb] at hlb
+    rw [numOf_numeral hr]
+    rcases of_decide_eq_true h with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;>
+      rw [h1, Linear.eval_term] at hla <;> rw [h2, Linear.eval_term] at hlb <;> rw [hla, hlb]
+    exact mul_comm _ _
+  · cases h
+
+theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
+    {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v) {s : Source}
+    {x : Linear} (h : inequality p sorts p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
+  unfold inequality at h
+  split at h
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, y, hy, h⟩ := h
+    rw [eval_times (fun _ _ _ => productOf_sound hp) h]
+    exact mul_nonneg (simpleInequality_sound hp hv hlinks hx) (simpleInequality_sound hp hv hlinks hy)
+  · exact simpleInequality_sound hp hv hlinks h
 
 theorem combine_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
     {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v)

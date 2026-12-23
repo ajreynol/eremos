@@ -88,6 +88,8 @@ inductive Request where
   | equation (a b : Nat)
   /-- What the constructor with index `c` builds from the fields of `x`. -/
   | unfold (x c : Nat)
+  /-- The product of two integers. -/
+  | product (a b : Nat)
 deriving Inhabited
 
 inductive Outcome where
@@ -235,7 +237,7 @@ def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (N
     | .equation i => [(i, .bool true)]
     | .branch i => value (p.nodes[i]!.args.headD 0)
     | .value a b => value a ++ value b
-    | .congruence .. | .field .. | .argument .. => []
+    | .congruence .. | .product .. | .field .. | .argument .. => []
 
 /-- Facts that suffice for links and their goal to restrict `t` to `target` before entry
 `e`. -/
@@ -809,10 +811,24 @@ def violated (ctx : Context) (s : Search) : Option Nat :=
       then some j else none
     | _ => none
 
-/-- A comparison to split on, because two integers are equal in the solution of the simplex
-that have to be different. -/
+/-- The classes of the factors of products that are wrong in the solution of the simplex. -/
+def wrongFactors (ctx : Context) (s : Search) : Std.HashSet Nat := Id.run do
+  let mut found := {}
+  if ctx.equations.enabled then
+    let value := s.bounds.valueOf ctx.arithmetic
+    for q in ctx.arithmetic.products do
+      if value (.term q.node) != value q.first * value q.second then
+        found := (found.insert s.classes.root[q.a]!).insert s.classes.root[q.b]!
+  return found
+
+/-- A comparison to split on, because two integers have to be different, and
+
+* they are equal in the solution of the simplex, or
+* they are factors of products that are wrong in it. Their order is an inequality, which can be
+  multiplied by others. -/
 def separate (ctx : Context) (s : Search) : Option Nat :=
   let undecided (t : Nat) : Bool := s.doms[t]!.point?.isNone
+  let factors := wrongFactors ctx s
   ctx.comparisons.findSome? fun (i, j, k) =>
     if !s.doms[i]!.itv.isFalse || !undecided j || !undecided k then none
     else if ctx.sorts[ctx.graph.nodes[i]!.args.headD 0]! != some .int then none
@@ -820,7 +836,10 @@ def separate (ctx : Context) (s : Search) : Option Nat :=
     else match ctx.graph.nodes[i]!.args with
       | [a, b] =>
         let x := ctx.linears[a]!.sub ctx.linears[b]!
-        if solutionOf ctx s x == some 0 then some (if s.phase[j]! then k else j) else none
+        let multiplied := !factors.isEmpty && !x.terms.isEmpty &&
+          x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
+        if multiplied || solutionOf ctx s x == some 0 then some (if s.phase[j]! then k else j)
+        else none
       | _ => none
 
 /-- What terms of a datatype need, because they have to be different or have few values: a
@@ -939,6 +958,47 @@ def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
       if let some pair := (n.args.zip g.nodes[j]!.args).find? fun (a, b) => differ a b then
         found := pair :: found
   return found.reverse
+
+/-- The most products to ask for at once. -/
+def maxProducts : Nat := 20
+
+/-- Products that equal others, because a factor is replaced by an equal term. They are of use if
+the solution of the simplex is wrong about a product, and
+
+* the other term is a sum, so that the product is one of other terms, or
+* two inequalities can be multiplied once the product is there. -/
+def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
+  let a := ctx.arithmetic
+  if !ctx.equations.enabled || a.products.isEmpty then return []
+  let g := ctx.graph
+  let value := s.bounds.valueOf a
+  let root (t : Nat) : Nat := s.classes.root[t]!
+  let known (t u : Nat) : Bool := g.index.contains ⟨.mul, [t, u]⟩ || g.index.contains ⟨.mul, [u, t]⟩
+  let mut found := []
+  for q in a.products do
+    if value (.term q.node) == value q.first * value q.second then continue
+    for (t, u) in [(q.a, q.b), (q.b, q.a)] do
+      for t' in s.classes.terms[root t]! do
+        if t' != t && g.linears[t']! != .term t' && !g.linears[t']!.terms.isEmpty && !known t' u then
+          found := (t', u) :: found
+  -- The products by the classes of their factors.
+  let classes := a.products.foldl (init := ({} : Std.HashMap (Nat × Nat) Nat)) fun m q =>
+    (m.insert (root q.a, root q.b) q.node).insert (root q.b, root q.a) q.node
+  let roots := a.factors.foldl (init := ({} : Std.HashSet Nat)) fun m t => m.insert (root t)
+  let factors := Bounds.factorsIn a s.doms <| (Array.range a.bounds.size).filter fun k =>
+    a.bounds[k]!.expression.terms.all fun (t, _) => roots.contains (root t)
+  for i in [0:factors.size] do
+    let (_, _, x) := factors[i]!
+    for j in [i:factors.size] do
+      if found.length ≥ maxProducts then break
+      let (_, _, y) := factors[j]!
+      let name (t u : Nat) : Option Nat := classes[(root t, root u)]?
+      let some e := x.times name y | continue
+      if value e < 0 then
+        for (t, _) in x.terms do
+          for (u, _) in y.terms do
+            if !known t u && !found.contains (t, u) then found := (t, u) :: found
+  return found.eraseDups.take maxProducts
 
 /-- The number that a value stands for. -/
 def numberOf : Option Val → Int
@@ -1118,7 +1178,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         return ← loop limit restarts nextRestart
       let mut requests := pairs.filterMap fun (a, b) =>
         if (equation a b).isNone then some (.equation a b) else none
-      requests := unfolds ++ requests
+      requests := unfolds ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
       if ctx.justify then
         let mut (instances, waiting) ← findInstances true
         -- Try all terms when the patterns find nothing more.
@@ -1247,6 +1307,10 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := g.generation[x]! })
       if let some (.datatype d) := g.sorts[x]! then Graph.unfold d c x
+    | .product a b =>
+      let g ← get
+      modify ({ · with current := max g.generation[a]! g.generation[b]! })
+      let _ ← Graph.add ⟨.mul, [a, b]⟩
   return covers
 
 /-- Search in larger and larger graphs. The nodes from `start` on and the covers `new` have

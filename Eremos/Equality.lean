@@ -22,6 +22,8 @@ inductive Link where
   | value (a b : Nat)
   /-- The same operator is applied to arguments that are equal by earlier links. -/
   | congruence (a b : Nat)
+  /-- Two products of integers whose factors are equal by earlier links, in the other order. -/
+  | product (a b : Nat)
   /-- The selector `i` is applied to a term that equals `k`, an application of its
   constructor. So it equals an argument of that. -/
   | field (i k : Nat)
@@ -76,6 +78,10 @@ def Link.pair (p : Problem) (sorts : Array (Option Srt)) (get : Nat → Dom) (c 
     | some m, some n =>
       if m.op = n.op ∧ m.op.binds = none ∧ m.args.length = n.args.length ∧
         (m.args.zip n.args).all fun (x, y) => c.same x y then some (a, b) else none
+    | _, _ => none
+  | .product a b => match p.nodes[a]?, p.nodes[b]? with
+    | some ⟨.mul, [x, y]⟩, some ⟨.mul, [z, w]⟩ =>
+      if c.same x w ∧ c.same y z then some (a, b) else none
     | _, _ => none
   | .field i k => match p.nodes[i]?, p.nodes[k]? with
     | some ⟨.select d n j, [x]⟩, some ⟨.construct e m, args⟩ =>

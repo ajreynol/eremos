@@ -21,6 +21,10 @@ theorem spec_eq_typeof {x y w : SmtValue} (h : Op.Spec .eq [x, y] w) :
     __smtx_typeof_value x = __smtx_typeof_value y := by
   cases h with | eq h => exact h
 
+theorem spec_mul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .mul us w) :
+    ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral (x * y) := by
+  cases h; exact ⟨_, _, rfl, rfl⟩
+
 /-- What an application of a constructor says. -/
 theorem spec_construct {d : Datatype} {c : Nat} {us : List SmtValue} {w : SmtValue}
     (h : Op.Spec (.construct d c) us w) :
@@ -253,6 +257,21 @@ theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b :
             simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true, List.length_cons,
               Nat.add_right_cancel_iff] at hlen hargs
             rw [List.map_cons, List.map_cons, hc.same hargs.1, ih bs hlen hargs.2]
+      · simp at h
+    · simp at h
+  | product x y =>
+    simp only [Link.pair] at h
+    split at h
+    · next x y z w hm hn =>
+      split at h
+      · next hall =>
+        cases h
+        obtain ⟨m, n, hmn, ha⟩ := spec_mul (spec_node hp hM hm)
+        obtain ⟨m', n', hmn', hb⟩ := spec_mul (spec_node hp hM hn)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hmn hmn'
+        have h1 := hmn.1.symm.trans ((hc.same hall.1).trans hmn'.2)
+        have h2 := hmn.2.symm.trans ((hc.same hall.2).trans hmn'.1)
+        rw [ha, hb, SmtValue.Numeral.inj h1, SmtValue.Numeral.inj h2, mul_comm]
       · simp at h
     · simp at h
   | field i k =>

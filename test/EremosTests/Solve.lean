@@ -145,6 +145,14 @@ def ofProduct (s : Source) : Option Linear :=
 #guard ofProduct (.multiple 2 2 true true) == none
 #guard inequality product product.sorts product.linears (#[.any, .num (.point 5)].getD · .any)
   (.multiple 2 5 false false) == some ⟨0, [(0, -5), (2, 1)]⟩
+-- The product of two inequalities: (x - 2) * (3 - y) ≥ 0. It needs the product of x and y.
+#guard ofProduct (.times (.bound 0 false) (.bound 1 true) [2]) == some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
+#guard ofProduct (.times (.bound 1 true) (.bound 0 false) [2]) == some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
+#guard ofProduct (.times (.bound 0 false) (.bound 1 true) []) == none
+#guard ofProduct (.times (.bound 0 false) (.bound 1 true) [0, 1]) == none
+#guard ofProduct (.times (.bound 0 false) (.bound 0 false) [2]) == none
+-- Both have to hold: x has no upper bound.
+#guard ofProduct (.times (.bound 0 true) (.bound 1 true) [2]) == none
 -- A cover that does hold can be learned, but refutes nothing.
 #guard !check satisfiable {} #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
 #guard check { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } {} #[.shrink (.node 1)]
@@ -175,6 +183,24 @@ def squares (last : List Nat) : List Node := [x, y, int (-1), ⟨.mul, [2, 1]⟩
 -- With y < 0 instead it holds, for x = 0.
 #guard !isCovered [x, y, int 0, int 1, ⟨.eq, [0, 2]⟩, ⟨.eq, [0, 3]⟩, ⟨.or, [4, 5]⟩, ⟨.le, [2, 1]⟩,
   ⟨.not, [7]⟩, ⟨.mul, [0, 1]⟩, ⟨.le, [9, 1]⟩, ⟨.not, [10]⟩] [6, 8, 11]
+
+/-- `0` to `2` are x, y and z, `3` is `0`, and `4` and `5` are x * z and z * y. -/
+def monotone (rest : List Node) : List Node :=
+  [x, y, ⟨.const "z" .int, []⟩, int 0, ⟨.mul, [0, 2]⟩, ⟨.mul, [2, 1]⟩, ⟨.le, [0, 1]⟩, ⟨.le, [3, 2]⟩,
+    ⟨.le, [4, 5]⟩, ⟨.not, [8]⟩] ++ rest
+-- x ≤ y ∧ 0 ≤ z ∧ x * z > z * y
+#guard isCovered (monotone []) [6, 7, 9]
+-- For z < 0 it holds, and so it does if nothing is known of z.
+#guard !isCovered (monotone [⟨.not, [7]⟩]) [6, 10, 9]
+#guard !isCovered (monotone []) [6, 9]
+-- x = y * z + w ∧ 0 ≤ w < y ∧ x div y ≠ z
+def quotient : List Node :=
+  [x, y, ⟨.const "z" .int, []⟩, ⟨.const "w" .int, []⟩, int 0, ⟨.mul, [1, 2]⟩, ⟨.add, [5, 3]⟩,
+    ⟨.eq, [0, 6]⟩, ⟨.le, [4, 3]⟩, ⟨.le, [1, 3]⟩, ⟨.not, [9]⟩, ⟨.quotient, [0, 1]⟩, ⟨.eq, [11, 2]⟩,
+    ⟨.not, [12]⟩]
+#guard isCovered quotient [7, 8, 10, 13]
+-- Without w < y it holds.
+#guard !isCovered quotient [7, 8, 13]
 
 /-! ## Functions -/
 
@@ -219,6 +245,23 @@ def follows (links : List Link) (goal : Goal) (equal : Dom := .bool true) : Bool
 -- Values of different sorts differ, and so do terms without a single value.
 #guard !follows [.value 5 2] (.same 5 2)
 #guard !follows [.value 5 6] (.same 5 6) .any
+-- The factors of a product can be in the other order. Here 6 is `f a * f b`, 7 is `f b * f b`, and
+-- 5 and 8 are `f a * x` and `x * f b`.
+def factors : Problem := { nodes := #[a, b, f 0, f 1, x, ⟨.mul, [2, 4]⟩, ⟨.mul, [2, 3]⟩,
+  ⟨.mul, [3, 3]⟩, ⟨.mul, [4, 3]⟩, ⟨.eq, [0, 1]⟩, ⟨.eq, [5, 8]⟩, ⟨.not, [10]⟩, ⟨.add, [4, 3]⟩] }
+def sameFactors (links : List Link) (i j : Nat) : Bool :=
+  let get (i : Nat) : Dom := if i == 9 then .bool true else .any
+  !((Goal.same i j).implied factors get (Eremos.links factors factors.sorts get links)).isEmpty
+#guard sameFactors [.equation 9, .congruence 2 3, .product 5 8] 5 8
+#guard sameFactors [.equation 9, .congruence 2 3, .product 6 7] 6 7
+#guard !sameFactors [.product 5 8] 5 8
+#guard !sameFactors [.equation 9, .congruence 2 3, .congruence 5 8] 5 8
+#guard !sameFactors [.equation 9, .congruence 2 3, .product 5 7] 5 7
+-- A sum is not a product.
+#guard !sameFactors [.equation 9, .congruence 2 3, .product 5 12] 5 12
+-- a = b ∧ f a * x ≠ x * f b
+#guard isCovered factors.nodes.toList [9, 11]
+#guard !isCovered factors.nodes.toList [11]
 -- Applications of different functions are not congruent.
 #guard !follows [.equation 4, .congruence 2 0] (.same 2 0)
 

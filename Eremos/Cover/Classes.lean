@@ -32,7 +32,7 @@ structure Equations where
   numbers : Array Nat := #[]
 
 def Equations.ofGraph (g : Graph) : Equations :=
-  if g.ground.all (!g.member[·]!) then {}
+  if !g.functional then {}
   else {
     enabled := true, member := g.member
     users := g.uses.functions, equations := g.uses.equations, branches := g.uses.branches
@@ -147,16 +147,25 @@ where
       if let some (_, l) := c.edge[t]! then
         match l with
         | .congruence x y => for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args do s := go x y s
+        | .product x y =>
+          for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args.reverse do s := go x y s
         | .field i k => s := go (g.nodes[i]!.args.headD 0) k s
         | .argument x y _ => s := go x y s
         | _ => pure ()
         s := (s.1, s.2.push l)
     return s
 
+/-- The link between applications of one function to equal arguments. -/
+def congruence (g : Graph) (c : Classes) (i j : Nat) : Link :=
+  let same := (g.nodes[i]!.args.zip g.nodes[j]!.args).all fun (x, y) => c.root[x]! == c.root[y]!
+  if same then .congruence i j else .product i j
+
 /-- Look up an application, or add it. `at` is the length of the search's trail. -/
 def enter (g : Graph) (i «at» : Nat) (c : Classes) : Nat × Classes :=
   let n := g.nodes[i]!
-  let key := (g.head[i]!, n.args.map (c.root[·]!))
+  let args := n.args.map (c.root[·]!)
+  -- The order of the factors of a product does not matter.
+  let key := (g.head[i]!, if n.op matches .mul then args.mergeSort else args)
   let c := { c with work := c.work + 1 }
   match c.applications[key]? with
   | some j => (j, c)
@@ -228,7 +237,7 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
           let (other, c') := c.enter g i «at»
           c := c'
           if other != i && c.root[other]! != c.root[i]! then
-            rest := (i, other, .congruence i other) :: rest
+            rest := (i, other, c.congruence g i other) :: rest
       return merge g q doms «at» rest c
 
 /-- The largest class in which a change of one term's bounds is passed on to the others. -/
@@ -283,10 +292,10 @@ def update (g : Graph) (q : Equations) (doms : Array Dom)
     for i in g.ground do
       if let ⟨.eq, [a, b]⟩ := g.nodes[i]! then
         if a == b && q.member[a]! then c := { c with found := c.found.push (.equation i, i) }
-      if g.nodes[i]!.op.isFunction then
+      if g.nodes[i]!.op.isFunction || g.isProduct i then
         let (other, c') := c.enter g i 0
         c := c'
-        if other != i then c := c.merge g q doms 0 [(i, other, .congruence i other)]
+        if other != i then c := c.merge g q doms 0 [(i, other, c.congruence g i other)]
       if g.nodes[i]!.op matches .construct .. then
         c := c.merge g q doms 0 (fields g q i #[i])
     for t in g.ground do c := c.visit g q doms 0 t

@@ -132,6 +132,9 @@ inductive Source where
   | square (node : Nat) (k : Int)
   /-- `a ≤ b`, because the links say that these terms are equal. -/
   | equal (links : List Link) (a b : Nat)
+  /-- `x * y ≥ 0` for what two other sources say, `x ≥ 0` and `y ≥ 0`. These cannot be of this
+  kind. `nodes` has the products of terms that this needs. -/
+  | times (s t : Source) (nodes : List Nat)
 deriving Repr, Inhabited, BEq, DecidableEq, Hashable
 
 /-- Every number in the interval is at most `k` if `upper`, and at least `k` if not. -/
@@ -141,8 +144,24 @@ def Itv.within (I : Itv) (k : Int) (upper : Bool) : Bool :=
 /-- `x ≤ y` if `upper`, and `y ≤ x` if not, as an expression that is not negative. -/
 def Linear.compare (upper : Bool) (x y : Linear) : Linear := if upper then y.sub x else x.sub y
 
-/-- An inequality, as an expression that is not negative, if the domains imply it. -/
-def inequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
+/-- The product of two expressions, where `name` gives a term for the product of two terms. -/
+def Linear.times (name : Nat → Nat → Option Nat) (x y : Linear) : Option Linear :=
+  x.terms.foldr (init := some (y.scale x.const)) fun (i, a) sum => do
+    let row ← y.terms.foldr (init := some ((Linear.term i).scale y.const)) fun (j, b) row => do
+      return (← row).add ((Linear.term (← name i j)).scale b)
+    return (← sum).add (row.scale a)
+
+/-- The first of the nodes that is the product of two terms. -/
+def productOf (p : Problem) (linears : Array Linear) (nodes : List Nat) (i j : Nat) : Option Nat :=
+  nodes.find? fun n => match p.nodes[n]? with
+    | some ⟨.mul, [a, b]⟩ =>
+      let (x, y) := (linears.getD a (.term a), linears.getD b (.term b))
+      (x = .term i ∧ y = .term j) ∨ (x = .term j ∧ y = .term i)
+    | _ => false
+
+/-- An inequality, as an expression that is not negative, if the domains imply it. This is for
+every source but a product of two others. -/
+def simpleInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
     (get : Nat → Dom) (s : Source) : Option Linear :=
   let linear (a : Nat) : Linear := linears.getD a (.term a)
   match s with
@@ -201,6 +220,16 @@ def inequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linea
     | _ => none
   | .equal ls a b =>
     if (links p sorts get ls).same a b then some ((linear b).sub (linear a)) else none
+  | .times .. => none
+
+/-- An inequality, as an expression that is not negative, if the domains imply it. -/
+def inequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
+    (get : Nat → Dom) : Source → Option Linear
+  | .times s t nodes => do
+    let x ← simpleInequality p sorts linears get s
+    let y ← simpleInequality p sorts linears get t
+    x.times (productOf p linears nodes) y
+  | s => simpleInequality p sorts linears get s
 
 /-- What `x ≥ 0` implies: a contradiction if there is no term and the constant is
 negative, and a bound if there is one term. -/

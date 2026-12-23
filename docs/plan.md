@@ -177,6 +177,8 @@ false on each. The [covering engine](../Eremos/Cover) does this:
   and `y ≥ m`, then `(x - k) * (y - m) ≥ 0`, which is linear in `x`, `y` and `x * y`. The
   search adds those that the solution of the simplex violates. If there are none, it
   splits the argument with the fewest values.
+- **Any two inequalities can be multiplied,** if the problem has the products of terms that
+  this needs. So `a ≤ b` and `0 ≤ c` give `a * c ≤ b * c`, and a quotient is unique.
 - **Integer terms are compared as [polynomials](../Eremos/Polynomial.lean).** An axiom says
   that terms with the same polynomial are equal, so `(x + 1) * y` and `y * x + y` are.
 - **Bit-vectors are numbers, so they use the same inequalities.** A sum of words is a sum
@@ -361,7 +363,7 @@ Of random files from SMT-LIB that are marked `unsat`, in 4 seconds:
 | | Files | cvc5 | Eremos | Only Eremos |
 | --- | --- | --- | --- | --- |
 | UF | 40 | 34 | 32 | 3 |
-| UFLIA | 40 | 35 | 32 | 0 |
+| UFLIA | 40 | 35 | 33 | 0 |
 | UFIDL | 12 | 12 | 12 | 0 |
 | UFNIA | 20 | 14 | 10 | 0 |
 
@@ -405,18 +407,30 @@ takes about two conflicts for each. Without this, a cover had to fix every bit o
 The bit-vectors of a cell are settled before the search asks for instances, since a
 quantifier can always produce more.
 
-**The sample of the target.** In 5 seconds, Eremos refutes 78 of the 96 files, and cvc5 82.
-Eremos refutes none that cvc5 does not.
+**Products of terms that are equal to others (done).** The verifier writes `Mul x y` for `x * y`
+and says what it means with a quantifier, so the terms in a product are often known only up to
+equations. Three things deal with that:
+
+- **Products are functions for the closure,** and the order of their factors does not matter.
+- **The search asks for a product** if a factor equals a sum, or if two inequalities could
+  then be multiplied and the solution of the simplex violates the result.
+- **It splits on the order of two factors** that have to be different, if a product of one of them
+  is wrong in the solution. An order is an inequality, and `a ≠ b` is none.
+
+Without functions the closure stays off. Turning it on for all products lost 4 of the 38 files of
+QF_NIA that are solved in 4 seconds.
+
+**The sample of the target.** In 5 seconds, Eremos and cvc5 refute the same 82 of the 96 files.
+Of 120 other random files, which nobody has looked at, Eremos refutes 96 and cvc5 101. One of
+the 96 is out of reach for cvc5.
 
 **Still to do:**
 
 1. **Cheaper rounds.** The large files need few conflicts, but up to 90 rounds of instances. Each
    round propagates everything from the start and matches all patterns again. That takes about
    0.05 seconds for 80,000 nodes.
-2. **Nonlinear arithmetic.** Of the four files that only cvc5 refutes, two small ones need facts
-   such as `(a div b) * b = a` if `b` divides `a`, and another one that a product is monotone.
-3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
-4. **Models with datatypes,** which `sat` needs.
+2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
+3. **Models with datatypes,** which `sat` needs.
 
 ## Measuring success
 

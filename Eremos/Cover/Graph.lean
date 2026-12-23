@@ -23,7 +23,7 @@ def _root_.Eremos.Op.isFunction : Op → Bool
 structure Uses where
   /-- The nodes that each node is an argument of. -/
   all : Array (Array Nat) := #[]
-  /-- The functions among these. -/
+  /-- The functions among these, and the products of terms. -/
   functions : Array (Array Nat) := #[]
   /-- The equations that a node is a side of. -/
   equations : Array (Array Nat) := #[]
@@ -43,14 +43,15 @@ structure Uses where
   linear : Bool := true
 deriving Inhabited
 
-/-- Take note of a ground node. `sorts` has the sort of every node up to it. -/
+/-- Take note of a ground node. `sorts` has the sort of every node up to it, and `product`
+says whether it is a product of terms. -/
 def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (product : Bool) : Uses :=
   let args := n.args.eraseDups
   let use (a : Array (Array Nat)) (l : List Nat) := l.foldl (fun a t => a.modify t (·.push i)) a
   let isWord (t : Nat) : Bool := sorts[t]! matches some (.word _)
   let u := { u with
     all := use u.all args
-    functions := if n.op.isFunction then use u.functions args else u.functions
+    functions := if n.op.isFunction || product then use u.functions args else u.functions
     words := if isWord i || args.any isWord then u.words.push i else u.words
     datatypes := match sorts[i]! with
       | some (.datatype d) => u.datatypes.push (i, d)
@@ -83,8 +84,10 @@ structure Graph where
   that whatever is done in every round only looks at these. -/
   ground : Array Nat := #[]
   uses : Uses := {}
+  /-- Whether there are functions, declared sorts or datatypes. -/
+  functional : Bool := false
   /-- Whether the search has to know which terms are equal to a node: those of declared sorts
-  and datatypes, the arguments of functions, and what is compared with these. -/
+  and datatypes, the arguments of functions and products, and what is compared with these. -/
   member : Array Bool := #[]
   /-- The nodes that are members if this one is: the other side of an equation, and the
   branches of an `ite`. -/
@@ -123,7 +126,7 @@ partial def addMembers : List Nat → Graph → Graph
     else addMembers (g.linked[i]! ++ rest) { g with member := g.member.set! i true }
 
 /-- Take note of what makes a new node or its arguments members. -/
-def enroll (g : Graph) (i : Nat) (n : Node) : Graph :=
+def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
   let g := { g with member := g.member.push false, linked := g.linked.push [] }
   let link (g : Graph) (all : List Nat) : Graph :=
     let g := { g with linked := all.foldl (fun l a => l.modify a (all ++ ·)) g.linked }
@@ -132,8 +135,10 @@ def enroll (g : Graph) (i : Nat) (n : Node) : Graph :=
     | ⟨.eq, [a, b]⟩ => link g [a, b]
     | ⟨.ite, [_, a, b]⟩ => link g [i, a, b]
     | _ => g
-  if n.op.isFunction then g.addMembers (i :: n.args)
-  else if g.sorts[i]! matches some (.declared _) | some (.datatype _) then g.addMembers [i]
+  if n.op.isFunction then { g with functional := true }.addMembers (i :: n.args)
+  else if g.sorts[i]! matches some (.declared _) | some (.datatype _) then
+    { g with functional := true }.addMembers [i]
+  else if product then g.addMembers (i :: n.args)
   else g
 
 def push (g : Graph) (n : Node) : Graph :=
@@ -158,14 +163,18 @@ def push (g : Graph) (n : Node) : Graph :=
     free := g.free.push free, ground, greatest, head := g.head.push head
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
-  let g := g.enroll i n
+  let product := n.op matches .mul && linear == .term i
+  let g := g.enroll i n product
   -- Take this out of the graph, so that it is updated in place.
   let u := g.uses
   let g := { g with uses := {} }
   let u := { u with
     all := u.all.push #[], functions := u.functions.push #[]
     equations := u.equations.push #[], branches := u.branches.push #[] }
-  { g with uses := if free.isEmpty then u.add g.sorts i n (n.op matches .mul && linear == .term i) else u }
+  { g with uses := if free.isEmpty then u.add g.sorts i n product else u }
+
+/-- Whether a node is a product of terms that are not constant. -/
+def isProduct (g : Graph) (i : Nat) : Bool := g.nodes[i]!.op matches .mul && g.linears[i]! == .term i
 
 /-- The index of a node, which is added if it is not there. -/
 def add (n : Node) : GraphM Nat := modifyGet fun g =>

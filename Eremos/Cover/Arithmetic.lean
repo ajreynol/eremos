@@ -24,6 +24,8 @@ structure Bound where
   var : Nat
   lower : Bool
   value : Int
+  /-- What the source says is not negative. -/
+  expression : Linear
 deriving Inhabited
 
 /-- A product of two terms that are not constant. -/
@@ -58,6 +60,12 @@ structure Arithmetic where
   bounds : Array Bound := #[]
   bounded : Array Bounded := #[]
   products : Array Product := #[]
+  /-- The products of two single terms, by these in either order. -/
+  pairs : Std.HashMap (Nat × Nat) Nat := {}
+  /-- The terms in these products. -/
+  factors : Array Nat := #[]
+  /-- The indices of bounds about nothing but factors. -/
+  aboutFactors : Array Nat := #[]
   /-- The bounds that depend on the domain of each term: indices into `bounds`, or into
   `bounded` plus the size of `bounds`. -/
   users : Array (Array Nat) := #[]
@@ -115,7 +123,7 @@ def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linear
       -- scale * var + const ≥ 0
       let (var, scale, a) := a.row x
       let (lower, value) := boundOf scale x.const
-      { a with bounds := a.bounds.push { source, condition, var, lower, value } }
+      { a with bounds := a.bounds.push { source, condition, var, lower, value, expression := x } }
 
 /-- Everything in a problem that is about linear arithmetic. `p` has the nodes of the graph, and
 `shared` are the numbers that
@@ -155,6 +163,15 @@ def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.ru
             let (var, scale, a') := a.row linears[t]!
             let bounded := { node := t, var, scale, const := linears[t]!.const }
             a := { a' with bounded := a'.bounded.push bounded }
+  for q in a.products do
+    if let ([(b, 1)], [(c, 1)]) := (q.first.terms, q.second.terms) then
+      if q.first.const == 0 && q.second.const == 0 && !a.pairs.contains (b, c) then
+        a := { a with
+          pairs := (a.pairs.insert (b, c) q.node).insert (c, b) q.node
+          factors := ([b, c].filter (!a.factors.contains ·)).eraseDups.toArray ++ a.factors }
+  unless a.factors.isEmpty do
+    a := { a with aboutFactors := (Array.range a.bounds.size).filter fun k =>
+      a.bounds[k]!.expression.terms.all fun (t, _) => a.factors.contains t }
   for t in shared do
     for (u, _) in linears[t]!.terms do a := (a.term u).2
   for v in [0:a.termOf.size] do
@@ -355,6 +372,54 @@ def addCut (s : Bounds) (a : Arithmetic) (before : Bounds) (source : Source)
         m.insert f.1 ((m.getD f.1 #[]).push k) }
     (true, s.tighten var lower value k time)
 
+/-- The most inequalities to multiply by each other. -/
+def maxFactors : Nat := 200
+
+/-- The inequalities that hold in a cell among the bounds of factors and some others, given as
+indices into `bounds`: where each comes from, the facts that it needs, and what is not
+negative. -/
+def factorsIn (a : Arithmetic) (doms : Array Dom) (others : Array Nat) :
+    Array (Source × List (Nat × Dom) × Linear) := Id.run do
+  let mut known := #[]
+  for t in a.factors do
+    let I := doms[t]!.itv
+    if let some l := I.lo then
+      known := known.push
+        (.bound t false, [(t, .num (.atLeast l))], (Linear.term t).sub { const := l })
+    if let some h := I.hi then
+      known := known.push
+        (.bound t true, [(t, .num (.atMost h))], ({ const := h } : Linear).sub (.term t))
+  for k in others do
+    let b := a.bounds[k]!
+    match b.condition with
+    | none => known := known.push (b.source, [], b.expression)
+    | some (c, value) =>
+      if doms[c]!.point? == some (if value then 1 else 0) then
+        known := known.push (b.source, [(c, .bool value)], b.expression)
+  return known.take maxFactors
+
+/-- Add products of two inequalities that hold, where the solution of the simplex violates
+them. Only those count in which every product of terms is a node. Returns whether there were
+any. This is how it follows that `a * c ≤ b * c` if `a ≤ b` and `0 ≤ c`. -/
+def multiply (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear)
+    (doms : Array Dom) (time : Nat) : Bool × Bounds := Id.run do
+  let known := factorsIn a doms a.aboutFactors
+  let before := s
+  let mut s := s
+  let mut found := false
+  for i in [0:known.size] do
+    let (source, facts, x) := known[i]!
+    for j in [i:known.size] do
+      let (source', facts', y) := known[j]!
+      let some nodes := x.terms.foldr (init := some []) fun (t, _) nodes =>
+        y.terms.foldr (init := nodes) fun (u, _) nodes => do return (← a.pairs[(t, u)]?) :: (← nodes)
+        | continue
+      let some e := x.times (productOf p linears nodes) y | continue
+      let (new, s') := s.addCut a before (.times source source' nodes) (facts ++ facts') e time
+      s := s'
+      found := found || new
+  return (found, s)
+
 /-- Add inequalities about products that the solution of the simplex violates. Returns
 whether there were any. -/
 def cut (s : Bounds) (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt))
@@ -387,7 +452,7 @@ def cut (s : Bounds) (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt))
       let (new, s') := s.addCut a before source facts e time
       s := s'
       found := found || new
-  return (found, s)
+  if found then return (true, s) else return s.multiply a p linears doms time
 
 end Bounds
 
