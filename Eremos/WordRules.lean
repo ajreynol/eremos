@@ -66,6 +66,13 @@ def quotient? : Itv → Itv → Option Int
     if 0 ≤ a ∧ 1 ≤ c ∧ a / d = b / c then some (a / d) else none
   | _, _ => none
 
+/-- What it implies that node `i` is `a * 2 ^ k` modulo `2 ^ w`. -/
+def impliedShift (get : Nat → Dom) (w i a k : Nat) : List (Nat × Dom) :=
+  let (r, x) := (get i, get a)
+  [(i, .num ((x.itv.scale (2 ^ k : Nat)).wrap (2 ^ w : Nat))
+      (((x.bits.shiftUp k).meet (.exact k 0)).low w)),
+    (a, .num .top ((r.bits.low w).shiftDown k))]
+
 def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat × Dom)
   | .word w n, [] => [(i, .num (.point n) (.exact (w + 1) n))]
   | .wordUnary .not w, [a] => [(i, (get a).invert w), (a, (get i).invert w)]
@@ -98,8 +105,12 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
         let v := inverse w k.toNat
         given (k.toNat * v % 2 ^ w == 1 % 2 ^ w) [(c, .num .top (r.bits.mul w (.exact w v)))]
       | none => []
+    -- All bits are known to move by a power of two, and not only the lowest ones.
+    let byPower (d : Dom) (c : Nat) := match d.itv.point?.bind exponent? with
+      | some k => impliedShift get w i c k
+      | none => []
     [(i, .num (product.wrap (2 ^ w : Nat)) (x.bits.mul w y.bits))] ++
-      byConstant x b ++ byConstant y a ++
+      byConstant x b ++ byConstant y a ++ byPower x b ++ byPower y a ++
       -- The product is that of integers if it is small enough.
       given (product.hi.any (· < ((2 ^ w : Nat) : Int)))
         ((match x.itv.point? with
@@ -142,16 +153,10 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
           given (q != 0) [(b, .num ((x.itv.sub r.itv).unscale q))]
         | none => [])
   | .wordBinary .shl w, [a, b] =>
-    let (r, x, y) := (get i, get a, get b)
+    let (r, y) := (get i, get b)
     given r.itv.isTrue [(b, .num (.atMost (w - 1)))] ++
       match y.itv.point? with
-      | some k =>
-        if k < w then
-          let k := k.toNat
-          [(i, .num ((x.itv.scale (2 ^ k : Nat)).wrap (2 ^ w : Nat))
-              (((x.bits.shiftUp k).meet (.exact k 0)).low w)),
-            (a, .num .top ((r.bits.low w).shiftDown k))]
-        else [(i, .num (.point 0))]
+      | some k => if k < w then impliedShift get w i a k.toNat else [(i, .num (.point 0))]
       | none => []
   | .wordBinary .lshr w, [a, b] =>
     let (r, x, y) := (get i, get a, get b)

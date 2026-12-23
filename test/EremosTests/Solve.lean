@@ -416,6 +416,10 @@ def unfolded (first second : Nat) : Problem := { nodes := #[⟨.const "a" (.data
 -- u & 255 = 0 and u & ~255 ≠ u
 #guard isUnsat [u, word 255, ⟨.wordBinary .and 64, [0, 1]⟩, word 0, ⟨.eq, [2, 3]⟩,
   ⟨.wordUnary .not 64, [1]⟩, ⟨.wordBinary .and 64, [0, 5]⟩, ⟨.eq, [6, 0]⟩, ⟨.not, [7]⟩] [4, 8]
+-- d < 512 and ((c * 512) | d) ≠ c * 512 + d
+#guard isUnsat [⟨.const "c" (.word 16), []⟩, ⟨.const "d" (.word 16), []⟩, ⟨.word 16 512, []⟩,
+  ⟨.wordLt, [1, 2]⟩, ⟨.wordBinary .mul 16, [0, 2]⟩, ⟨.wordBinary .or 16, [4, 1]⟩,
+  ⟨.wordBinary .add 16, [4, 1]⟩, ⟨.eq, [5, 6]⟩, ⟨.not, [7]⟩] [3, 8]
 
 /-- `u << k`, `u * n` and `u xor v`, with equations between them. -/
 def shifted (k n : Nat) : Problem := { nodes := #[u, v, word k, word n,

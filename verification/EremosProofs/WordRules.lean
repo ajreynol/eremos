@@ -251,6 +251,26 @@ theorem mul_inverse {r k v : Nat} (hr : r = x * k % 2 ^ w) (hx : x < 2 ^ w)
   rw [hr, Nat.mod_mul_mod, Nat.mul_assoc, Nat.mul_mod, h, ← Nat.mul_mod, Nat.mul_one,
     Nat.mod_eq_of_lt hx]
 
+theorem impliedShift_sound {k : Nat} (ha : f a = x) (hi : f i = (x * 2 ^ k % 2 ^ w : Nat)) :
+    ∀ z ∈ impliedShift get w i a k, z.2.Allows (f z.1) := by
+  have hr := hf i; have ha' := hf a
+  rw [hi] at hr; rw [ha] at ha'
+  simp only [impliedShift, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+    forall_eq, hi, ha]
+  refine ⟨Dom.allows_natCast.2 ⟨?_, ?_⟩, Dom.allows_bits ?_⟩
+  · rw [Int.natCast_mod, Nat.mul_comm, Nat.cast_mul]
+    exact mem_wrap (two_pow_pos' w) (mem_scale ha'.itv)
+  · refine Bits.has_low_of_mod (Bits.has_meet (Bits.has_shiftUp k ha'.bits' ?_) ?_)
+      (Nat.mod_mod _ _)
+    · exact Nat.mul_div_cancel _ (Nat.two_pow_pos k)
+    · have := Bits.has_low_of_mod (w := k) (Bits.has_exact k 0) (m := x * 2 ^ k) (by simp)
+      rwa [Bits.low_exact] at this
+  · intro j
+    have := hr.bits' (k + j)
+    simp only [Bits.shiftDown, Bits.low, Nat.testBit_shiftRight, Nat.testBit_mod_two_pow,
+      Nat.testBit_mul_two_pow, Bool.and_eq_true, decide_eq_true_eq] at this ⊢
+    constructor <;> rintro ⟨h1, h2⟩ <;> simp_all
+
 theorem wordMul_sound (ha : f a = x) (hb : f b = y) (hx : x < 2 ^ w) (hy : y < 2 ^ w)
     (hi : f i = (x * y % 2 ^ w : Nat)) :
     ∀ z ∈ impliedWord get i (.wordBinary .mul w) [a, b], z.2.Allows (f z.1) := by
@@ -258,7 +278,7 @@ theorem wordMul_sound (ha : f a = x) (hb : f b = y) (hx : x < 2 ^ w) (hy : y < 2
   rw [hi] at hr; rw [ha] at ha'; rw [hb] at hb'
   simp only [impliedWord, List.forall_mem_append, forall_mem_given, List.mem_cons,
     List.not_mem_nil, or_false, forall_eq]
-  refine ⟨⟨⟨?_, ?_⟩, ?_⟩, fun hsmall => ⟨?_, ?_⟩⟩
+  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, fun hsmall => ⟨?_, ?_⟩⟩
   · rw [hi]
     refine Dom.allows_natCast.2 ⟨?_, Bits.has_mul ha'.bits' hb'.bits'⟩
     rw [Int.natCast_mod, Nat.cast_mul]
@@ -290,6 +310,18 @@ theorem wordMul_sound (ha : f a = x) (hb : f b = y) (hx : x < 2 ^ w) (hy : y < 2
       rw [Int.toNat_natCast] at hv ⊢
       rw [mul_inverse rfl hx hv] at this
       exact Dom.allows_bits this
+    · simp
+  · split
+    · next k h =>
+      obtain ⟨m, hm, hk⟩ := Option.bind_eq_some_iff.1 h
+      obtain rfl : x = 2 ^ k := by exact_mod_cast (eq_of_point? ha'.itv hm).trans (exponent?_eq hk)
+      exact impliedShift_sound hf hb (by rw [hi, Nat.mul_comm])
+    · simp
+  · split
+    · next k h =>
+      obtain ⟨m, hm, hk⟩ := Option.bind_eq_some_iff.1 h
+      obtain rfl : y = 2 ^ k := by exact_mod_cast (eq_of_point? hb'.itv hm).trans (exponent?_eq hk)
+      exact impliedShift_sound hf ha hi
     · simp
   all_goals
     simp only [Option.any_eq_true, decide_eq_true_eq] at hsmall
@@ -482,21 +514,7 @@ theorem wordShl_sound (ha : f a = x) (hb : f b = y)
       · next hk =>
         have hk : y < w := by omega
         rw [ite_eq_left hk] at hr hi
-        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
-          Int.toNat_natCast]
-        refine ⟨Dom.allows_natCast.2 ⟨?_, ?_⟩, Dom.allows_bits ?_⟩
-        · rw [Int.natCast_mod, Nat.mul_comm, Nat.cast_mul]
-          exact mem_wrap (two_pow_pos' w) (mem_scale ha'.itv)
-        · refine Bits.has_low_of_mod (Bits.has_meet (Bits.has_shiftUp y ha'.bits' ?_) ?_)
-            (Nat.mod_mod _ _)
-          · exact Nat.mul_div_cancel _ (Nat.two_pow_pos y)
-          · have := Bits.has_low_of_mod (w := y) (Bits.has_exact y 0) (m := x * 2 ^ y) (by simp)
-            rwa [Bits.low_exact] at this
-        · intro j
-          have := hr.bits' (y + j)
-          simp only [Bits.shiftDown, Bits.low, Nat.testBit_shiftRight, Nat.testBit_mod_two_pow,
-            Nat.testBit_mul_two_pow, Bool.and_eq_true, decide_eq_true_eq] at this ⊢
-          constructor <;> rintro ⟨h1, h2⟩ <;> simp_all
+        exact impliedShift_sound hf ha (by rw [hi, Int.toNat_natCast])
       · next hk =>
         simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hi]
         exact Dom.allows_itv.2 (mem_point.2 (by simp [show ¬ y < w by omega]))

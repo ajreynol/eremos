@@ -405,12 +405,14 @@ takes about two conflicts for each. Without this, a cover had to fix every bit o
 The bit-vectors of a cell are settled before the search asks for instances, since a
 quantifier can always produce more.
 
-**The sample of the target.** In 5 seconds, Eremos refutes 69 of the 96 files, and cvc5 82.
+**The sample of the target.** In 5 seconds, Eremos refutes 76 of the 96 files, and cvc5 82.
 Eremos refutes none that cvc5 does not.
 
 **Still to do:**
 
-1. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
+1. **Cheaper rounds.** The large files need few conflicts, but up to 90 rounds of instances. Each
+   round looks at every node again, and matches all patterns again. That takes about 0.1
+   seconds for 80,000 nodes.
 2. **Nonlinear division.** Two small files need facts such as `(a div b) * b = a` if `b`
    divides `a`.
 3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.

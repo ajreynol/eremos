@@ -237,7 +237,8 @@ def instantiate (q : Nat) (terms : List Nat) : GraphM Instance := do
   let mut later := s
   for (a, b) in s.pairs do
     if a != b then
-      if let some patterns := g.patterns[a]? then
+      -- This does not use `g`, which would keep the arrays shared while nodes are added.
+      if let some patterns := (← getThe Graph).patterns[a]? then
         let mut new := []
         for ts in patterns do
           let (ts, s) ← (ts.mapM (substitute env)).run later

@@ -794,15 +794,16 @@ def fractional (a : Arithmetic) (s : Search) : Option (Nat × Rat) :=
     | none, some t => let x := s.bounds.simplex.value.getD v 0; if x.den == 1 then none else some (t, x)
     | _, _ => found
 
-/-- A comparison to split on, because the candidate makes two numbers equal that have to
-be different. -/
+/-- A comparison to split on, because the candidate makes two integers equal that have to
+be different. Two bit-vectors are told apart by a bit instead. -/
 def violated (ctx : Context) (s : Search) : Option Nat :=
   let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
   let undecided (t : Nat) : Bool := (s.doms.getD t .any).point?.isNone
   ctx.comparisons.findSome? fun (i, j, k) =>
     match ctx.problem.nodes[i]!.args with
     | [a, b] =>
-      if (s.doms.getD i .any).itv.isFalse && values[a]! == values[b]! && undecided j && undecided k
+      if ctx.sorts[a]! == some .int && (s.doms.getD i .any).itv.isFalse &&
+        values[a]! == values[b]! && undecided j && undecided k
       then some j else none
     | _ => none
 

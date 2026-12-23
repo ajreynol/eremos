@@ -230,7 +230,7 @@ theorem impliedNum_congr {get get' : Nat → Itv} {i : Nat} {op : Op} {args : Li
 theorem impliedWord_congr {get get' : Nat → Dom} {i : Nat} {op : Op} {args : List Nat}
     (h : ∀ j ∈ i :: args, get j = get' j) :
     impliedWord get i op args = impliedWord get' i op args := by
-  unfold impliedWord
+  unfold impliedWord impliedShift
   split <;> simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h <;>
     simp only [h]
 
@@ -241,7 +241,7 @@ theorem impliedWord_term {get : Nat → Dom} {i : Nat} {op : Op} {args : List Na
   split <;> first
     | exact fun _ h => absurd h List.not_mem_nil
     | simp only [List.forall_mem_append, forall_mem_given]
-      (repeat' apply And.intro) <;> (repeat' split) <;> simp [forall_mem_given]
+      (repeat' apply And.intro) <;> (repeat' split) <;> simp [forall_mem_given, impliedShift]
     | simp
 
 /-! ## Domains -/
