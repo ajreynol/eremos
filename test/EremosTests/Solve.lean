@@ -41,6 +41,25 @@ def bool (b : Bool) : Node := ⟨.bool b, []⟩
 -- A square is not negative, for any x.
 #guard isUnsat [x, ⟨.mul, [0, 0]⟩, int (-1), ⟨.le, [1, 2]⟩] [3]
 
+/-! Facts that relate terms, for which no bound on one term is enough. -/
+
+-- x < y and y < x. Then x ≤ y and y ≤ x, which has a model.
+#guard isUnsat [x, y, ⟨.le, [1, 0]⟩, ⟨.not, [2]⟩, ⟨.le, [0, 1]⟩, ⟨.not, [4]⟩] [3, 5]
+#guard isSat [x, y, ⟨.le, [1, 0]⟩, ⟨.le, [0, 1]⟩] [2, 3]
+-- x ≤ y, y ≤ x and x ≠ y.
+#guard isUnsat [x, y, ⟨.le, [1, 0]⟩, ⟨.le, [0, 1]⟩, ⟨.eq, [0, 1]⟩, ⟨.not, [4]⟩] [2, 3, 5]
+-- 2x = 2y + 1 has no solution in the integers, and has one in the rationals.
+#guard isUnsat [x, y, int 2, ⟨.mul, [2, 0]⟩, ⟨.mul, [2, 1]⟩, int 1, ⟨.add, [4, 5]⟩,
+  ⟨.eq, [3, 6]⟩] [7]
+-- The value of (ite p x y) is x or y.
+#guard isUnsat [p, x, y, ⟨.ite, [0, 1, 2]⟩, ⟨.eq, [3, 1]⟩, ⟨.eq, [3, 2]⟩, ⟨.or, [4, 5]⟩,
+  ⟨.not, [6]⟩] [7]
+-- x = 3 * (x div 3) + (x mod 3), and x mod 3 can be 2 but not 3.
+#guard isUnsat [x, ⟨.div 3, [0]⟩, ⟨.mod 3, [0]⟩, int 3, ⟨.mul, [3, 1]⟩, ⟨.add, [4, 2]⟩,
+  ⟨.eq, [0, 5]⟩, ⟨.not, [6]⟩] [7]
+#guard isSat [x, ⟨.mod 3, [0]⟩, int 2, ⟨.eq, [1, 2]⟩] [3]
+#guard isUnsat [x, ⟨.mod 3, [0]⟩, int 3, ⟨.eq, [1, 2]⟩] [3]
+
 -- Constants of different sorts are different, even with one name.
 #guard isSat [⟨.const "c" .bool, []⟩, ⟨.const "c" .int, []⟩, int 0, ⟨.eq, [1, 2]⟩,
   ⟨.not, [0]⟩] [3, 4]
@@ -79,13 +98,35 @@ open Cover
 def satisfiable : Problem :=
   ⟨#[p, ⟨.not, [0]⟩, x, y, ⟨.le, [2, 3]⟩, ⟨.or, [0, 4]⟩], #[1, 5]⟩
 
-#guard !check satisfiable #[]
-#guard !check satisfiable #[.learn [] []]
-#guard !check satisfiable #[.learn [] [.node 1, .node 5, .node 4, .cover 0]]
-#guard !check satisfiable #[.learn [(0, .bool true)] [.node 1, .node 5]]
-#guard !check satisfiable #[.shrink (.cover 0), .shrink (.cover 7), .shrink (.node 99)]
+#guard !check satisfiable #[] #[]
+#guard !check satisfiable #[] #[.learn [] []]
+#guard !check satisfiable #[] #[.learn [] [.node 1, .node 5, .node 4, .cover 0]]
+#guard !check satisfiable #[] #[.learn [(0, .bool true)] [.node 1, .node 5]]
+#guard !check satisfiable #[] #[.shrink (.cover 0), .shrink (.cover 7), .shrink (.node 99)]
+-- x - y is at most 0 when x ≤ y, which contradicts nothing.
+#guard !check satisfiable #[] #[.learn [] [.node 1, .node 5, .linear [(1, ⟨4, true, true⟩)]]]
+#guard !check satisfiable #[] #[.shrink (.linear [(1, ⟨4, true, true⟩), (1, ⟨2, false, true⟩)])]
 -- A cover that does hold can be learned, but refutes nothing.
-#guard !check satisfiable #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
-#guard check ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ #[.shrink (.node 1)]
+#guard !check satisfiable #[] #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
+#guard check ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ #[] #[.shrink (.node 1)]
+
+/-! ## Added terms -/
+
+/-- The axioms of a problem with the terms that they need. -/
+def axiomsFor (nodes : List Node) : List Cover :=
+  let p : Problem := { nodes := nodes.toArray }
+  let e := extension p
+  (axioms (extend p e.nodes) e.index).toList
+
+#guard axiomsFor [x, y, ⟨.eq, [0, 1]⟩] ==
+  [[(2, .bool true), (3, .bool false), (4, .bool false)],
+    [(3, .bool true), (2, .bool false)], [(4, .bool true), (2, .bool false)]]
+-- Equality of Booleans has no comparisons to add.
+#guard axiomsFor [p, ⟨.eq, [0, 0]⟩] == []
+-- The remainder equals the added term 5, which is x + -3 * (x div 3).
+#guard axiomsFor [x, ⟨.mod 3, [0]⟩] == [[(6, .bool true)]]
+-- An index that is wrong gives no axioms, rather than wrong ones.
+#guard (axioms ⟨#[x, y, ⟨.eq, [0, 1]⟩, ⟨.le, [0, 1]⟩], #[]⟩
+  (.ofList [(⟨.le, [0, 1]⟩, 3), (⟨.le, [1, 0]⟩, 3)])).isEmpty
 
 end EremosTests.Solve

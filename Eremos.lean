@@ -1,9 +1,13 @@
+import Eremos.Cover.Arithmetic
+import Eremos.Cover.Axioms
 import Eremos.Cover.Check
 import Eremos.Cover.Heap
 import Eremos.Cover.Search
+import Eremos.Cover.Simplex
 import Eremos.Dom
 import Eremos.Engine
 import Eremos.Itv
+import Eremos.Linear
 import Eremos.Problem
 import Eremos.Reader
 import Eremos.Rules

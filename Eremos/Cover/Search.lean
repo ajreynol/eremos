@@ -1,4 +1,5 @@
-import Eremos.Cover.Check
+import Eremos.Cover.Arithmetic
+import Eremos.Cover.Axioms
 import Eremos.Cover.Heap
 import Eremos.Engine
 
@@ -47,6 +48,14 @@ structure Context where
   /-- Bounds further from `0` than this are ignored. Otherwise `x * x < x` would make
   them grow without end. -/
   greatest : Nat
+  arithmetic : Arithmetic
+  /-- The nodes from here on are not in the original problem. The search does not split
+  on them, except for `comparisons`. -/
+  added : Nat
+  /-- An equality `a = b` with the nodes `a ≤ b` and `b ≤ a`, for each one of numbers. -/
+  comparisons : Array (Nat × Nat × Nat)
+  /-- Whether there are no products of terms. -/
+  linear : Bool
 
 structure Search where
   doms : Array Dom
@@ -78,6 +87,7 @@ structure Search where
   steps : Array Step := #[]
   work : Nat := 0
   conflicts : Nat := 0
+  bounds : Bounds
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -161,6 +171,7 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
   | .cover j =>
     -- The first member is the one that was implied.
     return s.covers[j]!.toList.tail.map fun (u, d) => (u, (before s u e).1.complement d)
+  | .linear _ => return [] -- only used for conflicts
 
 /-! ## Shrinking domains -/
 
@@ -233,7 +244,7 @@ def visitCover (j t : Nat) : SearchM Bool := do
   let c := (← get).covers[j]!
   if c.size < 2 then return false
   let doms := (← get).doms
-  let excluded (l : Nat × Dom) : Bool := ((doms.getD l.1 .any).meet l.2).isEmpty
+  let excluded (l : Nat × Dom) : Bool := (doms.getD l.1 .any).disjoint l.2
   -- Put the excluded member that brought us here second.
   let (c, moved) :=
     if c[1]!.1 == t && excluded c[1]! then (c, false)
@@ -304,14 +315,13 @@ def backtrack (target : Nat) : SearchM Unit := do
       let entry := s.trail.back!
       let t := entry.term
       if ctx.sorts.getD t none == some .bool then
-        s := { s with
-          phase := s.phase.set! t ((s.doms.getD t .any).itv.isTrue)
-          heap := s.heap.insert t }
+        s := { s with phase := s.phase.set! t ((s.doms.getD t .any).itv.isTrue) }
+        if t < ctx.added then s := { s with heap := s.heap.insert t }
       s := { s with
         trail := s.trail.pop
         doms := s.doms.set! t entry.old
         last := s.last.set! t entry.previous }
-    return { s with levels := s.levels.take target }
+    return { s with levels := s.levels.take target, bounds := s.bounds.backtrack start }
 
 /-- Add a cover to the search and to the steps. -/
 def addCover (c : List (Nat × Dom)) (hints : List Reason) : SearchM Nat := do
@@ -417,21 +427,71 @@ partial def nextBoolean : SearchM (Option Nat) := do
   | none => return none
   | some (t, known) => if known then nextBoolean else return some t
 
-/-- The number in an interval that is closest to `0`. -/
-def closestToZero : Itv → Int
-  | ⟨some l, some h⟩ => if 0 < l then l else if h < 0 then h else 0
-  | ⟨some l, none⟩ => max l 0
-  | ⟨none, some h⟩ => min h 0
-  | ⟨none, none⟩ => 0
+/-- The number in an interval that is closest to `n`. -/
+def closest (n : Int) (I : Itv) : Int :=
+  let n := match I.lo with
+    | some l => max l n
+    | none => n
+  match I.hi with
+  | some h => min h n
+  | none => n
 
-/-- A model whose constants have values from the cell. Constants of a sort that the
+/-- The value for a term that the simplex suggests, or else `0`. -/
+def suggestion (a : Arithmetic) (s : Search) (t : Nat) : Rat :=
+  match a.varOf[t]? with
+  | some v => s.bounds.simplex.value.getD v 0
+  | none => 0
+
+/-- A model whose constants have values from the cell: those closest to what the simplex
+suggests if `suggest`, and else those closest to `0`. Constants of a sort that the
 search does not know keep their default. -/
-def candidate (p : Problem) (doms : Array Dom) : Model :=
+def candidate (p : Problem) (a : Arithmetic) (s : Search) (suggest : Bool) : Model :=
+  let start (i : Nat) : Int := if suggest then (suggestion a s i).floor else 0
   Nat.fold p.nodes.size (init := {}) fun i _ m =>
     match p.nodes[i].op with
-    | .const x .bool => m.set x (.bool (doms.getD i .any).itv.isTrue)
-    | .const x .int => m.set x (.int (closestToZero (doms.getD i .any).itv))
+    | .const x .bool => m.set x (.bool (s.doms.getD i .any).itv.isTrue)
+    | .const x .int => m.set x (.int (closest (start i) (s.doms.getD i .any).itv))
     | _ => m
+
+/-- The most pivots for one cell. -/
+def maxPivots : Nat := 2000
+
+/-- Look for a contradiction between the inequalities that the cell implies. -/
+def checkLinear : SearchM Unit := do
+  let a := (← read).arithmetic
+  if a.rows.isEmpty then return
+  modify fun s =>
+    -- Take the bounds out of the state, so that they are updated in place.
+    let bounds := s.bounds
+    let s := { s with bounds := default }
+    let before := bounds.simplex.work
+    let size := s.trail.size
+    let seen := bounds.seen
+    let bounds := (size - seen).fold (init := bounds) fun i _ bounds =>
+      a.users[s.trail[seen + i]!.term]!.foldl (·.visit a s.doms · (seen + i + 1)) bounds
+    let (refutation, bounds) := { bounds with seen := size }.check a s.doms maxPivots
+    { s with
+      work := s.work + (bounds.simplex.work - before), bounds
+      conflict := refutation.map fun r => { facts := r.facts, hint := some r.reason } }
+
+/-- A term with a value that is not an integer, and that value. -/
+def fractional (a : Arithmetic) (s : Search) : Option (Nat × Rat) :=
+  a.termOf.size.fold (init := none) fun v _ found =>
+    match found, a.termOf[v] with
+    | none, some t => let x := s.bounds.simplex.value.getD v 0; if x.den == 1 then none else some (t, x)
+    | _, _ => found
+
+/-- A comparison to split on, because the candidate makes two numbers equal that have to
+be different. -/
+def violated (ctx : Context) (s : Search) : Option Nat :=
+  let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
+  let undecided (t : Nat) : Bool := (s.doms.getD t .any).point?.isNone
+  ctx.comparisons.findSome? fun (i, j, k) =>
+    match ctx.problem.nodes[i]!.args with
+    | [a, b] =>
+      if (s.doms.getD i .any).itv.isFalse && values[a]! == values[b]! && undecided j && undecided k
+      then some j else none
+    | _ => none
 
 /-- Restarts come after 100 times these numbers of conflicts. -/
 partial def luby (i : Nat) : Nat :=
@@ -442,6 +502,7 @@ partial def luby (i : Nat) : Nat :=
 partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := do
   propagate
   if (← get).work > limit then return .unknown "step limit reached"
+  if (← get).conflict.isNone then checkLinear
   if let some conflict := (← get).conflict then
     if ← learn conflict then return .unsat
     loop limit restarts nextRestart
@@ -454,10 +515,20 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
   else
     let s ← get
     let ctx ← read
-    let m := candidate ctx.problem s.doms
-    modify fun s => { s with work := s.work + ctx.problem.nodes.size }
-    if ctx.problem.holds m then return .sat m
-    -- Every Boolean has a value. Give the numbers values from the smallest range up.
+    let a := ctx.arithmetic
+    -- Every Boolean of the original problem has a value.
+    for suggest in if ctx.linear then [true] else [true, false] do
+      let m := candidate ctx.problem a s suggest
+      modify fun s => { s with work := s.work + ctx.problem.nodes.size }
+      if ctx.problem.holds m then return .sat m
+    if ctx.linear then
+      if let some (t, x) := fractional a s then
+        guess t (.num (.atMost x.floor))
+        return ← loop limit restarts nextRestart
+    if let some t := violated ctx s then
+      guess t (.bool s.phase[t]!)
+      return ← loop limit restarts nextRestart
+    -- Give the numbers values, from the smallest range up.
     let mut best : Option (Nat × Option Nat) := none
     for t in ctx.numbers do
       match (s.doms.getD t .any).itv with
@@ -469,18 +540,26 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
     | none => return .unknown "a cell that cannot be split"
     | some (t, _) =>
       let I := (s.doms.getD t .any).itv
-      let v := closestToZero I
+      let v := closest 0 I
       guess t (.num (if I.hi == some v then .atLeast v else .atMost v))
       loop limit restarts nextRestart
 
-/-- Search for a model or a refutation, for which it also returns the steps. -/
-def search (p : Problem) (limit : Nat) : Result × Array Step :=
+/-- Search for a model or a refutation, for which it also returns the steps. The covers
+hold in every model, and the nodes from `added` on are not in the original problem. -/
+def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
+    Result × Array Step :=
   let sorts := p.sorts
   let n := p.nodes.size
   let root := initial p
-  let bools := (Array.range n).filter fun t => sorts.getD t none == some .bool
+  let bools := (Array.range added).filter fun t => sorts.getD t none == some .bool
+  let linears := p.linears
+  let arithmetic := Arithmetic.ofProblem p sorts linears
   let context : Context := {
-    problem := p, sorts
+    problem := p, sorts, arithmetic, added
+    comparisons := covers.filterMap fun
+      | [(i, _), (j, _), (k, _)] => some (i, j, k)
+      | _ => none
+    linear := n.all fun i _ => !(p.nodes[i].op == .mul && linears[i]! == .term i)
     users := Nat.fold n (init := Array.replicate n #[]) fun i _ users =>
       p.nodes[i].args.eraseDups.foldl (fun users a => users.modify a (·.push i)) users
     numbers := (Array.range n).filter fun t =>
@@ -492,23 +571,41 @@ def search (p : Problem) (limit : Nat) : Result × Array Step :=
   let start : Search := {
     doms := root.doms, root := root.doms
     last := Array.replicate n 0
-    watches := Array.replicate n #[]
+    covers := covers.map (·.toArray)
+    watches := Nat.fold covers.size (init := Array.replicate n #[]) fun j _ watches =>
+      match covers[j] with
+      | (t, _) :: (u, _) :: _ => (watches.modify t (·.push j)).modify u (·.push j)
+      | _ => watches
+    -- Every cover is looked at once.
+    terms := Array.range n
     nodes := Array.range n
     waiting := Array.replicate n true
     changes := Array.replicate n 0
     heap := bools.foldr (fun t h => h.insert t) (Heap.ofSize n)
-    phase := Array.replicate n false }
+    phase := Array.replicate n false
+    bounds := (arithmetic.bounds.size + arithmetic.bounded.size).fold
+      (init := .ofArithmetic arithmetic) fun k _ s => s.visit arithmetic root.doms k 0 }
   if root.empty then (.unsat, #[])
   else
-    let (result, s) := ((loop limit 1 100).run context).run start
+    let run : SearchM Result := do
+      for j in [0:covers.size] do
+        if let [(t, d)] := covers[j]! then
+          if ← assign t d (some (.cover j)) then record (.cover j)
+      loop limit 1 100
+    let (result, s) := (run.run context).run start
     (result, s.steps)
 
 def engine : Engine where
   name := "cover"
   run p limits :=
-    let (result, steps) := search p limits.steps
-    match result with
-    | .unsat => if check p steps then .unsat else .unknown "the refutation was rejected"
-    | result => result
+    let e := extension p
+    let q := extend p e.nodes
+    if q.wellFormed then
+      let covers := axioms q e.index
+      let (result, steps) := search q p.nodes.size covers limits.steps
+      match result with
+      | .unsat => if check q covers steps then .unsat else .unknown "the refutation was rejected"
+      | result => result
+    else .unknown "the added terms are not well-formed"
 
 end Eremos.Cover

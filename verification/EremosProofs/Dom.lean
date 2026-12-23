@@ -111,16 +111,33 @@ theorem mem_complement {v : SmtValue} {within d : Dom} (hw : v ∈ within) (h : 
     v ∈ within.complement d := by
   unfold complement
   split
-  · next l =>
-    obtain ⟨n, hn, _⟩ := mem_num.1 hw
-    refine mem_num_of hn (Itv.mem_atMost.2 ?_)
-    by_contra hl
-    exact h (mem_num_of hn (Itv.mem_atLeast.2 (by omega)))
-  · next u =>
-    obtain ⟨n, hn, _⟩ := mem_num.1 hw
-    refine mem_num_of hn (Itv.mem_atLeast.2 ?_)
-    by_contra hu
-    exact h (mem_num_of hn (Itv.mem_atMost.2 (by omega)))
+  · next I J =>
+    obtain ⟨n, hn, hI⟩ := mem_num.1 hw
+    have hJ : ¬ n ∈ J := fun hJ => h (mem_num_of hn hJ)
+    simp only [Itv.mem_def, not_and_or, not_forall, not_le] at hI hJ
+    split
+    · next hlo =>
+      have hlo : ∀ l, J.lo = some l → l ≤ n := by
+        intro l hl
+        simp only [hl, Option.all_some, Option.any_eq_true, decide_eq_true_eq] at hlo
+        obtain ⟨m, hm, hlm⟩ := hlo
+        exact hlm.trans (hI.1 m hm)
+      rcases hJ with ⟨l, hl, hln⟩ | ⟨u, hu, hun⟩
+      · exact absurd (hlo l hl) (by omega)
+      · simp only [hu]
+        exact mem_num_of hn (Itv.mem_atLeast.2 (by omega))
+    · split
+      · next hhi =>
+        have hhi : ∀ u, J.hi = some u → n ≤ u := by
+          intro u hu
+          simp only [hu, Option.all_some, Option.any_eq_true, decide_eq_true_eq] at hhi
+          obtain ⟨m, hm, hmu⟩ := hhi
+          exact (hI.2 m hm).trans hmu
+        rcases hJ with ⟨l, hl, hln⟩ | ⟨u, hu, hun⟩
+        · simp only [hl]
+          exact mem_num_of hn (Itv.mem_atMost.2 (by omega))
+        · exact absurd (hhi u hu) (by omega)
+      · exact mem_any v
   · exact mem_any v
 
 end Dom

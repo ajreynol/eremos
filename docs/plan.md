@@ -163,13 +163,20 @@ false on each. The [covering engine](../Eremos/Cover) does this:
 - **Explanations need no code from the theory.** To find out which facts a deduction
   needed, the search repeats the rule with fewer and weaker facts. So a rule and its
   proof are all that a new operator costs.
+- **Sums of inequalities relate terms.** A domain is about one term, so domains alone
+  cannot refute `x < y ∧ y < x`. A cell also implies
+  [linear inequalities](../Eremos/Linear.lean), and a weighted sum of them can be a
+  contradiction. A simplex finds the weights.
+- **New terms can be added.** The search may need a term that the problem does not
+  have, such as `a ≤ b` for `a = b`. It adds the node, and an
+  [axiom](../Eremos/Cover/Axioms.lean) that says how it relates to the others.
 - **The search is not proven.** It returns its covers with hints, and a small
-  [checker](../Eremos/Cover/Check.lean) replays them. Only the checker has a proof.
+  [checker](../Eremos/Cover/Check.lean) replays them. Only the checker has a proof, and
+  the simplex needs none.
 
 This could give one soundness argument for many theories, and combine theories by
 intersecting cells rather than exchanging equalities. **The main risk** is that
-covers become too large without facts that relate terms. The engine cannot refute
-`x < y ∧ y < x` for unbounded `x` and `y`, because a domain is about one term.
+covers become too large, because each theory needs its own way to relate terms.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -185,14 +192,32 @@ Each has a result that would change the plan.
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Combination and breadth** | sharing facts between engines, then arrays, datatypes and quantifiers | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
-**Milestone 2 so far**, on 90 random files from each logic of the 2026 SMT-LIB
-release, with 2.5 seconds for each file. No answer contradicts the status recorded in
-the file.
+**Milestone 2 so far.** These are files solved from the 2026 SMT-LIB release by
+[`scripts/benchmark.py`](../scripts/benchmark.py), with 2.5 seconds for each. No answer
+contradicts the status recorded in a file. A repeated run can differ by a few files.
 
-| Engine | QF_LIA | QF_NIA | QF_IDL | Total |
+| Engine | QF_LIA | QF_NIA | QF_IDL | Held out: LIA, NIA, IDL |
 | --- | --- | --- | --- | --- |
-| Splits cells and learns nothing | 35 | 10 | 13 | 58 |
-| Learns covers | 45 | 13 | 14 | 72 |
+| Splits cells and learns nothing | 25 of 70 | 6 of 70 | 14 of 70 | 18, 7, 6 of 50 |
+| Learns covers | 28 | 8 | 14 | 19, 9, 6 |
+| Learns covers and adds inequalities | 45 | 8 | 18 | 28, 9, 10 |
+
+What was learned on the way:
+
+- **Splitting on added terms too early loses models.** Splitting on `a ≤ b` for every
+  `a ≠ b` lost half of the nonlinear files. The search now does so only when a
+  candidate model makes `a` and `b` equal.
+- **Splitting at the simplex's values is bad for products.** They lie at the corners
+  of the solution space. Splitting towards `0` finds more models.
+- **The checker finds bugs in the search.** Three mistakes in the search and the
+  simplex showed up as rejected refutations, and none as a wrong answer.
+
+Still to do: bit-vectors, and the time spent in explanations and cover visits.
+
+**A trial with datatypes** added recursive datatypes to a copy of the solver, with
+constructors, testers and selectors. The solver needed only additions, and refuted
+small problems about lists. The proofs were not finished. They need `Srt.toSmt` to be
+recursive, and lemmas about sorts to be proven by induction instead of by cases.
 
 ## Measuring success
 
@@ -201,8 +226,8 @@ the file.
   the same limits. This matters more early on than total solved.
 - **Coverage:** total solved, and the reason for each `unknown`.
 
-Fix the benchmark sample before tuning, and keep a held-out set that agents do
-not see.
+`scripts/benchmark.py` has a fixed sample, and holds out a quarter of the files. Only
+look at the totals for those.
 
 ## Known hazards
 

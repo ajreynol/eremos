@@ -1,3 +1,4 @@
+import Eremos.Linear
 import Eremos.Rules
 
 /-!
@@ -28,6 +29,8 @@ inductive Reason where
   | node (i : Nat)
   /-- The learned cover with this number. -/
   | cover (j : Nat)
+  /-- A sum of inequalities, each with a weight. -/
+  | linear (weights : List (Nat × Source))
 deriving Repr, Inhabited, BEq
 
 inductive Step where
@@ -43,20 +46,22 @@ def impliedByCover (get : Nat → Dom) (c : Cover) : List (Nat × Dom) :=
   | [l] => [l]
   | _ => []
 
-/-- What a reason implies about a cell. -/
-def deduce (p : Problem) (covers : Array Cover) (get : Nat → Dom) : Reason → List (Nat × Dom)
+/-- What a reason implies about a cell. `linears` is `p.linears`. -/
+def deduce (p : Problem) (linears : Array Linear) (covers : Array Cover) (get : Nat → Dom) :
+    Reason → List (Nat × Dom)
   | .node i => match p.nodes[i]? with
     | some n => implied get i n
     | none => []
   | .cover j => match covers[j]? with
     | some c => impliedByCover get c
     | none => []
+  | .linear weights => (combine p linears get weights).tighten.implied get
 
 /-- The domains of the terms by their sorts alone. -/
 def domOfSort : Option Srt → Dom
   | some .bool => .num ⟨some 0, some 1⟩
   | some .int => .num .top
-  | none => .any
+  | _ => .any
 
 /-- The cell that every step so far leads to. -/
 structure Root where
@@ -103,25 +108,25 @@ def assume (root : Root) (c : Cover) : Cell :=
   c.foldl (fun cell (t, d) => cell.meet t ((cell.get t).complement d)) { root, empty := root.empty }
 
 /-- Shrink a cell by the reasons, until it is empty. -/
-def replay (p : Problem) (covers : Array Cover) : List Reason → Cell → Cell
+def replay (p : Problem) (linears : Array Linear) (covers : Array Cover) : List Reason → Cell → Cell
   | [], c => c
   | r :: rs, c =>
     if c.empty then c
-    else replay p covers rs ((deduce p covers c.get r).foldl (fun c (t, d) => c.meet t d) c)
+    else replay p linears covers rs ((deduce p linears covers c.get r).foldl (fun c (t, d) => c.meet t d) c)
 
-def step (p : Problem) (s : State) : Step → Option State
+def step (p : Problem) (linears : Array Linear) (s : State) : Step → Option State
   | .shrink r =>
-    let facts := deduce p s.covers s.root.get r
+    let facts := deduce p linears s.covers s.root.get r
     let { root, covers } := s
     some { root := facts.foldl (fun c (t, d) => c.meet t d) root, covers }
   | .learn c hints =>
-    if (replay p s.covers hints (assume s.root c)).empty then
+    if (replay p linears s.covers hints (assume s.root c)).empty then
       some { s with covers := s.covers.push c }
     else none
 
-/-- Whether the steps refute the problem. -/
-def check (p : Problem) (steps : Array Step) : Bool :=
-  match steps.foldlM (step p) { root := initial p } with
+/-- Whether the steps refute the problem, given covers that hold in every model. -/
+def check (p : Problem) (covers : Array Cover) (steps : Array Step) : Bool :=
+  match steps.foldlM (step p p.linears) { root := initial p, covers } with
   | some s => s.root.empty
   | none => false
 

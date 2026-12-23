@@ -62,6 +62,10 @@ That is enough for a correct solver, which answers `unknown` when the new operat
 matters. To reason about it, add a rule to [`Rules.lean`](../Eremos/Rules.lean) and
 its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort that
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
+If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
+[`Linear.lean`](../Eremos/Linear.lean). If reasoning about it needs terms that the
+problem may not have, add them and a cover that relates them in
+[`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean).
 
 A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
 which prepares the evaluator's equations once. Otherwise each file that unfolds it
@@ -90,6 +94,21 @@ scripts/compare.py --reference cvc5 --reference-option=--tlimit-per=2000 --count
 CI does not run this, because it needs the other solver. **When the reader accepts
 something new, add it to the generator in that script**, and check that the
 comparison fails when the new code is wrong.
+
+### Testing the search
+
+`unknown` with "the refutation was rejected" is a bug in the search or in a rule that
+is not monotone. It is not a wrong answer, but `scripts/compare.py` counts it as
+unknown, so look at the reasons that Eremos prints.
+
+To measure a change, compare two builds on SMT-LIB files:
+
+```sh
+scripts/benchmark.py DIR --solver OLD --solver NEW
+```
+
+Use `--held-out` before recording a result in the [plan](plan.md), and do not tune on
+those files.
 
 ## Writing
 

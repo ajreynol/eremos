@@ -1,6 +1,6 @@
 import Eremos.Solve
 import EremosProofs.Bridge
-import EremosProofs.Cover.Check
+import EremosProofs.Cover.Axioms
 
 /-!
 # The solver is correct
@@ -24,17 +24,25 @@ def Engine.Sound (e : Engine) : Prop :=
   ∀ (p : Problem) (limits : Limits), p.wellFormed = true → e.run p limits = .unsat →
     ∀ M, model_wf M → ¬ p.True M
 
-/-- Every engine is sound. This is where a new engine's proof goes. -/
-theorem engines_sound : ∀ e ∈ engines, e.Sound := by
-  simp only [engines, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
+theorem Cover.engine_sound : Cover.engine.Sound := by
   intro p limits hp h M hM
   unfold Cover.engine at h
   dsimp only at h
   split at h
-  · split at h
-    · next hc => exact Cover.check_sound hp hM hc
-    · simp at h
-  · next hs => exact absurd h hs
+  · next hq =>
+    split at h
+    · split at h
+      · next hc =>
+        exact fun htrue => Cover.check_sound hq hM (Cover.axioms_sound hq hM) hc
+          (Cover.true_extend hp _ htrue)
+      · simp at h
+    · next hs => exact absurd h hs
+  · simp at h
+
+/-- Every engine is sound. This is where a new engine's proof goes. -/
+theorem engines_sound : ∀ e ∈ engines, e.Sound := by
+  simp only [engines, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
+  exact Cover.engine_sound
 
 theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
     {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons : List String}

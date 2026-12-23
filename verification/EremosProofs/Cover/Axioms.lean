@@ -1,0 +1,124 @@
+import Eremos.Cover.Axioms
+import EremosProofs.Cover.Check
+
+/-!
+# New terms change nothing, and the axioms hold
+
+* `true_extend`: a model of a problem is a model of the problem with more nodes.
+* `axioms_sound`: every axiom holds in every model.
+-/
+
+namespace Eremos.Cover
+
+open Smtm
+
+/-! ## New nodes -/
+
+theorem foldl_push_prefix {α : Type u} {β : Type v} (f : Array α → β → α) (l : List β)
+    (done : Array α) (d : α) {i : Nat} (hi : i < done.size) :
+    (l.foldl (fun done n => done.push (f done n)) done).getD i d = done.getD i d := by
+  induction l generalizing done with
+  | nil => rfl
+  | cons n l ih =>
+    rw [List.foldl_cons, ih _ (by rw [Array.size_push]; omega)]
+    simp [Array.getD_eq_getD_getElem?, Array.getElem?_push, Nat.ne_of_lt hi]
+
+theorem den_extend (p : Problem) (nodes : Array Node) (M : SmtModel) {i : Nat}
+    (hi : i < p.nodes.size) : (extend p nodes).den M i = p.den M i := by
+  rw [← p.size_fold Op.toSmt] at hi
+  unfold Problem.den Problem.term Problem.terms Problem.fold extend
+  rw [Array.foldl_append, ← Array.foldl_toList (xs := nodes)]
+  refine congrArg _ ((foldl_push_prefix (fun done (n : Node) =>
+    n.op.toSmt (n.args.map fun a => done.getD a default)) _ _ default hi).trans rfl)
+
+theorem true_extend {p : Problem} (hp : p.wellFormed = true) (nodes : Array Node) {M : SmtModel}
+    (h : p.True M) : (extend p nodes).True M := by
+  intro a ha
+  obtain ⟨hi, _⟩ := Problem.sortOf_node (Problem.sortOf_assert hp ha)
+  rw [den_extend p nodes M hi]
+  exact h a ha
+
+/-! ## Axioms -/
+
+section
+
+variable {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} (hM : model_wf M)
+include hp hM
+
+/-- What is known of a node that was found. -/
+theorem spec_find {index : Index} {n : Node} {i : Nat} (h : find p index n = some i) :
+    n.op.Spec (n.args.map (p.den M)) (p.den M i) := by
+  obtain ⟨_, h⟩ := Option.filter_eq_some_iff.1 h
+  obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 (by simpa using h)
+  exact p.spec hp hM hi
+
+theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
+    ∀ c ∈ axiomsOf p index i p.nodes[i], Holds c (p.den M) := by
+  have hspec := p.spec hp hM hi
+  generalize p.nodes[i] = n at hspec
+  unfold axiomsOf
+  dsimp only
+  split
+  · next a b =>
+    split
+    · next j k hj hk =>
+      obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+      obtain ⟨x, y, hxy, hj⟩ := spec_le (spec_find hp hM hj)
+      obtain ⟨y', x', hyx, hk⟩ := spec_le (spec_find hp hM hk)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hxy hyx
+      rw [hxy.1, hxy.2] at hargs
+      rw [hxy.1, hxy.2] at hyx
+      simp only [SmtValue.Numeral.injEq] at hyx
+      obtain ⟨rfl, rfl⟩ := hyx
+      obtain ⟨rfl, rfl⟩ := hargs
+      simp only [SmtValue.Numeral.injEq] at hiff
+      have hbool : ∀ {i : Nat} {b c : Bool}, p.den M i = .Boolean b → (p.den M i ∈ Dom.bool c ↔ b = c) :=
+        fun h => h ▸ Dom.mem_bool
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+        exists_eq_or_imp, exists_eq_left, hbool he, hbool hj, hbool hk, decide_eq_true_eq,
+        decide_eq_false_iff_not]
+      rcases lt_trichotomy x y with h | h | h <;> cases e <;>
+        simp_all [le_of_lt, not_le_of_gt]
+    · simp
+  · next k a =>
+    split
+    · next e he =>
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+      obtain ⟨m, hm, q, hq, t, ht, d, hd, he⟩ := he
+      obtain ⟨x, _, hx, hi⟩ := spec_mod hspec
+      have hm := spec_int (spec_find hp hM hm)
+      obtain ⟨x', _, hx', hq⟩ := spec_div (spec_find hp hM hq)
+      obtain ⟨m', q', hmq, ht⟩ := spec_mul (spec_find hp hM ht)
+      obtain ⟨x'', t', hat, hd⟩ := spec_add (spec_find hp hM hd)
+      obtain ⟨u, w, b, huw, he, hiff⟩ := spec_eq (spec_find hp hM he)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hx hx' hmq hat huw
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left, he,
+        Dom.mem_bool]
+      rw [hiff, ← huw.1, ← huw.2, hi, hd]
+      rw [hx, SmtValue.Numeral.injEq] at hx' hat
+      rw [hm, hq, SmtValue.Numeral.injEq, SmtValue.Numeral.injEq] at hmq
+      rw [ht, SmtValue.Numeral.injEq] at hat
+      rw [← hat.1, ← hat.2, ← hmq.1, ← hmq.2, ← hx', Int.emod_def]
+      ring_nf
+    · simp
+  · simp
+
+theorem axioms_sound {index : Index} : ∀ c ∈ axioms p index, Holds c (p.den M) := by
+  have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size),
+      ∀ c ∈ (Nat.fold n (init := (#[] : Array Cover)) fun i h covers =>
+        covers ++ (axiomsOf p index i (p.nodes[i]'(Nat.lt_of_lt_of_le h hn))).toArray),
+      Holds c (p.den M) := by
+    intro n
+    induction n with
+    | zero => simp
+    | succ n ih =>
+      intro hn c hc
+      rw [Nat.fold_succ, Array.mem_append] at hc
+      rcases hc with hc | hc
+      · exact ih (by omega) c hc
+      · exact axiomsOf_sound hp hM (i := n) (by omega) c (by simpa using hc)
+  exact key _ le_rfl
+
+end
+
+end Eremos.Cover

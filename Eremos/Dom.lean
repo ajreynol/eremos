@@ -62,15 +62,36 @@ def without (d : Dom) (n : Int) : Dom :=
 /-- A domain with the values of `within` that are not in `d`. -/
 def complement (within d : Dom) : Dom :=
   match within, d with
-  | num _, num ⟨some l, none⟩ => num (.atMost (l - 1))
-  | num _, num ⟨none, some h⟩ => num (.atLeast (h + 1))
+  | num I, num J =>
+    if J.lo.all fun l => I.lo.any (l ≤ ·) then
+      match J.hi with
+      | some h => num (.atLeast (h + 1))
+      | none => empty
+    else if J.hi.all fun h => I.hi.any (· ≤ h) then
+      match J.lo with
+      | some l => num (.atMost (l - 1))
+      | none => empty
+    else any
   | _, _ => any
 
 /-! ## For searching
 
 Nothing is proven about these. -/
 
-def subset (d e : Dom) : Bool := d.meet e == d
+def subset : Dom → Dom → Bool
+  | _, any => true
+  | any, _ => false
+  | num I, num J =>
+    (J.lo.all fun l => I.lo.any (l ≤ ·)) && (J.hi.all fun h => I.hi.any (· ≤ h)) || I.isEmpty
+
+/-- Whether two domains that are not empty have no value in common. -/
+def disjoint : Dom → Dom → Bool
+  | num I, num J =>
+    let below (h l : Option Int) := match h, l with
+      | some h, some l => decide (h < l)
+      | _, _ => false
+    below I.hi J.lo || below J.hi I.lo
+  | _, _ => false
 
 /-- Split a domain into facts: domains whose meet is `d`, and whose complement is
 exact. An explanation can then use some of them and not the others. -/
