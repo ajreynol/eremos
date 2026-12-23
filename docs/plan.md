@@ -263,8 +263,9 @@ What was learned on the way:
   that makes a candidate model fail solves as many files as splitting on values.
 
 - **An unbounded argument of a product must not be split for ever.** The search first split
-  `x` at 275, then at 276, and so on. It now doubles the distance, and turns to the other
-  argument when that is closer to `0`. This gave 5 of the 11 refutations of QF_NIA.
+  `x` at 275, then at 276, and so on. It now takes the argument with the fewest values,
+  or else the one closer to `0`, and doubles the distance each time. With this, covers
+  refute 11 of the 70 files of QF_NIA, and 4 without it.
 
 The time spent in explanations and cover visits is still worth reducing.
 
@@ -303,8 +304,8 @@ and not that it is the better solver. The six files of QF_BV are all from
 one family, Sage2.
 
 **Still to do:** an algebra of products. Eremos does not know that `x * y` and `y * x` are
-equal, or that `(x + 1) * y` is `x * y + y`. Of 500 small random nonlinear problems, most of
-those that covers cannot refute need this.
+equal, or that `(x + 1) * y` is `x * y + y`. Small random problems that covers cannot refute
+often have such products.
 
 ### A trial with datatypes
 
