@@ -124,11 +124,42 @@ def satisfiable : Problem :=
 #guard !check satisfiable #[] #[.learn [(0, .bool true)] [.node 1, .node 5]]
 #guard !check satisfiable #[] #[.shrink (.cover 0), .shrink (.cover 7), .shrink (.node 99)]
 -- x - y is at most 0 when x ≤ y, which contradicts nothing.
-#guard !check satisfiable #[] #[.learn [] [.node 1, .node 5, .linear [(1, ⟨4, true, true⟩)]]]
-#guard !check satisfiable #[] #[.shrink (.linear [(1, ⟨4, true, true⟩), (1, ⟨2, false, true⟩)])]
+#guard !check satisfiable #[] #[.learn [] [.node 1, .node 5, .linear [(1, .relation 4 true)]]]
+#guard !check satisfiable #[] #[.shrink (.linear [(1, .relation 4 true), (1, .bound 2 true)])]
+-- Inequalities about a product x * y with 2 ≤ x and y ≤ 3: (x - 2) * (y - 3) ≤ 0.
+def product : Problem := { nodes := #[x, y, ⟨.mul, [0, 1]⟩] }
+def ofProduct (s : Source) : Option Linear :=
+  inequality product product.linears (#[.num (.atLeast 2), .num (.atMost 3)].getD · .any) s
+#guard ofProduct (.corner 2 2 3 false true) == some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
+-- A weaker bound will do, but not a stronger one, nor one on the other side.
+#guard ofProduct (.corner 2 1 4 false true) == some ⟨-4, [(0, 4), (1, 1), (2, -1)]⟩
+#guard ofProduct (.corner 2 3 3 false true) == none
+#guard ofProduct (.corner 2 2 2 false true) == none
+#guard ofProduct (.corner 2 2 3 true true) == none
+#guard ofProduct (.corner 1 2 3 false true) == none
+-- A multiple needs an argument with one value.
+#guard ofProduct (.multiple 2 2 true true) == none
+#guard inequality product product.linears (#[.any, .num (.point 5)].getD · .any)
+  (.multiple 2 5 false false) == some ⟨0, [(0, -5), (2, 1)]⟩
 -- A cover that does hold can be learned, but refutes nothing.
 #guard !check satisfiable #[] #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
 #guard check ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ #[] #[.shrink (.node 1)]
+
+/-! ## Products -/
+
+/-- Without the other engine. -/
+def isCovered (nodes : List Node) (asserts : List Nat) : Bool :=
+  solve ⟨nodes.toArray, asserts.toArray⟩ { steps := 200000, engine := some "cover" } matches .unsat
+
+-- x ≥ 1 ∧ y ≥ 1 ∧ x * y < x + y - 1, where nothing has an upper bound
+#guard isCovered [x, y, int 1, ⟨.le, [2, 0]⟩, ⟨.le, [2, 1]⟩, ⟨.mul, [0, 1]⟩, ⟨.add, [0, 1]⟩,
+  ⟨.add, [5, 2]⟩, ⟨.le, [6, 7]⟩, ⟨.not, [8]⟩] [3, 4, 9]
+-- x = 0 ∨ x = 1, y ≥ 0 and x * y > y
+#guard isCovered [x, y, int 0, int 1, ⟨.eq, [0, 2]⟩, ⟨.eq, [0, 3]⟩, ⟨.or, [4, 5]⟩, ⟨.le, [2, 1]⟩,
+  ⟨.mul, [0, 1]⟩, ⟨.le, [8, 1]⟩, ⟨.not, [9]⟩] [6, 7, 10]
+-- With y < 0 instead it holds, for x = 0.
+#guard !isCovered [x, y, int 0, int 1, ⟨.eq, [0, 2]⟩, ⟨.eq, [0, 3]⟩, ⟨.or, [4, 5]⟩, ⟨.le, [2, 1]⟩,
+  ⟨.not, [7]⟩, ⟨.mul, [0, 1]⟩, ⟨.le, [9, 1]⟩, ⟨.not, [10]⟩] [6, 8, 11]
 
 /-! ## Repairing an assignment -/
 

@@ -70,6 +70,8 @@ its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort t
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
 [`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`.
+An inequality that depends on bounds must name them in its `Source`, as `corner` does, so
+that it also holds in every smaller cell.
 If reasoning about it needs terms that the
 problem may not have, add them and a cover that relates them in
 [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean).

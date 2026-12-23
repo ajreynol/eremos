@@ -175,6 +175,10 @@ false on each. The [covering engine](../Eremos/Cover) does this:
   cannot refute `x < y ∧ y < x`. A cell also implies
   [linear inequalities](../Eremos/Linear.lean), and a weighted sum of them can be a
   contradiction. A simplex finds the weights.
+- **Products of terms give inequalities that depend on the cell.** If a cell has `x ≥ k`
+  and `y ≥ m`, then `(x - k) * (y - m) ≥ 0`, which is linear in `x`, `y` and `x * y`. The
+  search adds those that the solution of the simplex violates. If there are none, it
+  splits the argument with the fewest values.
 - **Bit-vectors are numbers, so they use the same inequalities.** A sum of words is a sum
   of integers modulo `2 ^ w`, and an axiom says so.
 - **New terms can be added.** The search may need a term that the problem does not
@@ -230,6 +234,7 @@ contradicts the status recorded in a file. A repeated run can differ by a few fi
 | Learns covers | 28 | 8 | 14 | 19, 9, 6 |
 | Learns covers and adds inequalities | 45 | 8 | 18 | 28, 9, 10 |
 | Adds terms only if a short search without them fails | 43 | 8 | 22 | 29, 9, 11 |
+| Adds inequalities about products | | 30 | | |
 
 For bit-vectors, the first 200 files of the sample of QF_BV show what each part gives:
 
@@ -257,9 +262,11 @@ What was learned on the way:
 - **How the search splits a bit-vector matters less than expected.** Splitting on the bit
   that makes a candidate model fail solves as many files as splitting on values.
 
-**Covers are strong on bit-vectors and weak on nonlinear integers.** There they solve 8 of
-70 files, where cvc5 solves 29. The time spent in explanations and cover visits is still
-worth reducing.
+- **An unbounded argument of a product must not be split for ever.** The search first split
+  `x` at 275, then at 276, and so on. It now doubles the distance, and turns to the other
+  argument when that is closer to `0`. This gave 5 of the 11 refutations of QF_NIA.
+
+The time spent in explanations and cover visits is still worth reducing.
 
 ### Milestone 3: engines that differ
 
@@ -268,7 +275,7 @@ Files solved by each engine alone and by both in rounds, with 2.5 seconds for ea
 | | Covers | Repair | Only covers | Only repair | Rounds | Held out |
 | --- | --- | --- | --- | --- | --- | --- |
 | QF_LIA | 42 of 70 | 34 | 13 | 5 | 47 | 32 of 50 |
-| QF_NIA | 8 | 24 | 3 | 19 | 25 | 24 |
+| QF_NIA | 30 | 24 | 13 | 7 | 35 | 26 |
 | QF_IDL | 18 | 7 | 14 | 3 | 19 | 12 |
 | QF_BV | 61 | declines | | | 61 | 46 |
 
@@ -287,7 +294,7 @@ have 2.5 seconds, and cvc5 has its default options:
 | | Both | Only Eremos | Only cvc5 | Neither |
 | --- | --- | --- | --- | --- |
 | QF_LIA | 44 | 3 | 2 | 21 |
-| QF_NIA | 16 | 9 | 13 | 32 |
+| QF_NIA | 24 | 11 | 5 | 30 |
 | QF_IDL | 18 | 1 | 6 | 45 |
 | QF_BV | 55 | 6 | 2 | 7 |
 
@@ -295,8 +302,9 @@ The sample is small and the limit is short, so this shows where Eremos is worth 
 and not that it is the better solver. The six files of QF_BV are all from
 one family, Sage2.
 
-**Still to do:** refuting nonlinear problems. Of the 25 files of QF_NIA that Eremos solves,
-one is `unsat`.
+**Still to do:** an algebra of products. Eremos does not know that `x * y` and `y * x` are
+equal, or that `(x + 1) * y` is `x * y + y`. Of 500 small random nonlinear problems, most of
+those that covers cannot refute need this.
 
 ### A trial with datatypes
 

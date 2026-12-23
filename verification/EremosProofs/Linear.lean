@@ -479,6 +479,28 @@ theorem word_node {i a b w : Nat} {f : WordBinary}
   simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
   exact ⟨_, _, hx, hy, hus.1, hus.2, rfl⟩
 
+/-- What is known of a product. -/
+theorem mul_node {i a b : Nat} (h : p.nodes[i]? = some ⟨.mul, [a, b]⟩) :
+    ∃ x y : Int, v a = .Numeral x ∧ v b = .Numeral y ∧ v i = .Numeral (x * y) := by
+  obtain ⟨hi, hn⟩ := Array.getElem?_eq_some_iff.1 h
+  have hspec := hp _ hi
+  rw [hn] at hspec
+  obtain ⟨x, y, hargs, hr⟩ := spec_mul hspec
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+  exact ⟨x, y, hargs.1, hargs.2, hr⟩
+
+omit hp in
+theorem Itv.of_within {I : Itv} {n k : Int} (hn : n ∈ I) {upper : Bool}
+    (h : I.within k upper = true) : if upper then n ≤ k else k ≤ n := by
+  unfold Itv.within at h
+  cases upper
+  · simp only [Bool.false_eq_true, ite_false, Option.any_eq_true, decide_eq_true_eq] at h ⊢
+    obtain ⟨l, hl, h⟩ := h
+    exact h.trans (hn.1 l hl)
+  · simp only [ite_true, Option.any_eq_true, decide_eq_true_eq] at h ⊢
+    obtain ⟨u, hu, h⟩ := h
+    exact (hn.2 u hu).trans h
+
 theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : Source}
     {x : Linear} (h : inequality p p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
   have hl := linears_sound hp
@@ -619,13 +641,56 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : So
         omega
       · cases h
     · cases h
-  · split at h
+  · next i upper =>
+    split at h
     · next hhi =>
-      have := (numOf_mem hv (i := s.node) (by rintro h; simp [h, Itv.top] at hhi)).2 _ hhi
+      have := (numOf_mem hv (i := i) (by rintro h; simp [h, Itv.top] at hhi)).2 _ hhi
       cases h; simp only [Linear.eval_sub, Linear.eval_const, hl]; omega
     · next hlo =>
-      have := (numOf_mem hv (i := s.node) (by rintro h; simp [h, Itv.top] at hlo)).1 _ hlo
+      have := (numOf_mem hv (i := i) (by rintro h; simp [h, Itv.top] at hlo)).1 _ hlo
       cases h; simp only [Linear.eval_sub, Linear.eval_const, hl]; omega
+    · cases h
+  · next i k m upper₁ upper₂ =>
+    split at h
+    · next a b hn =>
+      split at h
+      · next hb =>
+        obtain ⟨x, y, ha, hb', hr⟩ := mul_node hp hn
+        rw [Bool.and_eq_true] at hb
+        have hx := Itv.of_within (Dom.mem_itv (num?_numeral x) (ha ▸ hv a)) hb.1
+        have hy := Itv.of_within (Dom.mem_itv (num?_numeral y) (hb' ▸ hv b)) hb.2
+        cases h
+        unfold Linear.compare
+        split <;> simp only [Linear.eval_sub, Linear.eval_add, Linear.eval_scale,
+          Linear.eval_const, hl, numOf_numeral ha, numOf_numeral hb', numOf_numeral hr]
+        all_goals cases upper₁ <;> cases upper₂ <;> simp_all <;> nlinarith
+      · cases h
+    · cases h
+  · next i k first upper =>
+    split at h
+    · next a b hn =>
+      obtain ⟨x, y, ha, hb', hr⟩ := mul_node hp hn
+      cases first <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h <;> split at h
+      · next hb =>
+        rw [Bool.and_eq_true] at hb
+        cases h
+        refine compare_sound ?_
+        have hy := Dom.mem_itv (num?_numeral y) (hb' ▸ hv b)
+        have h1 : y ≤ k := Itv.of_within hy hb.1
+        have h2 : k ≤ y := Itv.of_within hy hb.2
+        rw [hl, Linear.eval_scale, hl, numOf_numeral hr, numOf_numeral ha,
+          show y = k by omega, mul_comm]
+      · cases h
+      · next hb =>
+        rw [Bool.and_eq_true] at hb
+        cases h
+        refine compare_sound ?_
+        have hx := Dom.mem_itv (num?_numeral x) (ha ▸ hv a)
+        have h1 : x ≤ k := Itv.of_within hx hb.1
+        have h2 : k ≤ x := Itv.of_within hx hb.2
+        rw [hl, Linear.eval_scale, hl, numOf_numeral hr, numOf_numeral hb',
+          show x = k by omega]
+      · cases h
     · cases h
 
 theorem combine_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)

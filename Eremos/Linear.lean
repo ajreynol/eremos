@@ -116,14 +116,23 @@ def Problem.sums (p : Problem) (linears : Array Linear) : Array Linear :=
   Nat.fold p.nodes.size (init := Array.mkEmpty p.nodes.size) fun i _ done =>
     done.push (p.nodes[i].sum exact (fun a => done.getD a (exact a)) i)
 
-/-- Where an inequality comes from: the domain of a node, or what the node's operator
-says about its arguments (`relation`). Both can give two of them: an upper and a lower
-bound, or one for each argument. -/
-structure Source where
-  node : Nat
-  relation : Bool
-  upper : Bool
+/-- Where an inequality comes from. -/
+inductive Source where
+  /-- A bound of the domain of a node: the upper or the lower one. -/
+  | bound (node : Nat) (upper : Bool)
+  /-- What a node's operator says about its arguments. It can say two things: an upper and
+  a lower bound, or one for each argument. -/
+  | relation (node : Nat) (upper : Bool)
+  /-- A product `x * y` with a bound `k` for `x` and a bound `m` for `y`, upper or lower
+  ones. Then `x - k` and `y - m` each have a known sign, and so does their product. -/
+  | corner (node : Nat) (k m : Int) (upper₁ upper₂ : Bool)
+  /-- A product with one argument, the first if `first`, that has the value `k`. -/
+  | multiple (node : Nat) (k : Int) (first upper : Bool)
 deriving Repr, Inhabited, BEq, DecidableEq, Hashable
+
+/-- Every number in the interval is at most `k` if `upper`, and at least `k` if not. -/
+def Itv.within (I : Itv) (k : Int) (upper : Bool) : Bool :=
+  if upper then I.hi.any (· ≤ k) else I.lo.any (k ≤ ·)
 
 /-- `x ≤ y` if `upper`, and `y ≤ x` if not, as an expression that is not negative. -/
 def Linear.compare (upper : Bool) (x y : Linear) : Linear := if upper then y.sub x else x.sub y
@@ -132,8 +141,8 @@ def Linear.compare (upper : Bool) (x y : Linear) : Linear := if upper then y.sub
 def inequality (p : Problem) (linears : Array Linear) (get : Nat → Dom) (s : Source) :
     Option Linear :=
   let linear (a : Nat) : Linear := linears.getD a (.term a)
-  let i := s.node
-  if s.relation then
+  match s with
+  | .relation i upper =>
     match p.nodes[i]? with
     | some ⟨.le, [a, b]⟩ =>
       if (get i).itv.isTrue then some ((linear b).sub (linear a))
@@ -144,24 +153,41 @@ def inequality (p : Problem) (linears : Array Linear) (get : Nat → Dom) (s : S
       else if (get i).itv.isFalse then some ((linear a).sub (linear b))
       else none
     | some ⟨.eq, [a, b]⟩ =>
-      if (get i).itv.isTrue then some (.compare s.upper (linear a) (linear b)) else none
+      if (get i).itv.isTrue then some (.compare upper (linear a) (linear b)) else none
     | some ⟨.ite, [c, a, b]⟩ =>
-      if (get c).itv.isTrue then some (.compare s.upper (linear i) (linear a))
-      else if (get c).itv.isFalse then some (.compare s.upper (linear i) (linear b))
+      if (get c).itv.isTrue then some (.compare upper (linear i) (linear a))
+      else if (get c).itv.isFalse then some (.compare upper (linear i) (linear b))
       else none
     | some ⟨.div k, [a]⟩ =>
       let remainder := (linear a).sub ((linear i).scale k)
-      some (if s.upper then ({ const := k.natAbs - 1 } : Linear).sub remainder else remainder)
-    | some ⟨.wordBinary .and _, [a, b]⟩ => some ((linear (if s.upper then a else b)).sub (linear i))
-    | some ⟨.wordBinary .or _, [a, b]⟩ => some ((linear i).sub (linear (if s.upper then a else b)))
+      some (if upper then ({ const := k.natAbs - 1 } : Linear).sub remainder else remainder)
+    | some ⟨.wordBinary .and _, [a, b]⟩ => some ((linear (if upper then a else b)).sub (linear i))
+    | some ⟨.wordBinary .or _, [a, b]⟩ => some ((linear i).sub (linear (if upper then a else b)))
     | some ⟨.wordBinary .urem _, [a, _]⟩ | some ⟨.wordBinary .lshr _, [a, _]⟩ =>
-      if s.upper then some ((linear a).sub (linear i)) else none
+      if upper then some ((linear a).sub (linear i)) else none
     | _ => none
-  else
-    match s.upper, (get i).itv.lo, (get i).itv.hi with
+  | .bound i upper =>
+    match upper, (get i).itv.lo, (get i).itv.hi with
     | true, _, some h => some ({ const := h : Linear }.sub (linear i))
     | false, some l, _ => some ((linear i).sub { const := l })
     | _, _, _ => none
+  | .corner i k m upper₁ upper₂ =>
+    match p.nodes[i]? with
+    | some ⟨.mul, [a, b]⟩ =>
+      if (get a).itv.within k upper₁ && (get b).itv.within m upper₂ then
+        -- (x - k) * (y - m) = x * y - (m * x + k * y - k * m)
+        let rest := (((linear a).scale m).add ((linear b).scale k)).add { const := -(k * m) }
+        some (.compare (upper₁ != upper₂) (linear i) rest)
+      else none
+    | _ => none
+  | .multiple i k first upper =>
+    match p.nodes[i]? with
+    | some ⟨.mul, [a, b]⟩ =>
+      let (x, y) := if first then (a, b) else (b, a)
+      if (get x).itv.within k true && (get x).itv.within k false then
+        some (.compare upper (linear i) ((linear y).scale k))
+      else none
+    | _ => none
 
 /-- What `x ≥ 0` implies: a contradiction if there is no term and the constant is
 negative, and a bound if there is one term. -/

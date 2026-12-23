@@ -25,6 +25,25 @@ structure Bound where
   value : Int
 deriving Inhabited
 
+/-- A product of two terms that are not constant. -/
+structure Product where
+  node : Nat
+  a : Nat
+  b : Nat
+  /-- The arguments as expressions. -/
+  first : Linear
+  second : Linear
+deriving Inhabited
+
+/-- An inequality about a product, which holds in the cells that imply the facts. -/
+structure Cut where
+  source : Source
+  facts : List (Nat × Dom)
+  var : Nat
+  lower : Bool
+  value : Int
+deriving Inhabited
+
 /-- A term that equals `scale * var + const`, so that its domain bounds the variable. -/
 structure Bounded where
   node : Nat
@@ -36,6 +55,7 @@ deriving Inhabited
 structure Arithmetic where
   bounds : Array Bound := #[]
   bounded : Array Bounded := #[]
+  products : Array Product := #[]
   /-- The bounds that depend on the domain of each term: indices into `bounds`, or into
   `bounded` plus the size of `bounds`. -/
   users : Array (Array Nat) := #[]
@@ -73,6 +93,12 @@ def row (a : Arithmetic) (x : Linear) : Nat × Int × Arithmetic := Id.run do
   let (v, simplex) := a.simplex.addRow terms
   return (v, scale, { a with simplex, rows := a.rows.insert terms v, termOf := a.termOf.push none })
 
+/-- `x ≥ 0`, where `x = scale * var + const`, as a bound on the variable: whether it is a
+lower one, and its value. -/
+def boundOf (scale const : Int) : Bool × Int :=
+  let bound := const / scale.natAbs
+  if 0 < scale then (true, -bound) else (false, bound)
+
 /-- Add the bound that a source gives when a Boolean has some value. -/
 def addBound (a : Arithmetic) (p : Problem) (linears : Array Linear) (source : Source)
     (condition : Option (Nat × Bool)) : Arithmetic :=
@@ -86,9 +112,7 @@ def addBound (a : Arithmetic) (p : Problem) (linears : Array Linear) (source : S
     else
       -- scale * var + const ≥ 0
       let (var, scale, a) := a.row x
-      let lower := 0 < scale
-      let bound := x.const / scale.natAbs
-      let value := if lower then -bound else bound
+      let (lower, value) := boundOf scale x.const
       { a with bounds := a.bounds.push { source, condition, var, lower, value } }
 
 /-- Everything in a problem that is about linear arithmetic. -/
@@ -97,7 +121,7 @@ def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear
   let isNumber (t : Nat) : Bool := sorts.getD t none matches some .int | some (.word _)
   let mut a : Arithmetic := {}
   for i in [0:p.nodes.size] do
-    let source (upper : Bool) : Source := { node := i, relation := true, upper }
+    let source (upper : Bool) : Source := .relation i upper
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
       a := a.addBound p linears (source true) (some (i, true))
@@ -117,6 +141,10 @@ def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear
   for i in [0:p.nodes.size] do
     if let ⟨.mul, [b, c]⟩ := p.nodes[i]! then
       if linears[i]! == .term i then
+        let (first, second) := (linears[b]!, linears[c]!)
+        a := { a with products := a.products.push { node := i, a := b, b := c, first, second } }
+        for x in [.term i, first, second] do
+          for (t, _) in x.terms do a := (a.term t).2
         for t in [b, c] do
           unless linears[t]!.terms.isEmpty || linears[t]! == .term t do
             let (var, scale, a') := a.row linears[t]!
@@ -152,6 +180,11 @@ deriving Inhabited
 /-- The bounds that hold in the current cell. -/
 structure Bounds where
   simplex : Simplex
+  /-- The variable for each expression, as in `Arithmetic.rows`. -/
+  rows : Std.HashMap (List (Nat × Int)) Nat := {}
+  cuts : Array Cut := #[]
+  /-- The cuts with a fact about each term. -/
+  cutsOf : Std.HashMap Nat (Array Nat) := {}
   /-- Where each bound comes from, as in `Arithmetic.users`. -/
   whyLo : Array Nat
   whyHi : Array Nat
@@ -166,7 +199,7 @@ namespace Bounds
 
 def ofArithmetic (a : Arithmetic) : Bounds :=
   let n := a.simplex.rowOf.size
-  { simplex := a.simplex, whyLo := Array.replicate n 0, whyHi := Array.replicate n 0 }
+  { simplex := a.simplex, rows := a.rows, whyLo := Array.replicate n 0, whyHi := Array.replicate n 0 }
 
 /-- Go back to when the search's trail had the length `time`. -/
 def backtrack (s : Bounds) (time : Nat) : Bounds := Id.run do
@@ -197,7 +230,7 @@ def tighten (s : Bounds) (v : Nat) (lower : Bool) (b : Int) (why time : Nat) : B
       else { s with whyHi := s.whyHi.set! v why }
     { s with simplex := s.simplex.setBound v lower b }
 
-/-- Look at one bound, or at the bounds that a domain gives. -/
+/-- Look at one bound, or at the bounds that a domain gives, or at a cut. -/
 def visit (s : Bounds) (a : Arithmetic) (doms : Array Dom) (k time : Nat) : Bounds :=
   if k < a.bounds.size then
     let b := a.bounds[k]!
@@ -207,6 +240,12 @@ def visit (s : Bounds) (a : Arithmetic) (doms : Array Dom) (k time : Nat) : Boun
         if value then I.isTrue else I.isFalse
       | none => true
     if holds then s.tighten b.var b.lower b.value k time else s
+  else if a.bounds.size + a.bounded.size ≤ k then
+    let c := s.cuts[k - a.bounds.size - a.bounded.size]!
+    let holds := c.facts.all fun (t, fact) =>
+      let d := doms.getD t .any
+      d.meet fact == d
+    if holds then s.tighten c.var c.lower c.value k time else s
   else
     let b := a.bounded[k - a.bounds.size]!
     let I := (doms.getD b.node .any).itv
@@ -254,17 +293,84 @@ def check (s : Bounds) (a : Arithmetic) (doms : Array Dom) (fuel : Nat) :
       let b := a.bounds[k]!
       weights := (w, b.source) :: weights
       if let some (c, value) := b.condition then facts := (c, .bool value) :: facts
+    else if a.bounds.size + a.bounded.size ≤ k then
+      let c := s.cuts[k - a.bounds.size - a.bounded.size]!
+      weights := (w, c.source) :: weights
+      facts := c.facts ++ facts
     else
       let b := a.bounded[k - a.bounds.size]!
       let I := (doms.getD b.node .any).itv
       let upper := (0 < b.scale) != low
-      weights := (w, { node := b.node, relation := false, upper }) :: weights
+      weights := (w, .bound b.node upper) :: weights
       let steps := if slack ≤ 0 then 0 else slack / w
       slack := slack - steps * w
       let far := steps * b.scale.natAbs
       let fact : Itv := if upper then .atMost (I.hi.getD 0 + far) else .atLeast (I.lo.getD 0 - far)
       facts := (b.node, .num fact) :: facts
   return (some { facts, reason := .linear weights }, s)
+
+/-- The variable for an expression that is not constant, and its scale. All its terms have
+variables. -/
+def row (s : Bounds) (a : Arithmetic) (x : Linear) : Nat × Int × Bounds :=
+  let g : Int := x.divisor
+  let terms : List (Nat × Int) :=
+    (x.terms.map fun (t, c) => (a.varOf.getD t 0, c)).mergeSort fun s t => s.1 ≤ t.1
+  let scale := if (terms.head?.map (·.2)).getD 1 < 0 then -g else g
+  let terms : List (Nat × Int) := terms.map fun (v, c) => (v, c / scale)
+  match terms with
+  | [(v, 1)] => (v, scale, s)
+  | _ => match s.rows[terms]? with
+    | some v => (v, scale, s)
+    | none =>
+      let (v, simplex) := s.simplex.addRow terms
+      (v, scale, { s with
+        simplex, rows := s.rows.insert terms v, whyLo := s.whyLo.push 0, whyHi := s.whyHi.push 0 })
+
+/-- The value of an expression in the solution that the simplex has. -/
+def valueOf (s : Bounds) (a : Arithmetic) (x : Linear) : Rat :=
+  x.terms.foldl (fun sum (t, c) => sum + (c : Rat) * s.simplex.value[a.varOf.getD t 0]!) x.const
+
+/-- The most cuts to keep. -/
+def maxCuts : Nat := 5000
+
+/-- Add inequalities about products that the solution of the simplex violates. Returns
+whether there were any. -/
+def cut (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear) (doms : Array Dom)
+    (time : Nat) : Bool × Bounds := Id.run do
+  let mut s := s
+  let mut found := false
+  let get (t : Nat) : Dom := doms.getD t .any
+  let fact (t : Nat) (k : Int) (upper : Bool) : Nat × Dom :=
+    (t, .num (if upper then .atMost k else .atLeast k))
+  let before := s
+  for q in a.products do
+    let (x, y) := (before.valueOf a q.first, before.valueOf a q.second)
+    let z := before.valueOf a (.term q.node)
+    if z == x * y then continue
+    let upper := decide (x * y < z) -- whether an upper bound for the product is violated
+    let (I, J) := ((get q.a).itv, (get q.b).itv)
+    let mut sources : List (Source × List (Nat × Dom)) := []
+    if let some k := I.point? then
+      sources := [(.multiple q.node k true upper, [fact q.a k true, fact q.a k false])]
+    else if let some m := J.point? then
+      sources := [(.multiple q.node m false upper, [fact q.b m true, fact q.b m false])]
+    else
+      for upper₁ in [true, false] do
+        let upper₂ := upper₁ != upper
+        if let (some k, some m) := (if upper₁ then I.hi else I.lo, if upper₂ then J.hi else J.lo) then
+          sources := (.corner q.node k m upper₁ upper₂, [fact q.a k upper₁, fact q.b m upper₂]) :: sources
+    for (source, facts) in sources do
+      let some e := inequality p linears get source | continue
+      if e.terms.isEmpty || 0 ≤ before.valueOf a e then continue
+      let (var, scale, s') := s.row a e
+      let (lower, value) := Arithmetic.boundOf scale e.const
+      let k := a.bounds.size + a.bounded.size + s'.cuts.size
+      s := { s' with
+        cuts := s'.cuts.push { source, facts, var, lower, value }
+        cutsOf := facts.foldl (init := s'.cutsOf) fun m (t, _) => m.insert t ((m.getD t #[]).push k) }
+      s := s.tighten var lower value k time
+      found := true
+  return (found, s)
 
 end Bounds
 

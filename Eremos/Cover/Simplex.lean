@@ -101,15 +101,23 @@ def addVar (s : Simplex) : Nat × Simplex :=
     rowOf := s.rowOf.push none, cols := s.cols.push #[], value := s.value.push 0
     lo := s.lo.push none, hi := s.hi.push none })
 
-/-- Add a variable that is a combination of variables that are not basic. -/
+/-- Add a variable that is a combination of others, in increasing order. -/
 def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run do
   let (v, s) := s.addVar
   let mut s := s
   let r := s.rows.size
-  for (u, _) in terms do s := { s with cols := s.cols.modify u (·.push r) }
-  let row : Row :=
+  let mut row : Row :=
     { basic := v, den := 1, vars := (terms.map (·.1)).toArray, coeffs := (terms.map (·.2)).toArray }
-  return (v, { s with rows := s.rows.push row, rowOf := s.rowOf.set! v (some r) })
+  -- A row is about variables that are not basic.
+  for (u, _) in terms do
+    if let some d := s.rowOf[u]! then
+      if let some k := row.find u then
+        row := (row.substitute row.coeffs[k]! s.rows[d]!).1
+        s := { s with work := s.work + 1 }
+  for u in row.vars do s := { s with cols := s.cols.modify u (·.push r) }
+  let value := terms.foldl (fun x (u, c) => x + (c : Rat) * s.value[u]!) 0
+  return (v, { s with
+    rows := s.rows.push row, rowOf := s.rowOf.set! v (some r), value := s.value.set! v value })
 
 @[inline] def belowLo (s : Simplex) (v : Nat) : Bool := match s.lo[v]! with
   | some l => s.value[v]! < (l : Rat)

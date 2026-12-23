@@ -49,6 +49,7 @@ structure Context where
   them grow without end. -/
   greatest : Nat
   arithmetic : Arithmetic
+  linears : Array Linear
   /-- The nodes from here on are not in the original problem. The search does not split
   on them, except for `comparisons`. -/
   added : Nat
@@ -513,11 +514,62 @@ def checkLinear : SearchM Unit := do
     let size := s.trail.size
     let seen := bounds.seen
     let bounds := (size - seen).fold (init := bounds) fun i _ bounds =>
-      a.users[s.trail[seen + i]!.term]!.foldl (·.visit a s.doms · (seen + i + 1)) bounds
+      let t := s.trail[seen + i]!.term
+      let bounds := a.users[t]!.foldl (·.visit a s.doms · (seen + i + 1)) bounds
+      (bounds.cutsOf.getD t #[]).foldl (·.visit a s.doms · (seen + i + 1)) bounds
     let (refutation, bounds) := { bounds with seen := size }.check a s.doms maxPivots
     { s with
       work := s.work + (bounds.simplex.work - before), bounds
       conflict := refutation.map fun r => { facts := r.facts, hint := some r.reason } }
+
+/-- The most times that a cell is cut. -/
+def maxCutRounds : Nat := 20
+
+/-- Add inequalities about products until the simplex has a solution that meets all that
+the cell implies, or until there is a contradiction. -/
+def checkProducts : SearchM Unit := do
+  let ctx ← read
+  if ctx.linear then return
+  for _ in [0:maxCutRounds] do
+    if (← get).conflict.isSome then return
+    let found ← modifyGet fun s =>
+      let bounds := s.bounds
+      let s := { s with bounds := default }
+      let before := bounds.simplex.work
+      let (found, bounds) :=
+        if bounds.cuts.size ≥ Bounds.maxCuts then (false, bounds)
+        else bounds.cut ctx.arithmetic ctx.problem ctx.linears s.doms s.trail.size
+      (found, { s with
+        work := s.work + (bounds.simplex.work - before) + ctx.arithmetic.products.size, bounds })
+    if !found then return
+    checkLinear
+
+/-- A split of the values of an argument of a product that is wrong in the solution of the
+simplex: the argument with the fewest values, or if none has two bounds, the one closest to
+`0`. The split is at its value in the solution, or further from `0` if it has no bound
+there, so that such splits soon end. -/
+def wrongProduct (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run do
+  let value := s.bounds.valueOf ctx.arithmetic
+  let mut best : Option (Bool × Nat × Nat × Rat) := none
+  for q in ctx.arithmetic.products do
+    let (x, y) := (value q.first, value q.second)
+    if value (.term q.node) == x * y then continue
+    for (t, x) in [(q.a, x), (q.b, y)] do
+      let I := (s.doms.getD t .any).itv
+      if I.point?.isSome || ctx.greatest < 4 * x.floor.natAbs then continue
+      let (open_, size) := match I with
+        | ⟨some l, some h⟩ => (false, (h - l).toNat)
+        | _ => (true, x.floor.natAbs)
+      let better := best.all fun (o, n, _) => if o == open_ then size < n else o
+      if better then best := some (open_, size, t, x)
+  let some (_, _, t, x) := best | return none
+  let I := (s.doms.getD t .any).itv
+  let n := closest x.floor I
+  if I.hi == some n then return some (t, .num (.atLeast n))
+  match I with
+  | ⟨some l, none⟩ => return some (t, .num (.atMost (max n (2 * l.natAbs))))
+  | ⟨none, some h⟩ => return some (t, .num (.atLeast (min n (-2 * h.natAbs))))
+  | _ => return some (t, .num (.atMost n))
 
 /-- A term with a value that is not an integer, and that value. -/
 def fractional (a : Arithmetic) (s : Search) : Option (Nat × Rat) :=
@@ -613,10 +665,14 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
     guess t (.bool ((← get).phase[t]!))
     loop limit restarts nextRestart
   else
-    let s ← get
     let ctx ← read
     let a := ctx.arithmetic
     -- Every Boolean of the original problem has a value.
+    checkProducts
+    if let some conflict := (← get).conflict then
+      if ← learn conflict then return .unsat
+      return ← loop limit restarts nextRestart
+    let s ← get
     for suggest in if ctx.linear then [true] else [true, false] do
       let m := candidate ctx.problem a s suggest
       modify fun s => { s with work := s.work + ctx.problem.nodes.size }
@@ -627,6 +683,9 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
         return ← loop limit restarts nextRestart
     if let some t := violated ctx s then
       guess t (.bool s.phase[t]!)
+      return ← loop limit restarts nextRestart
+    if let some (t, d) := wrongProduct ctx s then
+      guess t d
       return ← loop limit restarts nextRestart
     -- Give the numbers values, from the smallest range up.
     let mut best : Option (Nat × Option Nat) := none
@@ -662,7 +721,7 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
   let linears := p.linears
   let arithmetic := Arithmetic.ofProblem p sorts linears
   let context : Context := {
-    problem := p, sorts, arithmetic, added
+    problem := p, sorts, arithmetic, linears, added
     comparisons := covers.filterMap fun
       | [(i, _), (j, _), (k, _)] => some (i, j, k)
       | _ => none
