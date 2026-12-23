@@ -67,11 +67,10 @@ arithmetic.
 
 **What is missing is two results that milestone 1 needs:** that evaluating a
 well-typed term gives a value of its type, and that a well-formed model exists.
-Neither proof mentions CPC. They import it through one line in Logos's
-`Cpc/Proofs/TypePreservation/Common.lean`. Moving one lemma and changing that
-import would make 25 more modules available, 43 in all, or about 32,500 lines.
-In a test at the pinned revision, all 25 built that way in about a minute. The
-rest of Logos was not rebuilt.
+Neither proof mentions CPC, but both import it. A
+[small change to Logos](../logos-cpc-free-lemmas.md) makes 25 more modules
+CPC-free, 43 in all, including these two results. The maintainer is making that
+change. Eremos then moves its pin.
 
 ### Follow the Eunoia ecosystem's conventions, not its goals
 
@@ -166,6 +165,4 @@ not see.
 
 ## Open decisions
 
-1. **The Logos import change** [described above](#use-logoss-semantics-and-its-cpc-free-lemmas).
-   Without it, milestone 1 proves those two results again for the types it covers.
-2. **The licence.** None is set. Logos and Telos use BSD 3-clause.
+- **The licence.** None is set. Logos and Telos use BSD 3-clause.
