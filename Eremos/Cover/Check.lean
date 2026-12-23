@@ -1,5 +1,5 @@
+import Eremos.Cover.Axioms
 import Eremos.Equality
-import Eremos.Linear
 import Eremos.Rules
 
 /-!
@@ -9,20 +9,17 @@ A *cell* gives every term a domain, and stands for the models in which each term
 value is in its domain. A refutation shows that the cell in which all assertions are
 true has no model.
 
-It is a list of steps. A step either shrinks that cell by a reason, or learns a
-*cover*: a list of terms with domains, such that in every model at least one of the
-terms has a value in its domain. To check a cover, assume the opposite and apply the
-reasons given as hints until a domain is empty. A cover that has been learned is
-itself a reason from then on.
+It is a list of steps. A step shrinks that cell by a reason, or adds a *cover*: a list of
+terms with domains, such that in every model at least one of the terms has a value in its
+domain. A cover can be an axiom (`Eremos/Cover/Axioms.lean`), or it is learned. To check a
+learned one, assume the opposite and apply the reasons given as hints until a domain is
+empty. A cover that has been added is itself a reason from then on.
 
 `verification/EremosProofs/Cover/Check.lean` proves that `check` accepts nothing
 but refutations. How the steps are found is up to `Eremos/Cover/Search.lean`.
 -/
 
 namespace Eremos.Cover
-
-/-- In every model, some term has a value in its domain. -/
-abbrev Cover := List (Nat × Dom)
 
 /-- Why a cell can be shrunk. -/
 inductive Reason where
@@ -39,6 +36,8 @@ deriving Repr, Inhabited, BEq
 inductive Step where
   | shrink (r : Reason)
   | learn (c : Cover) (hints : List Reason)
+  /-- Add an axiom. -/
+  | assume (c : Cover) (a : Axiom)
 deriving Repr, Inhabited
 
 /-- What a cover implies: a contradiction if every domain is ruled out, and the
@@ -50,8 +49,8 @@ def impliedByCover (get : Nat → Dom) (c : Cover) : List (Nat × Dom) :=
   | _ => []
 
 /-- What a reason implies about a cell. `sorts` is `p.sorts` and `linears` is `p.linears`. -/
-def deduce (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) (covers : Array Cover) (get : Nat → Dom) :
-    Reason → List (Nat × Dom)
+def deduce (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
+    (covers : Array Cover) (get : Nat → Dom) : Reason → List (Nat × Dom)
   | .node i => match p.nodes[i]? with
     | some n => implied get i n
     | none => []
@@ -121,19 +120,21 @@ def replay (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
     else replay p sorts linears covers rs
       ((deduce p sorts linears covers c.get r).foldl (fun c (t, d) => c.meet t d) c)
 
-def step (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) (s : State) : Step → Option State
+def step (p : Problem) (t : Tables) (index : Index) (s : State) : Step → Option State
   | .shrink r =>
-    let facts := deduce p sorts linears s.covers s.root.get r
+    let facts := deduce p t.sorts t.linears s.covers s.root.get r
     let { root, covers } := s
     some { root := facts.foldl (fun c (t, d) => c.meet t d) root, covers }
   | .learn c hints =>
-    if (replay p sorts linears s.covers hints (assume s.root c)).empty then
+    if (replay p t.sorts t.linears s.covers hints (assume s.root c)).empty then
       some { s with covers := s.covers.push c }
     else none
+  | .assume c a =>
+    if c ∈ a.covers p t index then some { s with covers := s.covers.push c } else none
 
-/-- Whether the steps refute the problem, given covers that hold in every model. -/
-def check (p : Problem) (covers : Array Cover) (steps : Array Step) : Bool :=
-  match steps.foldlM (step p p.sorts p.linears) { root := initial p, covers } with
+/-- Whether the steps refute the problem. It does not matter whether `index` is right. -/
+def check (p : Problem) (index : Index) (steps : Array Step) : Bool :=
+  match steps.foldlM (step p p.tables index) { root := initial p } with
   | some s => s.root.empty
   | none => false
 

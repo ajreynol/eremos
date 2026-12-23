@@ -27,6 +27,10 @@ open Smtm SmtEval
 inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | const {x s v} (h : __smtx_typeof_value v = Srt.toSmt s) : Spec (.const x s) [] v
   | apply {f ps s us v} (h : __smtx_typeof_value v = Srt.toSmt s) : Spec (.apply f ps s) us v
+  | var {l s v} (h : __smtx_typeof_value v = Srt.toSmt s) : Spec (.var l s) [] v
+  -- What a binder says is about other values of the variable: see `Quantifier.lean`.
+  | forall {l s us b} : Spec (.forall l s) us (.Boolean b)
+  | witness {l s us v} (h : __smtx_typeof_value v = Srt.toSmt s) : Spec (.witness l s) us v
   | bool {b} : Spec (.bool b) [] (.Boolean b)
   | int {n} : Spec (.int n) [] (.Numeral n)
   | not {x} : Spec .not [.Boolean x] (.Boolean !x)
@@ -97,21 +101,25 @@ theorem eval_apply {M : SmtModel} {f x : SmtTerm} (hsel : ∀ s d i j, f ≠ .Dt
     | exact absurd rfl (htest _ _ _)
     | simp only [__smtx_model_eval]
 
+/-- A value that a variable of type `T` ranges over. -/
+def Ranges (M : SmtModel) (T : SmtType) (v : SmtValue) : Prop :=
+  __smtx_typeof_value v = T ∧ __smtx_value_canonical M.usortDom v = true
+
 /-- A function applied to arguments of the right sorts has a value of its result's sort. -/
-theorem typeof_application {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps : List Srt}
+theorem application_ranges {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps : List Srt}
     {f : SmtTerm} {ts : List SmtTerm}, (∀ s d i j, f ≠ .DtSel s d i j) →
-    (∀ s d i, f ≠ .DtTester s d i) → __smtx_typeof_value (__smtx_model_eval M f) = functionType ps s →
+    (∀ s d i, f ≠ .DtTester s d i) → Ranges M (functionType ps s) (__smtx_model_eval M f) →
     List.Forall₂ (fun t s => __smtx_typeof_value (__smtx_model_eval M t) = Srt.toSmt s) ts ps →
-    __smtx_typeof_value (__smtx_model_eval M (ts.foldl .Apply f)) = s.toSmt
+    Ranges M s.toSmt (__smtx_model_eval M (ts.foldl .Apply f))
   | [], _, _, _, _, hf, .nil => hf
   | p :: ps, f, t :: ts, hsel, htest, hf, .cons ht hts => by
-    refine typeof_application hM (ps := ps) (f := .Apply f t) (by simp) (by simp) ?_ hts
-    obtain ⟨e, he⟩ := eq_fun_of_typeof hf
+    refine application_ranges hM (ps := ps) (f := .Apply f t) (by simp) (by simp) ?_ hts
+    obtain ⟨e, he⟩ := eq_fun_of_typeof hf.1
     rw [eval_apply hsel htest, he]
     have hvalue : __smtx_model_eval M t ≠ .NotValue := by
       intro h
       cases p <;> simp [h, __smtx_typeof_value, Srt.toSmt] at ht
-    have := (hM.2.2.1 e _ _ _ (functionType_wf (p :: ps) s) ht).1
+    have := hM.2.2.1 e _ _ _ (functionType_wf (p :: ps) s) ht
     unfold __smtx_model_eval_apply
     split
     · next h => exact absurd h hvalue
@@ -122,6 +130,31 @@ theorem typeof_application {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps 
       obtain ⟨rfl, rfl, rfl⟩ := h
       exact this
     · next h _ => exact absurd rfl (h _ _ _)
+
+open Classical in
+/-- What Logos's `choice` picks. -/
+noncomputable def pick (P Q : SmtValue → Prop) : SmtValue :=
+  if h : ∃ v, P v then h.choose else if h : ∃ v, Q v then h.choose else .NotValue
+
+theorem eval_choice (M : SmtModel) (n : native_String) (T : SmtType) (t : SmtTerm) :
+    __smtx_model_eval M (.choice n T t) = pick
+      (fun v => __smtx_typeof_value v = T ∧ __smtx_value_canonical M.usortDom v = true ∧
+        __smtx_model_eval (native_model_push M n T v) t = .Boolean true)
+      (fun v => __smtx_typeof_value v = T ∧ __smtx_value_canonical M.usortDom v = true) := by
+  simp only [__smtx_model_eval]
+  rfl
+
+theorem pick_ranges {M : SmtModel} (hM : model_wf M) (s : Srt) (P : SmtValue → Prop) :
+    Ranges M s.toSmt (pick (fun v => __smtx_typeof_value v = s.toSmt ∧
+        __smtx_value_canonical M.usortDom v = true ∧ P v)
+      (fun v => __smtx_typeof_value v = s.toSmt ∧ __smtx_value_canonical M.usortDom v = true)) := by
+  unfold pick
+  split
+  · next h => exact ⟨h.choose_spec.1, h.choose_spec.2.1⟩
+  · split
+    · next h => exact h.choose_spec
+    · next h =>
+      exact absurd ⟨_, hM.1 true [] _ s.type_wf, hM.2.1 true [] _ s.type_wf⟩ h
 
 /-- The value of an application meets the specification of its operator, if the
 values of the arguments have the right sorts. -/
@@ -139,10 +172,21 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
   · split at hs
     · next h =>
       obtain ⟨_, rfl⟩ := h
-      refine .apply (typeof_application hM (by simp) (by simp) ?_ hts)
+      refine .apply (application_ranges hM (by simp) (by simp) ?_ hts).1
       simp only [__smtx_model_eval]
-      exact hM.1 false _ _ (functionType_wf _ _)
+      exact ⟨hM.1 false _ _ (functionType_wf _ _), hM.2.1 false _ _ (functionType_wf _ _)⟩
     · simp at hs
+  · cases hts
+    refine .var ?_
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact hM.1 true _ _ (Srt.type_wf _)
+  · obtain _ | ⟨_, _ | _⟩ := hts
+    simp only [Op.toSmt, __smtx_model_eval]
+    split <;> exact .forall
+  · obtain _ | ⟨_, _ | _⟩ := hts
+    refine .witness ?_
+    simp only [Op.toSmt, eval_choice]
+    exact (pick_ranges hM _ _).1
   · cases hts; simpa [Op.toSmt, __smtx_model_eval] using Spec.bool
   · cases hts; simpa [Op.toSmt, __smtx_model_eval] using Spec.int
   -- Boolean operators.

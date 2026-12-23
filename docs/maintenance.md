@@ -75,8 +75,13 @@ that it also holds in every smaller cell.
 Congruence holds for every operator without a binder, by `Op.eval_congr` in
 [`Equality.lean`](../verification/EremosProofs/Equality.lean), which has a case for each.
 If reasoning about it needs terms that the
-problem may not have, add them and a cover that relates them in
+problem may not have, add them in `Graph.addTerms` in
+[`Cover/Graph.lean`](../Eremos/Cover/Graph.lean), and a cover that relates them in
 [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean).
+
+An operator that binds a variable needs a case in `Op.binds` and in `eval_binder_congr` in
+[`Quantifier.lean`](../verification/EremosProofs/Quantifier.lean). A node with a free
+variable has no value of its own, so the search must leave it alone (`Graph.isOpen`).
 
 A rule for bit-vectors goes in [`WordRules.lean`](../Eremos/WordRules.lean). The domain
 of a term of width `w` marks bit `w` as zero, which is how the search knows the width. So

@@ -16,19 +16,33 @@ theorem spec_eq {us : List SmtValue} {w : SmtValue} (h : Op.Spec .eq us w) :
     ∃ x y b, us = [x, y] ∧ w = .Boolean b ∧ (b = true ↔ x = y) := by
   cases h with | eq _ hb => exact ⟨_, _, _, rfl, rfl, hb⟩
 
+/-- The models give everything but bound variables the same value. -/
+structure Similar (M N : SmtModel) : Prop where
+  values : ∀ x T, native_model_lookup M x T = native_model_lookup N x T
+  funs : M.nativeFuns = N.nativeFuns
+  sorts : M.usortDom = N.usortDom
+
+theorem Similar.refl (M : SmtModel) : Similar M M := ⟨fun _ _ => rfl, rfl, rfl⟩
+
+theorem Similar.apply {M N : SmtModel} (h : Similar M N) (f x : SmtValue) :
+    __smtx_model_eval_apply M f x = __smtx_model_eval_apply N f x := by
+  unfold __smtx_model_eval_apply native_eval_fun_apply model_fun_lookup
+  rw [h.funs]
+
 /-- The value of a term without binders depends only on the values of its arguments. -/
-theorem Op.eval_congr {M : SmtModel} {op : Op} {ts us : List SmtTerm}
-    (h : ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval M)) :
-    __smtx_model_eval M (op.toSmt ts) = __smtx_model_eval M (op.toSmt us) := by
+theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : op.binds = none)
+    (hvar : M = N ∨ ∀ l s, op ≠ .var l s) {ts us : List SmtTerm}
+    (h : ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval N)) :
+    __smtx_model_eval M (op.toSmt ts) = __smtx_model_eval N (op.toSmt us) := by
   by_cases hop : ∃ f ps s, op = .apply f ps s
   · obtain ⟨f, ps, s, rfl⟩ := hop
     simp only [Op.toSmt]
     have key : ∀ (ts us : List SmtTerm) (f g : SmtTerm),
-        ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval M) →
+        ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval N) →
         (∀ s d i j, f ≠ .DtSel s d i j) → (∀ s d i, f ≠ .DtTester s d i) →
         (∀ s d i j, g ≠ .DtSel s d i j) → (∀ s d i, g ≠ .DtTester s d i) →
-        __smtx_model_eval M f = __smtx_model_eval M g →
-        __smtx_model_eval M (ts.foldl .Apply f) = __smtx_model_eval M (us.foldl .Apply g) := by
+        __smtx_model_eval M f = __smtx_model_eval N g →
+        __smtx_model_eval M (ts.foldl .Apply f) = __smtx_model_eval N (us.foldl .Apply g) := by
       intro ts
       induction ts with
       | nil => intro us f g h _ _ _ _ hfg; cases us <;> simp_all
@@ -39,8 +53,9 @@ theorem Op.eval_congr {M : SmtModel} {op : Op} {ts us : List SmtTerm}
         | cons u us =>
           simp only [List.map_cons, List.cons.injEq] at h
           refine ih us _ _ h.2 (by simp) (by simp) (by simp) (by simp) ?_
-          rw [eval_apply hf hf', eval_apply hg hg', h.1, hfg]
-    exact key ts us _ _ h (by simp) (by simp) (by simp) (by simp) rfl
+          rw [eval_apply hf hf', eval_apply hg hg', h.1, hfg, hMN.apply]
+    exact key ts us _ _ h (by simp) (by simp) (by simp) (by simp)
+      (by simp only [__smtx_model_eval, hMN.values])
   · have hlen : ts.length = us.length := by simpa using congrArg List.length h
     obtain _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, ts⟩⟩⟩⟩ := ts <;>
       obtain _ | ⟨a', _ | ⟨b', _ | ⟨c', _ | ⟨d', us⟩⟩⟩⟩ := us <;>
@@ -48,9 +63,13 @@ theorem Op.eval_congr {M : SmtModel} {op : Op} {ts us : List SmtTerm}
     all_goals
       simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at h
       cases op <;> first
-        | rfl
+        | (simp only [Op.toSmt, __smtx_model_eval]; done)
         | exact absurd ⟨_, _, _, rfl⟩ hop
-        | (simp only [Op.toSmt, __smtx_model_eval, h]; done)
+        | (rcases hvar with rfl | hvar
+           · simp only [Op.toSmt, __smtx_model_eval]
+           · exact absurd rfl (hvar _ _))
+        | (simp [Op.binds] at hbinds; done)
+        | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply]; done)
         | (rename_i f w; cases f <;>
             simp only [Op.toSmt, WordUnary.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
 
@@ -95,21 +114,24 @@ variable {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} (hM : model_wf 
 include hp hM
 
 omit hM in
-/-- The same operator applied to equal arguments has equal values. -/
-theorem den_congr {a b : Nat} (ha : a < p.nodes.size) (hb : b < p.nodes.size)
-    (hop : p.nodes[a].op = p.nodes[b].op)
-    (h : p.nodes[a].args.map (p.den M) = p.nodes[b].args.map (p.den M)) : p.den M a = p.den M b := by
-  have hterm : ∀ i (hi : i < p.nodes.size),
-      p.term i = p.nodes[i].op.toSmt (p.nodes[i].args.map p.term) := by
-    intro i hi
-    refine Problem.term_node hi fun x hx => ?_
-    obtain ⟨s, hs⟩ := Problem.exists_sortOf hp hi
-    obtain ⟨_, _, _, hargs⟩ := Problem.sortOf_node hs
-    obtain ⟨_, _, h⟩ := Problem.exists_of_mem hargs x hx
-    exact h.1
+theorem den_node {i : Nat} (hi : i < p.nodes.size) :
+    p.den M i = __smtx_model_eval M (p.nodes[i].op.toSmt (p.nodes[i].args.map p.term)) := by
   unfold Problem.den
-  rw [hterm a ha, hterm b hb, hop]
-  refine Op.eval_congr ?_
+  rw [Problem.term_node hi fun x hx => ?_]
+  obtain ⟨s, hs⟩ := Problem.exists_sortOf hp hi
+  obtain ⟨_, _, _, hargs⟩ := Problem.sortOf_node hs
+  obtain ⟨_, _, h⟩ := Problem.exists_of_mem hargs x hx
+  exact h.1
+
+omit hM in
+/-- The same operator applied to equal arguments has equal values. -/
+theorem den_congr {N : SmtModel} (hMN : Similar M N) {a b : Nat} (ha : a < p.nodes.size)
+    (hb : b < p.nodes.size) (hop : p.nodes[a].op = p.nodes[b].op)
+    (hbinds : p.nodes[a].op.binds = none) (hvar : M = N ∨ ∀ l s, p.nodes[a].op ≠ .var l s)
+    (h : p.nodes[a].args.map (p.den M) = p.nodes[b].args.map (p.den N)) :
+    p.den M a = p.den N b := by
+  rw [den_node hp ha, den_node hp hb, ← hop]
+  refine Op.eval_congr hMN hbinds hvar ?_
   rw [List.map_map, List.map_map]
   exact h
 
@@ -181,11 +203,11 @@ theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b :
     · next m n hm hn =>
       split at h
       · next hall =>
-        obtain ⟨hop, hlen, hargs⟩ := hall
+        obtain ⟨hop, hbinds, hlen, hargs⟩ := hall
         cases h
         obtain ⟨ha, rfl⟩ := Array.getElem?_eq_some_iff.1 hm
         obtain ⟨hb, rfl⟩ := Array.getElem?_eq_some_iff.1 hn
-        refine den_congr hp ha hb hop ?_
+        refine den_congr hp (.refl M) ha hb hop hbinds (.inl rfl) ?_
         generalize p.nodes[a].args = as at hlen hargs
         generalize p.nodes[b].args = bs at hlen hargs
         induction as generalizing bs with

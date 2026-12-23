@@ -1,6 +1,6 @@
 import Eremos.Solve
 import EremosProofs.Bridge
-import EremosProofs.Cover.Axioms
+import EremosProofs.Cover.Check
 
 /-!
 # The solver is correct
@@ -24,27 +24,29 @@ def Engine.Sound (e : Engine) : Prop :=
   ∀ (p : Problem) (limits : Limits), p.wellFormed = true → e.run p limits = .unsat →
     ∀ M, model_wf M → ¬ p.True M
 
-/-- An extension can be any nodes at all: what follows from them is checked. -/
-theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {e : Extension}
-    {limit : Nat} (h : attempt p e limit = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+/-- The nodes that the search adds can be any at all: what follows from them is checked. -/
+theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
+    (h : attempt p rich limit = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
   intro M hM
   unfold attempt at h
   dsimp only at h
   split at h
-  · next hq =>
-    split at h
+  · simp at h
+  · split at h
     · split at h
       · next hc =>
-        exact fun htrue => check_sound hq hM (axioms_sound hq hM) hc (true_extend hp _ htrue)
+        rw [Bool.and_eq_true] at hc
+        exact fun htrue => check_sound hc.1 hM hc.2 (true_extend hp _ htrue)
       · simp at h
     · next hs => exact absurd h hs
-  · simp at h
 
 theorem Cover.engine_sound : Cover.engine.Sound := by
   intro p limits hp h
   unfold Cover.engine at h
   dsimp only at h
-  split at h <;> exact attempt_unsat hp h
+  split at h
+  · exact attempt_unsat hp h
+  · split at h <;> exact attempt_unsat hp h
 
 /-- This engine never answers `unsat`. -/
 theorem Repair.engine_sound : Repair.engine.Sound := by

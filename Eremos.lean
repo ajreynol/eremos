@@ -3,7 +3,9 @@ import Eremos.Cover.Arithmetic
 import Eremos.Cover.Axioms
 import Eremos.Cover.Check
 import Eremos.Cover.Classes
+import Eremos.Cover.Graph
 import Eremos.Cover.Heap
+import Eremos.Cover.Match
 import Eremos.Cover.Search
 import Eremos.Cover.Simplex
 import Eremos.Dom
@@ -13,6 +15,7 @@ import Eremos.Itv
 import Eremos.Linear
 import Eremos.Polynomial
 import Eremos.Problem
+import Eremos.Quantifier
 import Eremos.Reader
 import Eremos.Repair
 import Eremos.Rules

@@ -64,6 +64,30 @@ def fails (script : String) (before : List String := []) : Bool :=
 #guard fails "(declare-fun f (Int Bool) Int) (assert (= (f true 1) 1))"
 #guard fails "(declare-fun f (Int) Int) (assert (= f 1))"
 
+/-! ## Quantifiers -/
+
+#guard outputs "(declare-sort U 0) (declare-fun P (U) Bool) (declare-fun f (U) U) (declare-const a U)
+  (assert (forall ((x U)) (! (=> (P x) (P (f x))) :pattern ((P x))))) (assert (P a))
+  (assert (not (P (f (f a))))) (check-sat)" ["unsat"]
+-- An element that shows that a quantifier is false.
+#guard outputs "(declare-sort U 0) (declare-fun P (U) Bool) (declare-fun Q (U) Bool)
+  (assert (forall ((x U)) (=> (P x) (Q x)))) (assert (exists ((x U)) (P x)))
+  (assert (forall ((x U)) (not (Q x)))) (check-sat)" ["unsat"]
+-- The quantifier inside gets its own instance, for a witness that depends on `a`.
+#guard outputs "(declare-sort U 0) (declare-fun R (U U) Bool) (declare-const a U)
+  (assert (forall ((x U)) (exists ((y U)) (R x y)))) (assert (forall ((y U)) (not (R a y))))
+  (check-sat)" ["unsat"]
+-- No pattern has both variables, and one is in none.
+#guard outputs "(declare-fun P (Int) Bool) (declare-fun Q (Int) Bool) (assert (P 1)) (assert (Q 2))
+  (assert (forall ((x Int) (y Int) (z Int)) (=> (P x) (Q y) (= x y)))) (check-sat)" ["unsat"]
+-- Arithmetic says that the arguments are equal, and no equation does.
+#guard outputs "(declare-fun f (Int) Int) (declare-const x Int) (declare-const y Int)
+  (assert (<= x y)) (assert (<= y (+ x (f 0)))) (assert (= (f 0) 0)) (assert (distinct (f x) (f y)))
+  (check-sat)" ["unsat"]
+-- Every sort has an element, but this says no more than that.
+#guard outputs "(declare-sort U 0) (assert (forall ((x U)) false)) (check-sat)" ["unsat"]
+#guard outputs "(declare-sort U 0) (assert (forall ((x U)) (= x x))) (check-sat)" ["unknown"]
+
 /-! ## What Eremos does not support -/
 
 #guard outputs "(declare-const x Real) (check-sat)" ["unknown"]
@@ -72,7 +96,7 @@ def fails (script : String) (before : List String := []) : Bool :=
 #guard outputs "(frobnicate) (check-sat)" ["unknown"]
 #guard outputs "(set-option :global-declarations true) (check-sat)" ["unknown"]
 -- It affects every later answer, also those after `pop`, until `reset`.
-#guard outputs "(push) (assert (forall ((x Int)) true)) (pop) (check-sat) (reset-assertions)
+#guard outputs "(push) (declare-const r Real) (pop) (check-sat) (reset-assertions)
   (check-sat) (reset) (check-sat)" ["unknown", "unknown", "sat"]
 #guard outputs "(check-sat-assuming (z)) (check-sat)" ["unknown", "unknown"]
 #guard outputs "(get-value (x)) (check-sat)" ["unsupported", "sat"]

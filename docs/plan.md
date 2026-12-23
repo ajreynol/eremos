@@ -186,6 +186,9 @@ false on each. The [covering engine](../Eremos/Cover) does this:
 - **New terms can be added.** The search may need a term that the problem does not
   have, such as `a ≤ b` for `a = b`. It adds the node, and an
   [axiom](../Eremos/Cover/Axioms.lean) that says how it relates to the others.
+- **A quantifier is refuted by covers too.** An [instance](../Eremos/Quantifier.lean) is a
+  cover: the quantifier is false, or its body is true for a term. The search finds the
+  terms, and the checker follows the substitution node by node.
 - **The search is not proven.** It returns its covers with hints, and a small
   [checker](../Eremos/Cover/Check.lean) replays them. Only the checker has a proof, and
   the simplex needs none.
@@ -222,7 +225,7 @@ Each has a result that would change the plan.
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
-| **4. Verification conditions** (current) | functions (done), then quantifiers and datatypes | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
+| **4. Verification conditions** (current) | functions and quantifiers (done), then datatypes | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
 | **5. Combination and breadth** | sharing facts between engines, then reals and arrays | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
@@ -338,17 +341,37 @@ Of 40 random files for each logic, in 2.5 seconds:
 | --- | --- | --- | --- |
 | QF_UF | 21 | 13 | 17 |
 | QF_UFLIA | 14 | 13 | 22 |
-| QF_UFIDL | 17 | 3 | 9 |
+| QF_UFIDL | 17 | 7 | 9 |
 
-**Still to do, in this order:**
+**Terms that are added during a search (done).** The [graph](../Eremos/Cover/Graph.lean) of
+terms grows. When the search is stuck in a cell, it asks for more terms and goes on with
+them, and keeps the covers that it has learned. If arithmetic gives two arguments of a
+function the same value, it asks for the equation between them and splits on that.
 
-1. **Terms that are added during a search.** Arithmetic can imply that two arguments are
-   equal without an equation between them. The search then has to add the equation, in the
-   same way as an instance.
-2. **Quantifiers.** A bound variable is a node, numbered by its depth, so that nothing can be
-   captured. An instance is a cover: the quantifier is false or the instance is true. For a
-   quantifier that is false, Logos's `choice` gives the element that shows it.
-3. **Datatypes**, as in the trial below.
+**Quantifiers (done).** A bound variable is a node, numbered by its depth, so that nothing
+can be captured and names do not matter. A quantifier that is false has a witness, which is
+Logos's `choice`. The [matching](../Eremos/Cover/Match.lean) finds instances:
+
+- **Patterns match classes of equal terms,** only among the terms that matter for why the
+  assertions hold in the cell. The search splits only on those.
+- **Each instance is evaluated in the cell first.** If it is true there, it is left out. If
+  it is false there, it refutes the cell, and nothing else is added.
+- **When no pattern matches any more,** all terms of the right sorts are tried.
+
+Of random files from SMT-LIB that are marked `unsat`, in 4 seconds:
+
+| | Files | cvc5 | Eremos | Only Eremos |
+| --- | --- | --- | --- | --- |
+| UF | 40 | 34 | 32 | 3 |
+| UFLIA | 40 | 35 | 32 | 0 |
+| UFIDL | 12 | 12 | 12 | 0 |
+| UFNIA | 20 | 14 | 7 | 0 |
+
+**Still to do:**
+
+1. **Datatypes**, as in the trial below.
+2. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
+3. **Division by a term that is not a literal**, which some of the files in UFNIA need.
 
 ### A trial with datatypes
 

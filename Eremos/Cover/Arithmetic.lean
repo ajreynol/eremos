@@ -1,4 +1,5 @@
 import Eremos.Cover.Check
+import Eremos.Cover.Graph
 import Eremos.Cover.Simplex
 
 /-!
@@ -116,13 +117,16 @@ def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linear
       let (lower, value) := boundOf scale x.const
       { a with bounds := a.bounds.push { source, condition, var, lower, value } }
 
-/-- Everything in a problem that is about linear arithmetic. `shared` are the numbers that
+/-- Everything in a problem that is about linear arithmetic. `p` has the nodes of the graph, and
+`shared` are the numbers that
 can turn out to be equal because of functions. -/
-def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
-    (shared : Array Nat) : Arithmetic := Id.run do
+def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.run do
+  let sorts := g.sorts
+  let linears := g.linears
   let isNumber (t : Nat) : Bool := sorts.getD t none matches some .int | some (.word _)
   let mut a : Arithmetic := {}
   for i in [0:p.nodes.size] do
+    if g.isOpen i then continue
     let source (upper : Bool) : Source := .relation i upper
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
@@ -141,6 +145,7 @@ def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear
     | _ => pure ()
   -- Domains bound the terms in these inequalities, and the arguments of products.
   for i in [0:p.nodes.size] do
+    if g.isOpen i then continue
     if let ⟨.mul, [b, c]⟩ := p.nodes[i]! then
       if linears[i]! == .term i then
         let (first, second) := (linears[b]!, linears[c]!)

@@ -617,7 +617,7 @@ declared functions and the elements of declared sorts. -/
 def handles (p : Problem) : Bool :=
   p.nodes.all fun n => match n.op with
     | .const _ s => s.default.isSome
-    | .apply .. => false
+    | .apply .. | .var .. | .forall .. | .witness .. => false
     | _ => true
 
 /-- For bit-vectors alone, covers find every model that this engine finds, so it leaves

@@ -11,6 +11,7 @@ import EremosProofs.Meaning
 import EremosProofs.Model
 import EremosProofs.Problem
 import EremosProofs.Polynomial
+import EremosProofs.Quantifier
 import EremosProofs.Rules
 import EremosProofs.Semantics
 import EremosProofs.Value

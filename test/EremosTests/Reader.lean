@@ -65,7 +65,7 @@ where
 /-- How a term is read. Arguments come before the operator, from left to right. Here
 `p` and `q` are Boolean constants, `x` and `y` are integer constants, `u` and `v` are
 bit-vectors of width 4, and `f` is defined with a parameter `a`, as `(+ a x)`. -/
-def read (text : String) : Except String (List Node) :=
+def readProblem (text : String) : Except String Problem :=
   let action : ReadM Nat := do
     for (s, srt) in [("p", "Bool"), ("q", "Bool"), ("x", "Int"), ("y", "Int")] do
       Reader.declare s [] (.symbol srt)
@@ -77,17 +77,17 @@ def read (text : String) : Except String (List Node) :=
     | some [t] => Reader.run [.read t {}] []
     | _ => Reader.malformed "not one term"
   match action.run {} with
-  | .ok (i, b) => .ok (Reader.problem b #[i]).nodes.toList
+  | .ok (i, b) => .ok (Reader.problem b #[i])
   | .error (.malformed _) => .error "malformed"
   | .error (.unsupported _) => .error "unsupported"
 
 def reads (text : String) (nodes : List Node) : Bool :=
-  match read text with
-  | .ok ns => ns == nodes
+  match readProblem text with
+  | .ok p => p.nodes.toList == nodes
   | .error _ => false
 
-def isMalformed (text : String) : Bool := read text matches .error "malformed"
-def isUnsupported (text : String) : Bool := read text matches .error "unsupported"
+def isMalformed (text : String) : Bool := readProblem text matches .error "malformed"
+def isUnsupported (text : String) : Bool := readProblem text matches .error "unsupported"
 
 def p : Node := ⟨.const "p" .bool, []⟩
 def q : Node := ⟨.const "q" .bool, []⟩
@@ -142,6 +142,44 @@ def v : Node := ⟨.const "v" (.word 4), []⟩
 -- The body of a definition does not see the names bound where it is used.
 #guard reads "(let ((x 5) (a 6)) (f x))" [int 5, x, ⟨.add, [0, 1]⟩]
 
+-- A variable is known by its level, so its name does not matter.
+#guard reads "(forall ((z Int)) (<= z x))" [⟨.var 0 .int, []⟩, x, ⟨.le, [0, 1]⟩, ⟨.forall 0 .int, [2]⟩]
+#guard reads "(forall ((x Int) (y Int)) (<= x y))" [⟨.var 0 .int, []⟩, ⟨.var 1 .int, []⟩,
+  ⟨.le, [0, 1]⟩, ⟨.forall 1 .int, [2]⟩, ⟨.forall 0 .int, [3]⟩]
+#guard reads "(exists ((z Bool)) z)" [⟨.var 0 .bool, []⟩, ⟨.not, [0]⟩, ⟨.forall 0 .bool, [1]⟩,
+  ⟨.not, [2]⟩]
+-- The inner `x` hides the outer one, and an outer variable is still there inside.
+#guard reads "(forall ((x Int)) (forall ((x Bool)) x))" [⟨.var 1 .bool, []⟩,
+  ⟨.forall 1 .bool, [0]⟩, ⟨.forall 0 .int, [1]⟩]
+#guard reads "(forall ((z Int)) (let ((y z)) (exists ((z Int)) (= y z))))" [⟨.var 0 .int, []⟩,
+  ⟨.var 1 .int, []⟩, ⟨.eq, [0, 1]⟩, ⟨.not, [2]⟩, ⟨.forall 1 .int, [3]⟩, ⟨.not, [4]⟩,
+  ⟨.forall 0 .int, [5]⟩]
+-- The last of several variables with one name counts.
+#guard reads "(forall ((z Int) (z Bool)) z)" [⟨.var 1 .bool, []⟩, ⟨.forall 1 .bool, [0]⟩,
+  ⟨.forall 0 .int, [1]⟩]
+-- A definition does not see the variables where it is used, and its own have other levels.
+#guard reads "(forall ((x Int)) (= (f 1) x))" [⟨.var 0 .int, []⟩, int 1, x, ⟨.add, [1, 2]⟩,
+  ⟨.eq, [3, 0]⟩, ⟨.forall 0 .int, [4]⟩]
+
+/-- The patterns of a term. -/
+def patterns (text : String) : Option (Array (Nat × List Nat)) :=
+  match readProblem text with
+  | .ok p => some p.patterns
+  | .error _ => none
+
+#guard patterns "(forall ((z Int)) (! (<= z 1) :pattern ((+ z 1)) :qid a :pattern ((+ z 2) (+ z 3))))"
+  matches some #[(_, [_]), (_, [_, _])]
+#guard patterns "(forall ((z Int)) (<= z 1))" == some #[]
+
+#guard isMalformed "(forall () p)"
+#guard isMalformed "(forall ((z Int)) z)"
+#guard isMalformed "(forall ((z Int)))"
+#guard isMalformed "(forall (z) p)"
+#guard isMalformed "(exists ((z Int)) p q)"
+#guard isMalformed "(forall ((x Int)) (x 1))"
+#guard isUnsupported "(forall ((z Real)) p)"
+#guard isUnsupported "(forall ((z Int)) (! (<= z 1) :named n))"
+
 #guard isMalformed "()"
 #guard isMalformed "(p)"
 #guard isMalformed "(p q)"
@@ -182,7 +220,6 @@ def v : Node := ⟨.const "v" (.word 4), []⟩
 #guard isUnsupported "(div x y)"
 #guard isUnsupported "1.5"
 #guard isUnsupported "\"s\""
-#guard isUnsupported "(forall ((z Int)) p)"
 #guard isUnsupported "(/ x 2)"
 
 end EremosTests.Reader

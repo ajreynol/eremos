@@ -78,6 +78,13 @@ inductive Op where
   /-- A declared function with at least one parameter, applied to arguments of the sorts
   `params`. -/
   | apply (name : String) (params : List Srt) (result : Srt)
+  /-- A bound variable. The level is the number of variables bound further out, so a term
+  can be put for a variable without capturing anything. -/
+  | var (level : Nat) (srt : Srt)
+  /-- The argument holds for every value of the variable. -/
+  | forall (level : Nat) (srt : Srt)
+  /-- A value of the variable for which the argument is false, if there is one. -/
+  | witness (level : Nat) (srt : Srt)
   | bool (b : Bool)
   | int (n : Int)
   | not
@@ -115,6 +122,9 @@ deriving DecidableEq, Repr, Hashable, Inhabited
 def Op.sort : Op → List Srt → Option Srt
   | .const _ s, [] => some s
   | .apply _ params s, args => if params ≠ [] ∧ args = params then some s else none
+  | .var _ s, [] => some s
+  | .forall _ _, [.bool] => some .bool
+  | .witness _ s, [.bool] => some s
   | .bool _, [] => some .bool
   | .int _, [] => some .int
   | .not, [.bool] => some .bool
@@ -138,6 +148,11 @@ def Op.sort : Op → List Srt → Option Srt
   | .wordToInt, [.word _] => some .int
   | .intToWord w, [.int] => some (.word w)
   | _, _ => none
+
+/-- The variable that an operator binds in its argument, if any. -/
+def Op.binds : Op → Option (Nat × Srt)
+  | .forall l s | .witness l s => some (l, s)
+  | _ => none
 
 /-- The value of an application, given the constants and the arguments. `none` means
 that this evaluator cannot tell, not that there is no value. -/
@@ -182,6 +197,9 @@ structure Problem where
   nodes : Array Node := #[]
   /-- The indices of the asserted terms. -/
   asserts : Array Nat := #[]
+  /-- Hints, which mean nothing: a quantifier, and terms with its variables. Where ground
+  terms match all of these, an instance may be useful. -/
+  patterns : Array (Nat × List Nat) := #[]
 deriving Repr, Inhabited
 
 namespace Problem

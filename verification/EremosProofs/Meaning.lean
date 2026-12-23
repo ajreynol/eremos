@@ -38,12 +38,18 @@ def WordBinary.toSmt : WordBinary → SmtTerm → SmtTerm → SmtTerm
 def functionType (params : List Srt) (result : Srt) : SmtType :=
   params.foldr (fun s T => .FunType s.toSmt T) result.toSmt
 
+/-- The name in Logos of a bound variable. Different levels have different names. -/
+def boundName (level : Nat) : native_String := List.replicate level 120
+
 /-- The Logos term for an operator applied to terms. A wrong number of arguments,
 which a well-formed problem does not have, gives a term with no value. -/
 def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .const x s, [] => .UConst (native_string_lit x) s.toSmt
   | .apply f params s, args =>
     args.foldl .Apply (.UConst (native_string_lit f) (functionType params s))
+  | .var l s, [] => .Var (boundName l) s.toSmt
+  | .forall l s, [a] => .forall (boundName l) s.toSmt a
+  | .witness l s, [a] => .choice (boundName l) s.toSmt (.not a)
   | .bool b, [] => .Boolean b
   | .int n, [] => .Numeral n
   | .not, [a] => .not a

@@ -14,11 +14,11 @@ open Eremos
 def limits : Limits := { steps := 20000 }
 
 def isSat (nodes : List Node) (asserts : List Nat) : Bool :=
-  solve ⟨nodes.toArray, asserts.toArray⟩ limits matches .sat _
+  solve { nodes := nodes.toArray, asserts := asserts.toArray } limits matches .sat _
 def isUnsat (nodes : List Node) (asserts : List Nat) : Bool :=
-  solve ⟨nodes.toArray, asserts.toArray⟩ limits matches .unsat
+  solve { nodes := nodes.toArray, asserts := asserts.toArray } limits matches .unsat
 def isUnknown (nodes : List Node) (asserts : List Nat) : Bool :=
-  solve ⟨nodes.toArray, asserts.toArray⟩ limits matches .unknown _
+  solve { nodes := nodes.toArray, asserts := asserts.toArray } limits matches .unknown _
 
 def p : Node := ⟨.const "p" .bool, []⟩
 def x : Node := ⟨.const "x" .int, []⟩
@@ -100,13 +100,13 @@ def word (n : Nat) : Node := ⟨.word 64 n, []⟩
 #guard isUnknown [bool false, ⟨.not, [7]⟩] [0]
 
 -- A limit on the steps gives `unknown`, not a wrong answer.
-#guard solve ⟨#[p, x, y, ⟨.le, [1, 2]⟩, ⟨.eq, [0, 3]⟩], #[4]⟩ { steps := 0 } matches .unknown _
+#guard solve { nodes := #[p, x, y, ⟨.le, [1, 2]⟩, ⟨.eq, [0, 3]⟩], asserts := #[4] } { steps := 0 } matches .unknown _
 
 /-- An engine's model is checked, not believed. -/
 def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .sat {} }
 
-#guard runEngines ⟨#[p], #[0]⟩ limits [wrong] [] matches .unknown _
-#guard runEngines ⟨#[p], #[0]⟩ limits [wrong, Cover.engine] [] matches .sat _
+#guard runEngines { nodes := #[p], asserts := #[0] } limits [wrong] [] matches .unknown _
+#guard runEngines { nodes := #[p], asserts := #[0] } limits [wrong, Cover.engine] [] matches .sat _
 
 /-! ## The checker
 
@@ -116,16 +116,16 @@ open Cover
 
 /-- `p` is false and `p` or `x ≤ y` holds, which has a model. -/
 def satisfiable : Problem :=
-  ⟨#[p, ⟨.not, [0]⟩, x, y, ⟨.le, [2, 3]⟩, ⟨.or, [0, 4]⟩], #[1, 5]⟩
+  { nodes := #[p, ⟨.not, [0]⟩, x, y, ⟨.le, [2, 3]⟩, ⟨.or, [0, 4]⟩], asserts := #[1, 5] }
 
-#guard !check satisfiable #[] #[]
-#guard !check satisfiable #[] #[.learn [] []]
-#guard !check satisfiable #[] #[.learn [] [.node 1, .node 5, .node 4, .cover 0]]
-#guard !check satisfiable #[] #[.learn [(0, .bool true)] [.node 1, .node 5]]
-#guard !check satisfiable #[] #[.shrink (.cover 0), .shrink (.cover 7), .shrink (.node 99)]
+#guard !check satisfiable {} #[]
+#guard !check satisfiable {} #[.learn [] []]
+#guard !check satisfiable {} #[.learn [] [.node 1, .node 5, .node 4, .cover 0]]
+#guard !check satisfiable {} #[.learn [(0, .bool true)] [.node 1, .node 5]]
+#guard !check satisfiable {} #[.shrink (.cover 0), .shrink (.cover 7), .shrink (.node 99)]
 -- x - y is at most 0 when x ≤ y, which contradicts nothing.
-#guard !check satisfiable #[] #[.learn [] [.node 1, .node 5, .linear [(1, .relation 4 true)]]]
-#guard !check satisfiable #[] #[.shrink (.linear [(1, .relation 4 true), (1, .bound 2 true)])]
+#guard !check satisfiable {} #[.learn [] [.node 1, .node 5, .linear [(1, .relation 4 true)]]]
+#guard !check satisfiable {} #[.shrink (.linear [(1, .relation 4 true), (1, .bound 2 true)])]
 -- Inequalities about a product x * y with 2 ≤ x and y ≤ 3: (x - 2) * (y - 3) ≤ 0.
 def product : Problem := { nodes := #[x, y, ⟨.mul, [0, 1]⟩] }
 def ofProduct (s : Source) : Option Linear :=
@@ -138,7 +138,7 @@ def ofProduct (s : Source) : Option Linear :=
 #guard ofProduct (.corner 2 2 3 true true) == none
 #guard ofProduct (.corner 1 2 3 false true) == none
 -- The square of x is at least 5 * x - 6. A product of different terms is not a square.
-#guard inequality ⟨#[x, ⟨.mul, [0, 0]⟩], #[]⟩ #[] #[.term 0, .term 1] (fun _ => .any) (.square 1 2) ==
+#guard inequality { nodes := #[x, ⟨.mul, [0, 0]⟩] } #[] #[.term 0, .term 1] (fun _ => .any) (.square 1 2) ==
   some ⟨6, [(0, -5), (1, 1)]⟩
 #guard ofProduct (.square 2 2) == none
 -- A multiple needs an argument with one value.
@@ -146,14 +146,14 @@ def ofProduct (s : Source) : Option Linear :=
 #guard inequality product product.sorts product.linears (#[.any, .num (.point 5)].getD · .any)
   (.multiple 2 5 false false) == some ⟨0, [(0, -5), (2, 1)]⟩
 -- A cover that does hold can be learned, but refutes nothing.
-#guard !check satisfiable #[] #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
-#guard check ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ #[] #[.shrink (.node 1)]
+#guard !check satisfiable {} #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
+#guard check { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } {} #[.shrink (.node 1)]
 
 /-! ## Products -/
 
 /-- Without the other engine. -/
 def isCovered (nodes : List Node) (asserts : List Nat) : Bool :=
-  solve ⟨nodes.toArray, asserts.toArray⟩ { steps := 200000, engine := some "cover" } matches .unsat
+  solve { nodes := nodes.toArray, asserts := asserts.toArray } { steps := 200000, engine := some "cover" } matches .unsat
 
 -- x ≥ 1 ∧ y ≥ 1 ∧ x * y < x + y - 1, where nothing has an upper bound
 #guard isCovered [x, y, int 1, ⟨.le, [2, 0]⟩, ⟨.le, [2, 1]⟩, ⟨.mul, [0, 1]⟩, ⟨.add, [0, 1]⟩,
@@ -226,7 +226,7 @@ def follows (links : List Link) (goal : Goal) (equal : Dom := .bool true) : Bool
 
 /-- Whether this engine finds a model, which it does not check itself. -/
 def isRepaired (nodes : List Node) (asserts : List Nat) : Bool :=
-  let p : Problem := ⟨nodes.toArray, asserts.toArray⟩
+  let p : Problem := { nodes := nodes.toArray, asserts := asserts.toArray }
   match Repair.find p 100000 with
   | some m => p.holds m
   | none => false
@@ -249,13 +249,13 @@ def isRepaired (nodes : List Node) (asserts : List Nat) : Bool :=
 #guard isRepaired [⟨.const "u" (.word 8), []⟩, ⟨.const "v" (.word 8), []⟩,
   ⟨.wordBinary .add 8, [0, 1]⟩, ⟨.word 8 0, []⟩, ⟨.eq, [2, 3]⟩, ⟨.eq, [0, 3]⟩, ⟨.not, [5]⟩] [4, 6]
 -- It gives up if there is no model: x * x = 2.
-#guard Repair.engine.run ⟨#[x, ⟨.mul, [0, 0]⟩, int 2, ⟨.eq, [1, 2]⟩], #[3]⟩ limits
+#guard Repair.engine.run { nodes := #[x, ⟨.mul, [0, 0]⟩, int 2, ⟨.eq, [1, 2]⟩], asserts := #[3] } limits
   matches .unknown _
 -- An engine can be chosen, and an engine that gives up does not stop the next one.
-#guard solve ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ { limits with engine := some "repair" }
+#guard solve { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } { limits with engine := some "repair" }
   matches .unknown _
-#guard solve ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ { limits with engine := some "cover" } matches .unsat
-#guard solve ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ limits matches .unsat
+#guard solve { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } { limits with engine := some "cover" } matches .unsat
+#guard solve { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } limits matches .unsat
 
 /-! ## Added terms -/
 
@@ -263,9 +263,11 @@ def v : Node := ⟨.const "v" (.word 64), []⟩
 
 /-- The axioms of a problem with the terms that they need. -/
 def axiomsFor (nodes : List Node) : List Cover :=
-  let p : Problem := { nodes := nodes.toArray }
-  let e := extension p
-  (axioms (extend p e.nodes) e.index).toList
+  let g := ((Graph.addTerms 0).run (.ofProblem { nodes := nodes.toArray })).2
+  ((g.axioms { nodes := g.nodes } 0).map (·.1)).toList
+
+/-- The covers that an axiom gives in a problem. -/
+def coversOf (p : Problem) (index : Index) (a : Axiom) : List Cover := a.covers p p.tables index
 
 #guard axiomsFor [x, y, ⟨.eq, [0, 1]⟩] ==
   [[(2, .bool true), (3, .bool false), (4, .bool false)],
@@ -283,17 +285,60 @@ def axiomsFor (nodes : List Node) : List Cover :=
 -- A product of terms needs no other.
 #guard axiomsFor [x, y, ⟨.mul, [1, 0]⟩] == []
 -- An index that is wrong gives no axioms, rather than wrong ones.
-#guard (axioms ⟨#[x, y, ⟨.eq, [0, 1]⟩, ⟨.le, [0, 1]⟩], #[]⟩
-  (.ofList [(⟨.le, [0, 1]⟩, 3), (⟨.le, [1, 0]⟩, 3)])).isEmpty
+#guard (coversOf { nodes := #[x, y, ⟨.eq, [0, 1]⟩, ⟨.le, [0, 1]⟩] }
+  (.ofList [(⟨.le, [0, 1]⟩, 3), (⟨.le, [1, 0]⟩, 3)]) (.node 2)).isEmpty
 
 /-- A sum of words `x + y` of width 64, and a claim that it is a remainder by `2 ^ k`. -/
 def sumOfWords (k : Nat) : Problem := { nodes := #[u, v, ⟨.wordBinary .add 64, [0, 1]⟩,
   ⟨.wordToInt, [2]⟩, ⟨.wordToInt, [0]⟩, ⟨.wordToInt, [1]⟩, ⟨.add, [4, 5]⟩,
   ⟨.mod (2 ^ k : Nat), [6]⟩, ⟨.eq, [3, 7]⟩] }
 
-#guard (axioms (sumOfWords 64) {}).contains [(8, .bool true)]
-#guard !(axioms (sumOfWords 63) {}).contains [(8, .bool true)]
-#guard !(axioms (sumOfWords 65) {}).contains [(8, .bool true)]
+#guard (coversOf (sumOfWords 64) {} (.node 8)).contains [(8, .bool true)]
+#guard (coversOf (sumOfWords 63) {} (.node 8)).isEmpty
+#guard (coversOf (sumOfWords 65) {} (.node 8)).isEmpty
+
+/-! ## Quantifiers -/
+
+/-- `a`, `f x`, `P (f x)`, `∀ x, P (f x)`, `f a`, `P (f a)`, `P a`, and the witness for the
+quantifier with its instance. -/
+def quantified : Problem :=
+  let s : Srt := .declared 0
+  let f : Op := .apply "f" [s] s
+  let P : Op := .apply "P" [s] .bool
+  { nodes := #[⟨.const "a" s, []⟩, ⟨.var 0 s, []⟩, ⟨f, [1]⟩, ⟨P, [2]⟩, ⟨.forall 0 s, [3]⟩, ⟨f, [0]⟩,
+    ⟨P, [5]⟩, ⟨P, [0]⟩, ⟨.witness 0 s, [3]⟩, ⟨f, [8]⟩, ⟨P, [9]⟩, ⟨.const "n" .int, []⟩] }
+
+#guard quantified.wellFormed
+
+def instanceOf (terms : List Nat) (result : Nat) (pairs : List (Nat × Nat)) : List Cover :=
+  coversOf quantified {} (.instance { quantifier := 4, terms, result, pairs })
+
+#guard instanceOf [0] 6 [(1, 0), (2, 5), (3, 6)] == [[(4, .bool false), (6, .bool true)]]
+#guard instanceOf [8] 10 [(1, 8), (2, 9), (3, 10)] ==
+  [[(4, .bool false), (10, .bool true)], [(4, .bool true), (10, .bool false)]]
+-- The result has to be the instance: with the same function, for the same term, and whole.
+#guard instanceOf [0] 7 [(1, 0), (2, 5), (3, 6)] == []
+#guard instanceOf [0] 7 [(1, 0), (2, 0), (3, 7)] == []
+#guard instanceOf [0] 10 [(1, 8), (2, 9), (3, 10)] == []
+#guard instanceOf [0] 6 [(2, 5), (3, 6)] == []
+#guard instanceOf [0] 3 [(1, 1), (2, 2), (3, 3)] == []
+-- A term of another sort, one with a variable, too many terms, and none.
+#guard instanceOf [11] 6 [(1, 11), (2, 5), (3, 6)] == []
+#guard instanceOf [1] 3 [(1, 1), (2, 2), (3, 3)] == []
+#guard instanceOf [0, 0] 6 [(1, 0), (2, 5), (3, 6)] == []
+#guard instanceOf [] 4 [(4, 4)] == []
+
+/-- `n`, `∀ x, ∃ y, y = x + n` as nested quantifiers, and the instance for `n`. The inner
+variable has another level, so that it is never captured. -/
+def nested : Problem :=
+  { nodes := #[⟨.const "n" .int, []⟩, ⟨.var 0 .int, []⟩, ⟨.var 1 .int, []⟩, ⟨.add, [1, 0]⟩,
+    ⟨.eq, [2, 3]⟩, ⟨.not, [4]⟩, ⟨.forall 1 .int, [5]⟩, ⟨.not, [6]⟩, ⟨.forall 0 .int, [7]⟩,
+    ⟨.add, [0, 0]⟩, ⟨.eq, [2, 9]⟩, ⟨.not, [10]⟩, ⟨.forall 1 .int, [11]⟩, ⟨.not, [12]⟩] }
+
+#guard coversOf nested {} (.instance { quantifier := 8, terms := [0], result := 13, pairs :=
+  [(2, 2), (1, 0), (0, 0), (3, 9), (4, 10), (5, 11), (6, 12), (7, 13)] }) ==
+    [[(8, .bool false), (13, .bool true)]]
+#guard nested.free.getD 7 [] == [(0, .int)] && nested.free.getD 13 [] == []
 
 /-! ## Bit-vectors, which are too wide to try all values -/
 

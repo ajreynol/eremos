@@ -11,8 +11,8 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end, on a small language and at low strength.** It
-reads SMT-LIB files with Booleans, integers and bit-vectors, and gives up on many
-problems that other solvers find easy. The [plan](docs/plan.md) describes what comes next.
+reads SMT-LIB files with Booleans, integers, bit-vectors, functions and quantifiers, and
+gives up on many problems that other solvers find easy. The [plan](docs/plan.md) describes what comes next.
 
 ```console
 $ cat squares.smt2
@@ -40,15 +40,15 @@ theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt t
 ## Scope
 
 **Today:** constants and functions over `Bool`, `Int`, `(_ BitVec w)` and declared sorts,
-the Boolean operators,
+the Boolean operators, quantifiers with or without patterns,
 the operators on bit-vectors, integer arithmetic including multiplication, `div` and
 `mod` by a literal other than `0`, `let`, `define-fun`, and incremental commands such as
 `push` and `check-sat-assuming`.
 
-A problem with declared functions or sorts gets the answer `unsat` or `unknown`, but not
-`sat` yet, unless the assertions do not use them.
+A problem with quantifiers, or with declared functions or sorts, gets the answer `unsat` or
+`unknown`, but not `sat` yet, unless the assertions do not use them.
 
-**Next:** quantifiers and datatypes, then reals and arrays. **Strings,
+**Next:** datatypes, then reals and arrays. **Strings,
 sequences and regular expressions are out of scope to start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on
@@ -77,7 +77,7 @@ An answer is as good as:
   [compared with another solver](docs/maintenance.md#testing-the-reader) on random
   scripts.
 - **The meaning of a problem**, [`Problem.toSmt`](verification/EremosProofs/Meaning.lean),
-  which translates it to a Logos term in about 70 lines.
+  which translates it to a Logos term in about 80 lines.
 - **Lean's kernel**, which checks the proofs. They use only Lean's three standard
   axioms.
 - **Logos's semantics**, which says what the theorems mean. It differs from the

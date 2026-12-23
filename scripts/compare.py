@@ -58,6 +58,7 @@ class Generator:
             self.sorts = self.declared + self.sorts
         self.names = {s: [] for s in self.sorts}
         self.functions = []
+        self.quantifiers = self.rng.random() < 0.3
 
     def new_name(self, prefix):
         self.fresh += 1
@@ -114,6 +115,57 @@ class Generator:
             inner[s] = inner[s] + [name] * 3
         return f"(let ({' '.join(bindings)}) {self.term(sort, depth - 1, inner)})"
 
+    def quantifier(self, depth, scope):
+        """A quantifier, whose variables often hide other names or each other."""
+        rng = self.rng
+        old = [n for names in scope.values() for n in names]
+        variables = []
+        for _ in range(rng.randint(1, 3)):
+            name = rng.choice(old) if old and rng.random() < 0.3 else self.new_name("x")
+            if name.strip("|") not in [n.strip("|") for n, _ in variables]:
+                variables.append((name, rng.choice(self.sorts)))
+        hidden = {n.strip("|") for n, _ in variables}
+        inner = {s: [n for n in names if n.strip("|") not in hidden] for s, names in scope.items()}
+        for name, s in variables:
+            inner[s] = inner[s] + [name] * 4
+        body = self.term("Bool", depth - 1, inner)
+        # Patterns are applications with a variable. They mean nothing.
+        usable = [f for f in self.functions if f[0].strip("|") not in hidden and any(s in f[1] for _, s in variables)]
+        if usable and rng.random() < 0.5:
+            f, params, _ = rng.choice(usable)
+            args = " ".join(self.use(rng.choice([n for n, t in variables if t == s] or [self.leaf(s, inner)]))
+                            for s in params)
+            body = f"(! {body} :pattern (({self.use(f)} {args})) :qid some.name)"
+        listed = " ".join(f"({n} {s})" for n, s in variables)
+        return f"({rng.choice(['forall', 'forall', 'exists'])} ({listed}) {body})"
+
+    def closed(self):
+        """A short formula about little else than its quantifiers, so that its truth depends
+        on them. An inner variable often has the name of an outer one."""
+        rng = self.rng
+        sorts = [s for s in self.sorts if s != "Bool"][:2] or ["Bool"]
+        variables, prefix = [], []
+        for _ in range(rng.randint(1, 3)):
+            block = []
+            for _ in range(rng.randint(1, 2)):
+                name = rng.choice(["x", "y", "z"])
+                if name not in [n for n, _ in block]:
+                    block.append((name, rng.choice(sorts)))
+            prefix.append(f"({rng.choice(['forall', 'exists'])} ({' '.join(f'({n} {s})' for n, s in block)}) ")
+            variables = [v for v in variables if v[0] not in [n for n, _ in block]] + block
+
+        def atom():
+            name, sort = rng.choice(variables)
+            same = [n for n, s in variables if s == sort and n != name]
+            other = rng.choice(same) if same and rng.random() < 0.8 else self.leaf(sort, {})
+            if sort == "Int" and rng.random() < 0.4:
+                return f"({rng.choice(['<', '<='])} {name} {other})"
+            return f"(= {name} {other})"
+
+        body = rng.choice([atom, lambda: f"(not {atom()})", lambda: f"(or {atom()} {atom()})",
+                           lambda: f"(=> {atom()} {atom()})", lambda: f"(and {atom()} {atom()})"])()
+        return "".join(prefix) + body + ")" * len(prefix)
+
     def term(self, sort, depth, scope):
         rng = self.rng
         if depth <= 0 or rng.random() < 0.1:
@@ -124,6 +176,8 @@ class Generator:
 
         if rng.random() < 0.15:
             return self.let(sort, depth, scope)
+        if self.quantifiers and sort == "Bool" and rng.random() < 0.2:
+            return self.quantifier(depth, scope)
         if rng.random() < 0.05:
             return f"(! {self.term(sort, depth - 1, scope)} :note (a |b c| \"d\") :flag)"
         functions = [f for f in self.functions if f[2] == sort]
@@ -312,6 +366,10 @@ class Generator:
                     self.lines.append(f"(check-sat-assuming ({t} {self.leaf('Bool', self.names)}))")
                 else:
                     self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
+        for _ in range(12 if self.quantifiers else 0):
+            t = self.closed()
+            for t in (t, f"(not {t})"):
+                self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
 

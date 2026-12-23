@@ -1,7 +1,7 @@
 import Eremos.Cover.Check
 import EremosProofs.Bridge
+import EremosProofs.Cover.Axioms
 import EremosProofs.Equality
-import EremosProofs.Linear
 import EremosProofs.Rules
 
 /-!
@@ -15,9 +15,6 @@ empty domain has no model, so there is no such model.
 namespace Eremos.Cover
 
 open Smtm
-
-/-- Some term has a value in its domain. -/
-def Holds (c : Cover) (v : Nat → SmtValue) : Prop := ∃ l ∈ c, v l.1 ∈ l.2
 
 /-! ## Cells -/
 
@@ -147,7 +144,8 @@ theorem replay_has {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (
 def State.Has (s : State) (v : Nat → SmtValue) : Prop :=
   s.root.Has v ∧ ∀ c ∈ s.covers, Holds c v
 
-theorem step_has {s s' : State} (h : s.Has (p.den M)) {t : Step} (ht : step p p.sorts p.linears s t = some s') :
+theorem step_has {index : Index} {s s' : State} (h : s.Has (p.den M)) {t : Step}
+    (ht : step p p.tables index s t = some s') :
     s'.Has (p.den M) := by
   cases t with
   | shrink r =>
@@ -166,8 +164,18 @@ theorem step_has {s s' : State} (h : s.Has (p.den M)) {t : Step} (ht : step p p.
       · -- If the cover does not hold, then the model is in the cell that was refuted.
         by_contra hc
         have hassume := assume_has h.1 (c := d) fun l hl hmem => hc ⟨l, hl, hmem⟩
-        have := (replay_has hp hM h.2 hints hassume).1
-        simp [this] at he
+        exact absurd he (by rw [Bool.not_eq_true]; exact (replay_has hp hM h.2 hints hassume).1)
+    · simp at ht
+  | assume c a =>
+    simp only [step] at ht
+    split at ht
+    · next hc =>
+      simp only [Option.some.injEq] at ht
+      subst ht
+      refine ⟨h.1, fun d hd => ?_⟩
+      rcases Array.mem_push.1 hd with hd | rfl
+      · exact h.2 d hd
+      · exact a.covers_sound hp hM d hc
     · simp at ht
 
 omit hp in
@@ -213,13 +221,13 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
     exact ih _ (hsorts.meet (by rw [h.1]; exact Dom.mem_bool.2 rfl)) h.2
 
 /-- When the checker accepts, no model makes the assertions true. -/
-theorem check_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (p.den M))
-    {steps : Array Step} (h : check p covers steps = true) : ¬ p.True M := by
+theorem check_sound {index : Index} {steps : Array Step} (h : check p index steps = true) :
+    ¬ p.True M := by
   intro htrue
-  have hinit : State.Has { root := initial p, covers } (p.den M) := ⟨initial_has hM htrue, hcovers⟩
+  have hinit : State.Has { root := initial p } (p.den M) := ⟨initial_has hM htrue, by simp⟩
   unfold check at h
   rw [← Array.foldlM_toList] at h
-  generalize ({ root := initial p, covers } : State) = s at hinit h
+  generalize ({ root := initial p } : State) = s at hinit h
   generalize steps.toList = l at h
   induction l generalizing s with
   | nil =>
@@ -227,7 +235,7 @@ theorem check_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c 
     simp [hinit.1.1] at h
   | cons t l ih =>
     simp only [List.foldlM_cons, Option.bind_eq_bind] at h
-    cases ht : step p p.sorts p.linears s t with
+    cases ht : step p p.tables index s t with
     | none => simp [ht] at h
     | some s' => exact ih s' (step_has hp hM hinit ht) (by simpa [ht] using h)
 

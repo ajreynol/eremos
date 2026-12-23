@@ -35,8 +35,11 @@ inductive Global where
   | term (node : Nat)
   | function (params : List (String × Srt)) (result : Srt) (body : Sexp)
 
-/-- What the names bound by `let`, or the parameters of a definition, stand for. -/
-abbrev Locals := Std.TreeMap String Nat
+/-- What the names stand for that `let`, a quantifier or a definition binds. -/
+structure Locals where
+  names : Std.TreeMap String Nat := {}
+  /-- How many variables the quantifiers around a term bind. -/
+  depth : Nat := 0
 
 structure Builder where
   nodes : Array Node := #[]
@@ -48,6 +51,8 @@ structure Builder where
   sortNames : Std.TreeMap String Srt := {}
   /-- How many sorts have been declared, including those that `pop` has removed. -/
   declaredSorts : Nat := 0
+  /-- The patterns of quantifiers, as in `Problem`. -/
+  patterns : Array (Nat × List Nat) := #[]
   /-- The results of applying defined functions, so that none is computed twice.
   Valid for the current `globals`. -/
   calls : Std.HashMap (String × List Nat) Nat := {}
@@ -360,7 +365,10 @@ inductive Task where
   | operator (op : String) (arity : Nat)
   | indexed (op : String) (indices : List Nat)
   | apply (f : String) (params : List Srt) (result : Srt)
-  | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp)
+  | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp) (depth : Nat)
+  /-- Bind variables from level `depth` on. The results are the body, and then the terms of
+  each pattern. -/
+  | quantify (exist : Bool) (depth : Nat) (sorts : List Srt) (patterns : List Nat)
   /-- Check the sort of a call's result and remember it. -/
   | return (f : String) (args : List Nat) (result : Srt)
   | bind (names : List String) (body : Sexp) (locals : Locals)
@@ -417,6 +425,17 @@ def parseBits (text : String) : Option (Nat × Nat) :=
   | '#' :: 'x' :: ds => digits 16 4 ds
   | _ => none
 
+/-- Take off the attributes of a quantifier's body, and return its patterns. -/
+def splitPatterns : Sexp → Sexp × List (List Sexp)
+  | .list (.reserved "!" :: t :: attributes) =>
+    let rec go : List Sexp → List (List Sexp)
+      | .keyword ":pattern" :: .list ts :: rest => ts :: go rest
+      | _ :: rest => go rest
+      | [] => []
+    let named := attributes.any (· matches .keyword ":named")
+    if named then (.list (.reserved "!" :: t :: attributes), []) else (t, go attributes)
+  | t => (t, [])
+
 /-- The tasks that read one term. -/
 def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
   let apply (args : List Sexp) (task : Task) : ReadM (Sum Nat (List Task)) :=
@@ -424,7 +443,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
   match t with
   | .numeral n => return .inl (← mkInt n)
   | .symbol s =>
-    if let some i := locals[s]? then return .inl i
+    if let some i := locals.names[s]? then return .inl i
     match (← get).globals[s]? with
     | some (.const srt) => return .inl (← mk (.const s srt) [] s)
     | some (.term i) => return .inl i
@@ -456,10 +475,26 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     match ← readAttributes attributes with
     | none => return .inr [.read t locals]
     | some s =>
-      unless locals.isEmpty do unsupported ":named inside let or a definition"
+      unless locals.names.isEmpty && locals.depth == 0 do
+        unsupported ":named inside let, a quantifier or a definition"
       return .inr [.read t locals, .name s]
+  | .list [.reserved w, .list variables, body] =>
+    unless w == "forall" || w == "exists" do malformed s!"unexpected {w}"
+    if variables.isEmpty then malformed s!"{w} binds nothing"
+    let mut inner := locals
+    let mut sorts := []
+    for x in variables do
+      match x with
+      | .list [.symbol x, srt] =>
+        let srt ← readSort srt
+        let i ← mk (.var inner.depth srt) [] x
+        inner := { names := inner.names.insert x i, depth := inner.depth + 1 }
+        sorts := srt :: sorts
+      | _ => malformed "expected a variable with its sort"
+    let (body, patterns) := splitPatterns body
+    let task := .quantify (w == "exists") locals.depth sorts.reverse (patterns.map (·.length))
+    return .inr ((body :: patterns.flatten).map (.read · inner) ++ [task])
   | .list (.reserved w :: _) =>
-    if w == "forall" || w == "exists" then unsupported "quantifiers"
     if w == "_" || w == "as" || w == "match" then unsupported s!"a term that starts with {w}"
     malformed s!"unexpected {w}"
   | .list (.list (.reserved "_" :: .symbol f :: indices) :: args) =>
@@ -476,12 +511,12 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     malformed s!"unexpected {w}"
   | .list (.symbol f :: args) =>
     if args.isEmpty then malformed s!"{Sexp.quote f} is applied to nothing"
-    if locals.contains f then malformed s!"{Sexp.quote f} is not a function"
+    if locals.names.contains f then malformed s!"{Sexp.quote f} is not a function"
     match (← get).globals[f]? with
     | some (.function params result body) =>
       if args.length ≠ params.length then
         malformed s!"wrong number of arguments for {Sexp.quote f}"
-      apply args (.call f params result body)
+      apply args (.call f params result body locals.depth)
     | some (.declared params result) =>
       if args.length ≠ params.length then
         malformed s!"wrong number of arguments for {Sexp.quote f}"
@@ -517,7 +552,7 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
   | .apply f params result :: tasks, done => do
     let (args, done) := popArgs params.length done
     run tasks ((← mk (.apply f params result) args (Sexp.quote f)) :: done)
-  | .call f params result body :: tasks, done => do
+  | .call f params result body depth :: tasks, done => do
     let (args, done) := popArgs params.length done
     let b ← get
     for (_, srt) in params, a in args do
@@ -525,7 +560,7 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
         malformed s!"the arguments of {Sexp.quote f} have the wrong sorts"
     if let some i := b.calls[(f, args)]? then run tasks (i :: done)
     else
-      let locals := .ofList ((params.map (·.1)).zip args)
+      let locals := { names := .ofList ((params.map (·.1)).zip args), depth }
       run (.read body locals :: .return f args result :: tasks) done
   | .return f args result :: tasks, done => do
     if let i :: _ := done then
@@ -535,8 +570,22 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
     run tasks done
   | .bind names body locals :: tasks, done => do
     let (values, done) := popArgs names.length done
-    let locals := (names.zip values).foldl (fun l (x, i) => l.insert x i) locals
-    run (.read body locals :: tasks) done
+    let names := (names.zip values).foldl (fun l (x, i) => l.insert x i) locals.names
+    run (.read body { locals with names } :: tasks) done
+  | .quantify exist depth sorts patterns :: tasks, done => do
+    let (terms, done) := popArgs patterns.sum done
+    let (body, done) := (done.headD 0, done.drop 1)
+    let name := if exist then "exists" else "forall"
+    let mut i ← if exist then mkNot body name else pure body
+    for (s, k) in sorts.zipIdx.reverse do i ← mk (.forall (depth + k) s) [i] name
+    let mut terms := terms
+    for n in patterns do
+      let pattern := (i, terms.take n)
+      terms := terms.drop n
+      unless n == 0 || (← get).patterns.contains pattern do
+        modify fun b => { b with patterns := b.patterns.push pattern }
+    if exist then i ← mkNot i name
+    run tasks (i :: done)
   | .name s :: tasks, done => do
     checkFresh s
     if let i :: _ := done then addGlobal s (.term i)
@@ -585,8 +634,18 @@ refer to. -/
 def problem (b : Builder) (asserts : Array Nat) : Problem := Id.run do
   let mut used := Array.replicate b.nodes.size false
   for a in asserts do used := used.setIfInBounds a true
-  used := Nat.foldRev b.nodes.size (init := used) fun i _ used =>
-    if used.getD i false then b.nodes[i].args.foldl (·.setIfInBounds · true) used else used
+  -- The terms of a pattern can come after the quantifier, or have quantifiers themselves.
+  let mut changed := true
+  while changed do
+    changed := false
+    used := Nat.foldRev b.nodes.size (init := used) fun i _ used =>
+      if used.getD i false then b.nodes[i].args.foldl (·.setIfInBounds · true) used else used
+    for (q, terms) in b.patterns do
+      if used.getD q false then
+        for t in terms do
+          unless used.getD t false do
+            used := used.setIfInBounds t true
+            changed := true
   let mut renamed := Array.replicate b.nodes.size 0
   let mut nodes := #[]
   for i in [0:b.nodes.size] do
@@ -594,7 +653,9 @@ def problem (b : Builder) (asserts : Array Nat) : Problem := Id.run do
       renamed := renamed.setIfInBounds i nodes.size
       let n := b.nodes.getD i default
       nodes := nodes.push { n with args := n.args.map (renamed.getD · 0) }
-  return { nodes, asserts := asserts.map (renamed.getD · 0) }
+  let patterns := b.patterns.filterMap fun (q, terms) =>
+    if used.getD q false then some (renamed.getD q 0, terms.map (renamed.getD · 0)) else none
+  return { nodes, asserts := asserts.map (renamed.getD · 0), patterns }
 
 end Reader
 

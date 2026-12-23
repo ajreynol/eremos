@@ -1,7 +1,7 @@
 import Eremos.Cover.Arithmetic
-import Eremos.Cover.Axioms
 import Eremos.Cover.Classes
 import Eremos.Cover.Heap
+import Eremos.Cover.Match
 import Eremos.Engine
 
 /-!
@@ -11,6 +11,10 @@ Starts from the cell in which the assertions are true, shrinks it by the rules, 
 splits it on a term when nothing more follows. When a cell is refuted, the search
 works out which facts were needed, and learns the cover that says they cannot all
 hold. That refutes many other cells at the same time.
+
+When a cell cannot be refuted, the search can ask for more terms (`Request`): instances of
+quantifiers, or an equation to split on. It then goes on in a graph that has them, and
+keeps what it has learned.
 
 **The search knows no theory.** It explains a deduction by repeating the rule with
 fewer facts, and keeping those without which it no longer follows. So a new operator
@@ -40,9 +44,11 @@ structure Conflict where
   hint : Option Reason := none
 
 structure Context where
+  graph : Graph
+  /-- The problem with the nodes of the graph. -/
   problem : Problem
   sorts : Array (Option Srt)
-  /-- The nodes that each node is an argument of. -/
+  /-- The nodes that each node is an argument of, without those that have variables. -/
   users : Array (Array Nat)
   /-- The constants that are integers. -/
   numbers : Array Nat
@@ -59,6 +65,25 @@ structure Context where
   comparisons : Array (Nat × Nat × Nat)
   /-- Whether there are no products of terms. -/
   linear : Bool
+  /-- Whether to split only on terms that decide whether an assertion holds. In a problem
+  with quantifiers, most terms do not matter in most cells. -/
+  justify : Bool
+  /-- Whether terms may be added. -/
+  grows : Bool
+
+/-- Terms to add. -/
+inductive Request where
+  | instance (m : Match)
+  /-- Instances that show that a quantifier is false. -/
+  | refute (q : Nat)
+  /-- An equation to split on. -/
+  | equation (a b : Nat)
+deriving Inhabited
+
+inductive Outcome where
+  | done (r : Result)
+  | grow (requests : List Request)
+deriving Inhabited
 
 structure Search where
   doms : Array Dom
@@ -93,6 +118,12 @@ structure Search where
   conflicts : Nat := 0
   bounds : Bounds
   classes : Classes
+  /-- The terms that matter for why the assertions hold. -/
+  relevant : Array Bool
+  /-- The relevant terms, with the length of the trail when they were found. -/
+  marks : Array (Nat × Nat) := #[]
+  /-- Instances of a higher generation wait. -/
+  generation : Nat := 1
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -364,7 +395,7 @@ def checkClasses : SearchM Bool := do
     let s := { s with classes := default }
     let changed := (s.trail.extract classes.seen s.trail.size).map (·.term)
     let before := classes.work
-    let classes := classes.update ctx.problem ctx.sorts ctx.equations s.doms s.trail.size changed
+    let classes := classes.update ctx.graph ctx.equations s.doms s.trail.size changed
     (classes.found, { s with
       work := s.work + (classes.work - before), classes := { classes with found := #[] } })
   let mut restricted := false
@@ -378,7 +409,7 @@ def checkClasses : SearchM Bool := do
         | _ => ((0, 0), .any)
     let old := s.doms[t]!
     if old.meet d == old then continue
-    let reason := .equal (s.classes.explain ctx.problem [terms]) goal
+    let reason := .equal (s.classes.explain ctx.graph [terms]) goal
     if ← assign t d (some reason) then
       record reason
       restricted := true
@@ -408,12 +439,14 @@ def backtrack (target : Nat) : SearchM Unit := do
       let t := entry.term
       if ctx.sorts.getD t none == some .bool then
         s := { s with phase := s.phase.set! t ((s.doms.getD t .any).itv.isTrue) }
-        if t < ctx.added then s := { s with heap := s.heap.insert t }
+        if !ctx.justify && t < ctx.added then s := { s with heap := s.heap.insert t }
       s := { s with
         trail := s.trail.pop
         doms := s.doms.set! t entry.old
         last := s.last.set! t entry.previous }
-    return { s with 
+    while s.marks.back?.any (·.1 > start) do
+      s := { s with relevant := s.relevant.set! s.marks.back!.2 false, marks := s.marks.pop }
+    return { s with
       levels := s.levels.take target, bounds := s.bounds.backtrack start
       classes := s.classes.backtrack start }
 
@@ -426,6 +459,18 @@ def addCover (c : List (Nat × Dom)) (hints : List Reason) : SearchM Nat := do
     modify fun s => { s with
       watches := (s.watches.modify t (·.push (j, d))).modify u (·.push (j, e)) }
   return j
+
+/-- Add an axiom to the search and to the steps, at level `0`. -/
+def addAxiom (c : Cover) (a : Axiom) : SearchM Unit := do
+  let j := (← get).covers.size
+  modify fun s => { s with covers := s.covers.push c.toArray, steps := s.steps.push (.assume c a) }
+  match c with
+  | [] => modify fun s => { s with conflict := some { facts := [], hint := some (.cover j) } }
+  | [(t, d)] => if ← assign t d (some (.cover j)) then record (.cover j)
+  | (t, d) :: (u, e) :: _ =>
+    modify fun s => { s with
+      watches := (s.watches.modify t (·.push (j, d))).modify u (·.push (j, e))
+      terms := (s.terms.push t).push u }
 
 /-- Learn from a conflict, and go back to where the learned cover implies something.
 Returns whether the problem is refuted. -/
@@ -541,6 +586,55 @@ partial def nextBoolean : SearchM (Option Nat) := do
   | none => return none
   | some (t, known) => if known then nextBoolean else return some t
 
+/-- Find out why a term has its value, and mark every term that this depends on. Returns a
+Boolean that has to have a value first, and the value to try. -/
+partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
+  let s ← get
+  if s.relevant[i]! then return none
+  let ctx ← read
+  let n := ctx.graph.nodes[i]!
+  let value (t : Nat) : Option Bool := s.doms[t]!.point?.map (· != 0)
+  let now := value i
+  if ctx.sorts[i]! == some .bool && now.isNone then return some (i, s.phase[i]!)
+  -- One of two arguments that has the value `b`.
+  let either (a c : Nat) (b : Bool) : List Nat ⊕ Nat :=
+    if value a == some b then .inl [if value c == some b && s.relevant[c]! then c else a]
+    else if value c == some b then .inl [c]
+    else if value a == some !b then .inr c
+    else if value c == some !b || s.heap.score.get! c ≤ s.heap.score.get! a then .inr a
+    else .inr c
+  let next : List Nat ⊕ Nat × Bool := match n.op, n.args, now with
+    | .and, [a, c], some false => (either a c false).map id (·, false)
+    | .or, [a, c], some true => (either a c true).map id (·, true)
+    | .ite, [c, a, b], _ => match value c with
+      | some v => .inl [c, if v then a else b]
+      | none => .inr (c, s.phase[c]!)
+    | .forall .., _, some v =>
+      .inl ((ctx.graph.instances.getD i #[]).toList.filterMap fun m =>
+        if m.witness != v then some m.result else none)
+    | .witness .., _, _ => .inl []
+    | _, args, _ => .inl args
+  match next with
+  | .inr split => return some split
+  | .inl terms =>
+    for t in terms do
+      if let some split ← justify t then return some split
+    modify fun s => { s with
+      relevant := s.relevant.set! i true, marks := s.marks.push (s.trail.size, i) }
+    return none
+
+/-- A Boolean to split on, and the value to try first. -/
+def nextSplit : SearchM (Option (Nat × Bool)) := do
+  if (← read).justify then
+    modify fun s => { s with work := s.work + 1 }
+    for a in (← read).problem.asserts do
+      if let some split ← justify a then return some split
+    return none
+  else
+    let next ← nextBoolean
+    let phase := (← get).phase
+    return next.map fun t => (t, phase[t]!)
+
 /-- The number in an interval that is closest to `n`. -/
 def closest (n : Int) (I : Itv) : Int :=
   let n := match I.lo with
@@ -571,6 +665,12 @@ def candidate (p : Problem) (a : Arithmetic) (s : Search) (suggest : Bool) : Mod
       let v := (d.bits.leastFrom w (max lo (start i).toNat)).filter fun (n : Nat) => d.has n
       m.set x (.word w (.ofNat w ((v <|> d.bits.leastFrom w lo).getD 0)))
     | _ => m
+
+/-- The value of an expression in the solution of the simplex, if it has one. -/
+def solutionOf (ctx : Context) (s : Search) (x : Linear) : Option Rat :=
+  if x.terms.all fun (t, _) => ctx.arithmetic.varOf.contains t then
+    some (s.bounds.valueOf ctx.arithmetic x)
+  else none
 
 /-- The most pivots for one cell. -/
 def maxPivots : Nat := 2000
@@ -609,7 +709,7 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) : Bool × B
     let e := ctx.linears[u]!.sub ctx.linears[t]!
     let value := before.valueOf ctx.arithmetic e
     if value == 0 then continue
-    let links := s.classes.explain ctx.problem [(t, u)]
+    let links := s.classes.explain ctx.graph [(t, u)]
     let (source, e) : Source × Linear := if value < 0 then (.equal links t u, e)
       else (.equal links u t, e.scale (-1))
     let facts := linkFacts ctx.problem links s.trail.size s
@@ -687,6 +787,48 @@ def violated (ctx : Context) (s : Search) : Option Nat :=
       then some j else none
     | _ => none
 
+/-- A comparison to split on, because two numbers are equal in the solution of the simplex
+that have to be different. -/
+def separate (ctx : Context) (s : Search) : Option Nat :=
+  let undecided (t : Nat) : Bool := s.doms[t]!.point?.isNone
+  ctx.comparisons.findSome? fun (i, j, k) =>
+    if !s.doms[i]!.itv.isFalse || !undecided j || !undecided k then none
+    else if ctx.justify && !s.relevant[i]! && !ctx.graph.shared.contains i then none
+    else match ctx.graph.nodes[i]!.args with
+      | [a, b] =>
+        let x := ctx.linears[a]!.sub ctx.linears[b]!
+        if solutionOf ctx s x == some 0 then some (if s.phase[j]! then k else j) else none
+      | _ => none
+
+/-- Numbers that are equal in the solution of the simplex, where a function would then have
+equal arguments and different values. -/
+def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
+  let g := ctx.graph
+  if ctx.equations.numbers.isEmpty then return []
+  -- What stands for a term in the solution.
+  let code (t : Nat) : Nat × Rat :=
+    if ctx.equations.member[t]! && g.sorts[t]! matches some .int | some (.word _) then
+      match solutionOf ctx s ctx.linears[t]! with
+      | some x => (0, x)
+      | none => (s.classes.root[t]! + 1, 0)
+    else (s.classes.root[t]! + 1, 0)
+  let mut first : Std.HashMap (Nat × List (Nat × Int × Nat)) Nat := {}
+  let mut found := []
+  for i in [0:g.nodes.size] do
+    let n := g.nodes[i]!
+    unless n.op matches .apply .. do continue
+    if g.isOpen i || ctx.justify && !s.relevant[i]! then continue
+    let key := (g.head[i]!, n.args.map fun a => let (r, x) := code a; (r, x.num, x.den))
+    match first[key]? with
+    | none => first := first.insert key i
+    | some j =>
+      if s.classes.root[i]! == s.classes.root[j]! || code i == code j then continue
+      for (a, b) in n.args.zip g.nodes[j]!.args do
+        if s.classes.root[a]! != s.classes.root[b]! then
+          found := (a, b) :: found
+          break
+  return found.reverse
+
 /-- A term and a domain to split on. The candidate gives the constants values from the
 cell, but some term then gets one that is not in its domain. The split is about an argument
 of the first such term, and if that is a bit-vector, about the bit that matters most. -/
@@ -748,39 +890,96 @@ partial def luby (i : Nat) : Nat :=
   let k := size 1
   if i == 2 ^ k - 1 then 2 ^ (k - 1) else luby (i - (2 ^ (k - 1) - 1))
 
-partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := do
+/-- The most instances to add in one round. -/
+def maxInstances : Nat := 100
+
+/-- Instances that say something new in the cell. Returns whether some have to wait. -/
+def findInstances (usePatterns : Bool) : SearchM (List Request × Bool) := do
+  let ctx ← read
+  let s ← get
+  let marked := s.marks.map (·.2)
+  let v := View.ofCell ctx.graph s.doms s.classes s.relevant marked
+  let mut requests := []
+  let mut found : Array Match := #[]
+  let mut work := ctx.graph.nodes.size
+  for q in marked do
+    unless ctx.graph.nodes[q]!.op matches .forall .. do continue
+    if s.doms[q]!.itv.isFalse then
+      if (ctx.graph.instances.getD q #[]).all (!·.witness) then requests := .refute q :: requests
+    else
+      let (new, n) := (matches_ v usePatterns q).run 0
+      work := work + n
+      found := found ++ new
+  modify fun s => { s with work := s.work + work }
+  if !requests.isEmpty then return (requests, false)
+  let early := found.filter (·.generation < s.generation)
+  let refuting := early.filter (·.refutes)
+  let chosen := if refuting.isEmpty then early else refuting
+  let chosen := chosen.toList.mergeSort fun a b => a.generation ≤ b.generation
+  return ((chosen.take maxInstances).map .instance, early.size < found.size)
+
+partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome := do
   saturate
-  if (← get).work > limit then return .unknown "step limit reached"
+  if (← get).work > limit then return .done (.unknown "step limit reached")
   if (← get).conflict.isNone then checkLinear
   if let some conflict := (← get).conflict then
-    if ← learn conflict then return .unsat
+    if ← learn conflict then return .done .unsat
     loop limit restarts nextRestart
   else if (← get).conflicts ≥ nextRestart then
     backtrack 0
     loop limit (restarts + 1) ((← get).conflicts + 100 * luby (restarts + 1))
-  else if let some t ← nextBoolean then
-    guess t (.bool ((← get).phase[t]!))
+  else if let some (t, first) ← nextSplit then
+    guess t (.bool first)
     loop limit restarts nextRestart
   else
     let ctx ← read
     let a := ctx.arithmetic
-    -- Every Boolean of the original problem has a value.
+    -- Every Boolean that matters has a value.
     checkCuts
     if let some conflict := (← get).conflict then
-      if ← learn conflict then return .unsat
+      if ← learn conflict then return .done .unsat
       return ← loop limit restarts nextRestart
     let s ← get
-    for suggest in if ctx.linear then [true] else [true, false] do
-      let m := candidate ctx.problem a s suggest
-      modify fun s => { s with work := s.work + ctx.problem.nodes.size }
-      if ctx.problem.holds m then return .sat m
-    if ctx.linear then
-      if let some (t, x) := fractional a s then
-        guess t (.num (.atMost x.floor))
+    if ctx.grows then
+      if ctx.linear then
+        if let some (t, x) := fractional a s then
+          guess t (.num (.atMost x.floor))
+          return ← loop limit restarts nextRestart
+      if let some t := separate ctx s then
+        guess t (.bool s.phase[t]!)
         return ← loop limit restarts nextRestart
-    if let some t := violated ctx s then
-      guess t (.bool s.phase[t]!)
-      return ← loop limit restarts nextRestart
+      let pairs := shared ctx s
+      modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+      let equation (a b : Nat) : Option Nat :=
+        ctx.graph.index[(⟨.eq, [a, b]⟩ : Node)]? <|> ctx.graph.index[(⟨.eq, [b, a]⟩ : Node)]?
+      -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
+      if let some i := pairs.findSome? fun (a, b) => (equation a b).filter (s.doms[·]!.point?.isNone) then
+        guess i (.bool true)
+        return ← loop limit restarts nextRestart
+      let mut requests := pairs.filterMap fun (a, b) =>
+        if (equation a b).isNone then some (.equation a b) else none
+      if ctx.justify then
+        let mut (instances, waiting) ← findInstances true
+        -- Try all terms when the patterns find nothing more.
+        if requests.isEmpty && instances.isEmpty && !waiting then
+          (instances, waiting) ← findInstances false
+        requests := requests ++ instances
+        if requests.isEmpty && waiting then
+          modify fun s => { s with generation := s.generation + 1 }
+          return ← loop limit restarts nextRestart
+      unless requests.isEmpty do return .grow requests
+    else
+      for suggest in if ctx.linear then [true] else [true, false] do
+        let m := candidate ctx.problem a s suggest
+        modify fun s => { s with work := s.work + ctx.problem.nodes.size }
+        if ctx.problem.holds m then return .done (.sat m)
+      if ctx.linear then
+        if let some (t, x) := fractional a s then
+          guess t (.num (.atMost x.floor))
+          return ← loop limit restarts nextRestart
+      if let some t := violated ctx s then
+        guess t (.bool s.phase[t]!)
+        return ← loop limit restarts nextRestart
     if let some (t, d) := wrongProduct ctx s then
       guess t d
       return ← loop limit restarts nextRestart
@@ -797,7 +996,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
       match mismatch ctx s with
       | none =>
         if ← follow then loop limit restarts nextRestart
-        else return .unknown "a cell that cannot be split"
+        else return .done (.unknown "a cell that cannot be split")
       | some (t, d) =>
         guess t d
         loop limit restarts nextRestart
@@ -807,82 +1006,141 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
       guess t (.num (if I.hi == some v then .atLeast v else .atMost v))
       loop limit restarts nextRestart
 
-/-- Search for a model or a refutation, for which it also returns the steps. The covers
-hold in every model, and the nodes from `added` on are not in the original problem. -/
-def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
-    Result × Array Step :=
-  let sorts := p.sorts
-  let n := p.nodes.size
-  let root := initial p
-  let bools := (Array.range added).filter fun t => sorts.getD t none == some .bool
-  let linears := p.linears
-  let equations := Equations.ofProblem p sorts
-  let arithmetic := Arithmetic.ofProblem p sorts linears equations.numbers
-  let context : Context := {
-    problem := p, sorts, arithmetic, equations, linears, added
-    comparisons := covers.filterMap fun
-      | [(i, _), (j, _), (k, _)] => some (i, j, k)
-      | _ => none
-    linear := n.all fun i _ => !(p.nodes[i].op == .mul && linears[i]! == .term i)
+/-! ## Rounds -/
+
+/-- What to know about a graph before searching in it. -/
+def Context.ofGraph (p : Problem) (g : Graph) (comparisons : Array (Nat × Nat × Nat))
+    (grows : Bool) : Context :=
+  let problem := { p with nodes := g.nodes }
+  let n := g.nodes.size
+  let equations := Equations.ofGraph g
+  { graph := g, problem, sorts := g.sorts, linears := g.linears, equations, comparisons
+    added := p.nodes.size
+    arithmetic := Arithmetic.ofGraph g problem equations.numbers
+    linear := n.all fun i _ => g.isOpen i || !(g.nodes[i]!.op == .mul && g.linears[i]! == .term i)
     users := Nat.fold n (init := Array.replicate n #[]) fun i _ users =>
-      p.nodes[i].args.eraseDups.foldl (fun users a => users.modify a (·.push i)) users
+      if g.isOpen i then users
+      else g.nodes[i]!.args.eraseDups.foldl (fun users a => users.modify a (·.push i)) users
     numbers := (Array.range n).filter fun t =>
-      p.nodes[t]!.op matches .const _ _ && sorts.getD t none == some .int
-    greatest := 2 ^ 64 * p.nodes.foldl (init := 1) fun n node =>
+      g.nodes[t]!.op matches .const _ _ && g.sorts[t]! == some .int
+    greatest := 2 ^ 64 * g.nodes.foldl (init := 1) fun n node =>
       match node.op with
       | .int k | .div k | .mod k => max n k.natAbs
-      | _ => n }
-  let start : Search := {
-    doms := root.doms, root := root.doms
-    last := Array.replicate n 0
-    covers := covers.map (·.toArray)
-    watches := Nat.fold covers.size (init := Array.replicate n #[]) fun j _ watches =>
-      match covers[j] with
-      | (t, d) :: (u, e) :: _ => (watches.modify t (·.push (j, d))).modify u (·.push (j, e))
-      | _ => watches
-    -- Every cover is looked at once.
-    terms := Array.range n
-    nodes := Array.range n
-    waiting := Array.replicate n true
-    changes := Array.replicate n 0
-    heap := bools.foldr (fun t h => h.insert t) (Heap.ofSize n)
-    phase := Array.replicate n false
-    classes := if equations.enabled then .ofSize n else {}
-    bounds := (arithmetic.bounds.size + arithmetic.bounded.size).fold
-      (init := .ofArithmetic arithmetic) fun k _ s => s.visit arithmetic root.doms k 0 }
-  if root.empty then (.unsat, #[])
-  else
-    let run : SearchM Result := do
-      for j in [0:covers.size] do
-        if let [(t, d)] := covers[j]! then
-          if ← assign t d (some (.cover j)) then record (.cover j)
-      loop limit 1 100
-    let (result, s) := (run.run context).run start
-    (result, s.steps)
+      | _ => n
+    justify := g.nodes.any (·.op matches .forall ..)
+    grows := grows && (equations.enabled || g.nodes.any (·.op matches .forall ..)) }
 
-/-- Search with the terms and axioms of an extension, and check a refutation. -/
-def attempt (p : Problem) (e : Extension) (limit : Nat) : Result :=
-  let q := extend p e.nodes
-  if q.wellFormed then
-    let covers := axioms q e.index
-    let (result, steps) := search q p.nodes.size covers limit
+/-- Make room for the nodes from `start` on, at level `0`. -/
+def Search.enlarge (s : Search) (ctx : Context) (start : Nat) : Search :=
+  let g := ctx.graph
+  let n := g.nodes.size
+  let new := Array.range' start (n - start)
+  let doms := if start == 0 then (initial ctx.problem).doms
+    else s.root ++ new.map fun i => domOfSort g.sorts[i]!
+  let grow {α : Type} (a : Array α) (x : α) : Array α := a ++ Array.replicate (n - start) x
+  let heap : Heap := { s.heap with
+    score := ⟨grow s.heap.score.data 0⟩, place := grow s.heap.place 0 }
+  let splits := if ctx.justify then #[]
+    else new.filter fun t => t < ctx.added && g.sorts[t]! == some .bool
+  { s with
+    doms, root := doms, trail := #[], last := Array.replicate n 0
+    watches := grow s.watches #[]
+    -- Every node is looked at once.
+    terms := new, nodes := new.filter (!g.isOpen ·)
+    waiting := (Array.range n).map fun i => g.isOpen i || start ≤ i
+    changes := Array.replicate n 0, changed := #[]
+    heap := splits.foldr (fun t h => h.insert t) heap
+    phase := grow s.phase false
+    classes := if ctx.equations.enabled then .ofSize n else {}
+    relevant := Array.replicate n false, marks := #[]
+    bounds := (ctx.arithmetic.bounds.size + ctx.arithmetic.bounded.size).fold
+      (init := .ofArithmetic ctx.arithmetic) fun k _ b => b.visit ctx.arithmetic doms k 0 }
+
+/-- Add what was asked for. Returns the covers for it. -/
+def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := do
+  let mut covers := #[]
+  let add (i : Instance) (witness : Bool) : GraphM Cover := do
+    modify fun g => { g with
+      instances := g.instances.alter i.quantifier fun is =>
+        some ((is.getD #[]).push { terms := i.terms, result := i.result, witness }) }
+    return [(i.quantifier, .bool witness), (i.result, .bool !witness)]
+  for r in requests do
+    match r with
+    | .instance m =>
+      modify ({ · with current := m.generation + 1 })
+      let sorts := ((← get).variables m.quantifier).1.map (·.2)
+      let terms ← (m.terms.zip sorts).mapM fun (t, s) => match t with
+        | some t => pure t
+        | none => Graph.anyOf s
+      let i ← Graph.instantiate m.quantifier terms
+      let c ← add i false
+      covers := covers.push (c, .instance i)
+    | .refute q =>
+      let generation := (← get).generation[q]!
+      modify ({ · with current := generation })
+      for i in (← Graph.refute q) do
+        let c ← add i true
+        covers := covers.push (c, .instance i)
+    | .equation a b =>
+      let i ← Graph.add ⟨.eq, [a, b]⟩
+      modify fun g => { g with shared := g.shared.insert i }
+  return covers
+
+/-- Search in larger and larger graphs. The nodes from `start` on and the covers `new` have
+not been looked at. With `rich`, there are terms for axioms, and other terms are added. -/
+partial def rounds (p : Problem) (rich : Bool) (limit : Nat) (g : Graph) (start : Nat)
+    (new : Array (Cover × Axiom)) (comparisons : Array (Nat × Nat × Nat)) (s : Search) :
+    Result × Graph × Array Step :=
+  let g := if rich then ((Graph.addTerms start).run g).2 else g
+  let g := (Array.range' start (g.nodes.size - start)).foldl (init := g) fun g i =>
+    if g.nodes[i]!.op matches .forall .. && !g.isOpen i && !g.patterns.contains i then
+      { g with patterns := g.patterns.insert i (g.choosePatterns i) }
+    else g
+  let axioms := g.axioms { p with nodes := g.nodes } start
+  let comparisons := comparisons ++ axioms.filterMap fun
+    | ([(i, _), (j, _), (k, _)], _) => some (i, j, k)
+    | _ => none
+  let ctx := Context.ofGraph p g comparisons rich
+  let s := s.enlarge ctx start
+  let run : SearchM Outcome := do
+    for (c, a) in new ++ axioms do addAxiom c a
+    let conflicts := (← get).conflicts
+    let outcome ← loop limit 1 (conflicts + 100)
+    backtrack 0
+    return outcome
+  match (run.run ctx).run s with
+  | (.done r, s) => (r, g, s.steps)
+  | (.grow requests, s) =>
+    let start := g.nodes.size
+    let (new, g) := (addRequests requests).run g
+    rounds p rich limit g start new comparisons { s with work := s.work + g.nodes.size }
+
+/-- Search for a model or a refutation, and check a refutation. -/
+def attempt (p : Problem) (rich : Bool) (limit : Nat) : Result :=
+  if (initial p).empty then .unknown "an assertion that is not Boolean"
+  else
+    let (result, g, steps) := rounds p rich limit (Graph.ofProblem p) 0 #[] #[] {
+      doms := #[], root := #[], last := #[], watches := #[], waiting := #[], changes := #[]
+      heap := .ofSize 0, phase := #[], bounds := default, classes := {}, relevant := #[] }
     match result with
-    | .unsat => if check q covers steps then .unsat else .unknown "the refutation was rejected"
+    | .unsat =>
+      let q := p.extend (g.nodes.extract p.nodes.size)
+      if q.wellFormed && check q g.index steps then .unsat
+      else .unknown "the refutation was rejected"
     | result => result
-  else .unknown "the added terms are not well-formed"
 
 /-- The limit for the first attempt, for each node. -/
 def firstLimit : Nat := 30
 
-/-- Try without added terms first. That is enough for many problems, and in a large one
-the terms can cost more than the search. -/
+/-- Try without added terms first, unless there are quantifiers. That is enough for many
+problems, and in a large one the terms can cost more than the search. -/
 def engine : Engine where
   name := "cover"
   first := 400000
   run p limits :=
-    let first := min limits.steps (firstLimit * p.nodes.size)
-    match attempt p { size := p.nodes.size, index := {} } first with
-    | .unknown _ => attempt p (extension p) limits.steps
-    | result => result
+    if p.nodes.any (·.op matches .forall ..) then attempt p true limits.steps
+    else match attempt p false (min limits.steps (firstLimit * p.nodes.size)) with
+      | .unknown _ => attempt p true limits.steps
+      | result => result
 
 end Eremos.Cover

@@ -1,12 +1,15 @@
 import Eremos.Cover.Axioms
-import EremosProofs.Cover.Check
+import EremosProofs.Bridge
+import EremosProofs.Linear
 import EremosProofs.Polynomial
+import EremosProofs.Quantifier
+import EremosProofs.Rules
 
 /-!
 # New terms change nothing, and the axioms hold
 
 * `true_extend`: a model of a problem is a model of the problem with more nodes.
-* `axioms_sound`: every axiom holds in every model.
+* `Axiom.covers_sound`: every axiom holds in every model.
 -/
 
 namespace Eremos.Cover
@@ -25,21 +28,24 @@ theorem foldl_push_prefix {α : Type u} {β : Type v} (f : Array α → β → �
     simp [Array.getD_eq_getD_getElem?, Array.getElem?_push, Nat.ne_of_lt hi]
 
 theorem den_extend (p : Problem) (nodes : Array Node) (M : SmtModel) {i : Nat}
-    (hi : i < p.nodes.size) : (extend p nodes).den M i = p.den M i := by
+    (hi : i < p.nodes.size) : (p.extend nodes).den M i = p.den M i := by
   rw [← p.size_fold Op.toSmt] at hi
-  unfold Problem.den Problem.term Problem.terms Problem.fold extend
+  unfold Problem.den Problem.term Problem.terms Problem.fold Problem.extend
   rw [Array.foldl_append, ← Array.foldl_toList (xs := nodes)]
   refine congrArg _ ((foldl_push_prefix (fun done (n : Node) =>
     n.op.toSmt (n.args.map fun a => done.getD a default)) _ _ default hi).trans rfl)
 
 theorem true_extend {p : Problem} (hp : p.wellFormed = true) (nodes : Array Node) {M : SmtModel}
-    (h : p.True M) : (extend p nodes).True M := by
+    (h : p.True M) : (p.extend nodes).True M := by
   intro a ha
   obtain ⟨hi, _⟩ := Problem.sortOf_node (Problem.sortOf_assert hp ha)
   rw [den_extend p nodes M hi]
   exact h a ha
 
 /-! ## Axioms -/
+
+/-- Some term has a value in its domain. -/
+def Holds (c : Cover) (v : Nat → SmtValue) : Prop := ∃ l ∈ c, v l.1 ∈ l.2
 
 section
 
@@ -87,13 +93,13 @@ theorem eq_of_polynomial {a b : Nat} (ha : p.sortOf a = some .int) (hb : p.sortO
   rw [hx, hy, hxy]
 
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
-    ∀ c ∈ axiomsOf p p.sorts p.linears (p.sums p.linears) p.polynomials index i p.nodes[i],
+    ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
   have hspec := p.spec hp hM hi
   generalize p.nodes[i] = n at hspec
   have hbool : ∀ {i : Nat} {b c : Bool}, p.den M i = .Boolean b →
       (p.den M i ∈ Dom.bool c ↔ b = c) := fun h => h ▸ Dom.mem_bool
-  unfold axiomsOf
+  unfold axiomsOf Problem.tables
   dsimp only
   split
   · next a b =>
@@ -178,22 +184,22 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     · simp
   · simp
 
-theorem axioms_sound {index : Index} : ∀ c ∈ axioms p index, Holds c (p.den M) := by
-  have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size),
-      ∀ c ∈ (Nat.fold n (init := (#[] : Array Cover)) fun i h covers =>
-        covers ++ (axiomsOf p p.sorts p.linears (p.sums p.linears) p.polynomials index i
-          (p.nodes[i]'(Nat.lt_of_lt_of_le h hn))).toArray),
-      Holds c (p.den M) := by
-    intro n
-    induction n with
-    | zero => simp
-    | succ n ih =>
-      intro hn c hc
-      rw [Nat.fold_succ, Array.mem_append] at hc
-      rcases hc with hc | hc
-      · exact ih (by omega) c hc
-      · exact axiomsOf_sound hp hM (i := n) (by omega) c (by simpa using hc)
-  exact key _ le_rfl
+theorem Axiom.covers_sound {index : Index} (a : Axiom) :
+    ∀ c ∈ a.covers p p.tables index, Holds c (p.den M) := by
+  cases a with
+  | node i =>
+    simp only [Axiom.covers]
+    split
+    · next n hn =>
+      obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 hn
+      exact axiomsOf_sound hp hM hi
+    · simp
+  | «instance» i =>
+    intro c hc
+    simp only [Axiom.covers, List.mem_map] at hc
+    obtain ⟨c, hc, rfl⟩ := hc
+    obtain ⟨l, hl, hval⟩ := i.covers_sound hp hM c hc
+    exact ⟨(l.1, .bool l.2), List.mem_map_of_mem hl, by rw [hval]; exact Dom.mem_bool.2 rfl⟩
 
 end
 

@@ -68,7 +68,7 @@ def Link.pair (p : Problem) (sorts : Array (Option Srt)) (get : Nat → Dom) (c 
       sorts.getD a none = sorts.getD b none then some (a, b) else none
   | .congruence a b => match p.nodes[a]?, p.nodes[b]? with
     | some m, some n =>
-      if m.op = n.op ∧ m.args.length = n.args.length ∧
+      if m.op = n.op ∧ m.op.binds = none ∧ m.args.length = n.args.length ∧
         (m.args.zip n.args).all fun (x, y) => c.same x y then some (a, b) else none
     | _, _ => none
 
