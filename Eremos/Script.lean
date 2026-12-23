@@ -45,9 +45,12 @@ def errorLine (message : String) : String := s!"(error {quoteString message})"
 def showSort : Srt → String
   | .bool => "Bool"
   | .int => "Int"
+  | .word w => s!"(_ BitVec {w})"
 
 def showVal : Val → String
   | .bool b => toString b
+  | .word w x => "#b" ++ String.ofList ((List.range w).reverse.map fun k =>
+    if x.getLsbD k then '1' else '0')
   | .int n => if n < 0 then s!"(- {n.natAbs})" else toString n
 
 /-- The values of the declared constants. -/

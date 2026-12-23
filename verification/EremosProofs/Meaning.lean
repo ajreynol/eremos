@@ -16,6 +16,22 @@ open Smtm SmtEval
 def Srt.toSmt : Srt → SmtType
   | .bool => .Bool
   | .int => .Int
+  | .word w => .BitVec w
+
+def WordUnary.toSmt : WordUnary → SmtTerm → SmtTerm
+  | .not => .bvnot
+  | .neg => .bvneg
+
+def WordBinary.toSmt : WordBinary → SmtTerm → SmtTerm → SmtTerm
+  | .and => .bvand
+  | .or => .bvor
+  | .xor => .bvxor
+  | .add => .bvadd
+  | .mul => .bvmul
+  | .udiv => .bvudiv
+  | .urem => .bvurem
+  | .shl => .bvshl
+  | .lshr => .bvlshr
 
 /-- The Logos term for an operator applied to terms. A wrong number of arguments,
 which a well-formed problem does not have, gives a term with no value. -/
@@ -33,6 +49,16 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .le, [a, b] => .leq a b
   | .div k, [a] => .div a (.Numeral k)
   | .mod k, [a] => .mod a (.Numeral k)
+  | .word w n, [] => .Binary w n
+  | .wordUnary f _, [a] => f.toSmt a
+  | .wordBinary f _, [a, b] => f.toSmt a b
+  | .wordLt, [a, b] => .bvult a b
+  | .concat _, [a, b] => .concat a b
+  | .extract h l, [a] => .extract (.Numeral h) (.Numeral l) a
+  | .zeroExtend k, [a] => .zero_extend (.Numeral k) a
+  | .signExtend _ k, [a] => .sign_extend (.Numeral k) a
+  | .wordToInt, [a] => .ubv_to_int a
+  | .intToWord w, [a] => .int_to_bv (.Numeral w) a
   | _, _ => .None
 
 /-- The Logos term for every node. -/

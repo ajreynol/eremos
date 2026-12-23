@@ -11,7 +11,7 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end, on a small language and at low strength.** It
-reads SMT-LIB files with Booleans and integers, and gives up on many problems that
+reads SMT-LIB files with Booleans, integers and bit-vectors, and gives up on many problems that
 other solvers find easy. The [plan](docs/plan.md) describes what comes next.
 
 ```console
@@ -39,13 +39,12 @@ theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt t
 
 ## Scope
 
-**Today:** constants of sort `Bool` and `Int`, the Boolean operators, integer
-arithmetic including multiplication, `div` and `mod` by a literal other than `0`,
-`let`, `define-fun`, and incremental commands such as `push` and
-`check-sat-assuming`.
+**Today:** constants of sort `Bool`, `Int` and `(_ BitVec w)`, the Boolean operators,
+the operators on bit-vectors, integer arithmetic including multiplication, `div` and
+`mod` by a literal other than `0`, `let`, `define-fun`, and incremental commands such as
+`push` and `check-sat-assuming`.
 
-**Next:** uninterpreted functions, reals, bit-vectors, arrays, datatypes and
-quantifiers. **Strings, sequences and regular expressions are out of scope to
+**Next:** uninterpreted functions, reals, arrays, datatypes and quantifiers. **Strings, sequences and regular expressions are out of scope to
 start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on
@@ -74,7 +73,7 @@ An answer is as good as:
   [compared with another solver](docs/maintenance.md#testing-the-reader) on random
   scripts.
 - **The meaning of a problem**, [`Problem.toSmt`](verification/EremosProofs/Meaning.lean),
-  which translates it to a Logos term in about 40 lines.
+  which translates it to a Logos term in about 70 lines.
 - **Lean's kernel**, which checks the proofs. They use only Lean's three standard
   axioms.
 - **Logos's semantics**, which says what the theorems mean. It differs from the

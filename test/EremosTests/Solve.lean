@@ -58,6 +58,26 @@ def bool (b : Bool) : Node := ⟨.bool b, []⟩
 #guard isUnsat [x, ⟨.div 3, [0]⟩, ⟨.mod 3, [0]⟩, int 3, ⟨.mul, [3, 1]⟩, ⟨.add, [4, 2]⟩,
   ⟨.eq, [0, 5]⟩, ⟨.not, [6]⟩] [7]
 #guard isSat [x, ⟨.mod 3, [0]⟩, int 2, ⟨.eq, [1, 2]⟩] [3]
+
+/-! Bit-vectors. No case can be found by trying all values. -/
+
+def u : Node := ⟨.const "u" (.word 64), []⟩
+def word (n : Nat) : Node := ⟨.word 64 n, []⟩
+
+-- u + 1 = 0 has only the solution 2 ^ 64 - 1.
+#guard isSat [u, word 1, ⟨.wordBinary .add 64, [0, 1]⟩, word 0, ⟨.eq, [2, 3]⟩] [4]
+#guard isUnsat [u, word 1, ⟨.wordBinary .add 64, [0, 1]⟩, word 0, ⟨.eq, [2, 3]⟩,
+  ⟨.wordLt, [0, 1]⟩] [4, 5]
+-- 3 * u = 1 has a solution, and 2 * u = 1 has none.
+#guard isSat [u, word 3, ⟨.wordBinary .mul 64, [1, 0]⟩, word 1, ⟨.eq, [2, 3]⟩] [4]
+#guard isUnsat [u, word 2, ⟨.wordBinary .mul 64, [1, 0]⟩, word 1, ⟨.eq, [2, 3]⟩] [4]
+-- (u & 1) > 1 is false for all values.
+#guard isUnsat [u, word 1, ⟨.wordBinary .and 64, [0, 1]⟩, ⟨.wordLt, [1, 2]⟩] [3]
+-- The low half of u is 5 and the high half is 7.
+#guard isSat [u, ⟨.extract 31 0, [0]⟩, ⟨.word 32 5, []⟩, ⟨.eq, [1, 2]⟩, ⟨.extract 63 32, [0]⟩,
+  ⟨.word 32 7, []⟩, ⟨.eq, [4, 5]⟩] [3, 6]
+-- Arguments of different widths.
+#guard isUnknown [u, ⟨.word 32 1, []⟩, ⟨.wordLt, [0, 1]⟩] [2]
 #guard isUnsat [x, ⟨.mod 3, [0]⟩, int 3, ⟨.eq, [1, 2]⟩] [3]
 
 -- Constants of different sorts are different, even with one name.

@@ -56,9 +56,17 @@ theorem exists_model (f : native_String → SmtType → SmtValue)
 def Val.toSmt : Val → SmtValue
   | .bool b => .Boolean b
   | .int n => .Numeral n
+  | .word w x => wordValue w x.toNat
 
 theorem Val.isValueOf (v : Val) : IsValueOf v.srt.toSmt v.toSmt := by
-  cases v <;> simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical]
+  cases v with
+  | word w x =>
+    refine ⟨typeof_wordValue x.isLt, ?_⟩
+    have := Nat.mod_eq_of_lt x.isLt
+    simp only [toSmt, __smtx_value_canonical, native_ite, native_zleq, native_zeq, native_mod_total,
+      pow2_natCast, ← Int.natCast_mod, this]
+    simp
+  | _ => simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical]
 
 theorem Srt.toSmt_inj {s t : Srt} (h : s.toSmt = t.toSmt) : s = t := by
   cases s <;> cases t <;> simp_all [toSmt]

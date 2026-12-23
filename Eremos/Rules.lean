@@ -1,5 +1,5 @@
 import Eremos.Dom
-import Eremos.Problem
+import Eremos.WordRules
 
 /-!
 # What an operator implies
@@ -14,9 +14,6 @@ that then says less makes it lose an answer, though never give a wrong one.
 -/
 
 namespace Eremos
-
-/-- The facts if the condition holds, and none otherwise. -/
-@[inline] def given (c : Bool) (facts : List α) : List α := if c then facts else []
 
 /-- What an operator on Booleans and integers implies, in terms of intervals. -/
 def impliedNum (get : Nat → Itv) (i : Nat) : Op → List Nat → List (Nat × Itv)
@@ -55,10 +52,16 @@ def impliedNum (get : Nat → Itv) (i : Nat) : Op → List Nat → List (Nat × 
       match (get a).point? with
       | some n => [(i, .point (n % k))]
       | none => [])
+  | .wordLt, [a, b] =>
+    let (r, x, y) := (get i, get a, get b)
+    given r.isTrue [(a, ⟨none, y.hi.map (· - 1)⟩), (b, ⟨x.lo.map (· + 1), none⟩)] ++
+      given r.isFalse [(a, ⟨y.lo, none⟩), (b, ⟨none, x.hi⟩)] ++
+      given (y.sub x).isTrue [(i, .point 1)] ++ given (y.sub x).isFalse [(i, .point 0)]
+  | .wordToInt, [a] => [(i, get a), (a, get i)]
   | _, _ => []
 
-/-- What the node with index `i` implies about itself and its arguments. -/
-def implied (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
+/-- What the operator of node `i` implies about it and its arguments. -/
+def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
   match n.op, n.args with
   -- Operators on any sort use domains, and not intervals.
   | .eq, [a, b] =>
@@ -74,6 +77,12 @@ def implied (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
     given t.isTrue [(i, x), (a, r)] ++ given t.isFalse [(i, y), (b, r)] ++
       given (r.meet x).isEmpty [(c, .bool false)] ++
       given (r.meet y).isEmpty [(c, .bool true)] ++ [(i, x.join y)]
-  | op, args => (impliedNum (fun j => (get j).itv) i op args).map fun (j, I) => (j, .num I)
+  | op, args =>
+    (impliedNum (fun j => (get j).itv) i op args).map (fun (j, I) => (j, .num I)) ++
+      impliedWord get i op args
+
+/-- What the node with index `i` implies about itself and its arguments. -/
+def implied (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
+  impliedByOp get i n ++ given ((get i).bits.zeros != 0) [(i, (get i).reduce)]
 
 end Eremos

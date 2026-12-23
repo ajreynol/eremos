@@ -63,12 +63,14 @@ where
 /-! ## Terms -/
 
 /-- How a term is read. Arguments come before the operator, from left to right. Here
-`p` and `q` are Boolean constants, `x` and `y` are integer constants, and `f` is
-defined with a parameter `a`, as `(+ a x)`. -/
+`p` and `q` are Boolean constants, `x` and `y` are integer constants, `u` and `v` are
+bit-vectors of width 4, and `f` is defined with a parameter `a`, as `(+ a x)`. -/
 def read (text : String) : Except String (List Node) :=
   let action : ReadM Nat := do
     for (s, srt) in [("p", "Bool"), ("q", "Bool"), ("x", "Int"), ("y", "Int")] do
       Reader.declare s (.symbol srt)
+    for (s, w) in [("u", 4), ("v", 4)] do
+      Reader.declare s (.list [.reserved "_", .symbol "BitVec", .numeral w])
     Reader.define "f" [.list [.symbol "a", .symbol "Int"]] (.symbol "Int")
       (.list [.symbol "+", .symbol "a", .symbol "x"])
     match sexps text with
@@ -92,6 +94,8 @@ def q : Node := ⟨.const "q" .bool, []⟩
 def x : Node := ⟨.const "x" .int, []⟩
 def y : Node := ⟨.const "y" .int, []⟩
 def int (n : Int) : Node := ⟨.int n, []⟩
+def u : Node := ⟨.const "u" (.word 4), []⟩
+def v : Node := ⟨.const "v" (.word 4), []⟩
 
 #guard reads "true" [⟨.bool true, []⟩]
 #guard reads "7" [int 7]
@@ -112,6 +116,24 @@ def int (n : Int) : Node := ⟨.int n, []⟩
 #guard reads "((_ divisible 3) x)" [x, ⟨.mod 3, [0]⟩, int 0, ⟨.eq, [1, 2]⟩]
 #guard reads "(f y)" [y, x, ⟨.add, [0, 1]⟩]
 #guard reads "(! p :note (a b) :flag)" [p]
+
+#guard reads "#b0101" [⟨.word 4 5, []⟩]
+#guard reads "#xaF" [⟨.word 8 175, []⟩]
+#guard reads "(_ bv5 4)" [⟨.word 4 5, []⟩]
+#guard reads "(bvadd u v)" [u, v, ⟨.wordBinary .add 4, [0, 1]⟩]
+#guard reads "(bvsub u v)" [u, v, ⟨.wordUnary .neg 4, [1]⟩, ⟨.wordBinary .add 4, [0, 2]⟩]
+#guard reads "(bvult u v)" [u, v, ⟨.wordLt, [0, 1]⟩]
+#guard reads "(bvule u v)" [u, v, ⟨.wordLt, [1, 0]⟩, ⟨.not, [2]⟩]
+#guard reads "(concat u v)" [u, v, ⟨.concat 4, [0, 1]⟩]
+#guard reads "((_ extract 2 1) u)" [u, ⟨.extract 2 1, [0]⟩]
+#guard reads "((_ zero_extend 3) u)" [u, ⟨.zeroExtend 3, [0]⟩]
+#guard reads "((_ sign_extend 3) u)" [u, ⟨.signExtend 4 3, [0]⟩]
+#guard reads "((_ repeat 1) u)" [u]
+#guard reads "((_ rotate_left 1) u)" [u, ⟨.extract 2 0, [0]⟩, ⟨.extract 3 3, [0]⟩,
+  ⟨.concat 1, [1, 2]⟩]
+#guard reads "((_ rotate_right 4) u)" [u]
+#guard reads "(ubv_to_int u)" [u, ⟨.wordToInt, [0]⟩]
+#guard reads "((_ int_to_bv 4) x)" [x, ⟨.intToWord 4, [0]⟩]
 
 -- `let` binds in parallel, hides outer names, and shares.
 #guard reads "(let ((x y) (y x)) (<= x y))" [y, x, ⟨.le, [0, 1]⟩]
@@ -143,6 +165,16 @@ def int (n : Int) : Node := ⟨.int n, []⟩
 #guard isMalformed "(! p :named p)"
 #guard isMalformed "((_ divisible 0) x)"
 
+#guard isMalformed "(bvadd u x)"
+#guard isMalformed "(bvult u #b01)"
+#guard isMalformed "((_ extract 4 0) u)"
+#guard isMalformed "((_ extract 1 2) u)"
+#guard isMalformed "((_ repeat 0) u)"
+#guard isMalformed "(_ bv16 4)"
+#guard isMalformed "(_ bv0 0)"
+#guard isUnsupported "(_ bv0 99999999999)"
+#guard isUnsupported "((_ zero_extend 99999999999) u)"
+
 #guard isUnsupported "z"
 #guard isUnsupported "(g x)"
 #guard isUnsupported "(div x 0)"
@@ -150,10 +182,7 @@ def int (n : Int) : Node := ⟨.int n, []⟩
 #guard isUnsupported "(div x y)"
 #guard isUnsupported "1.5"
 #guard isUnsupported "\"s\""
-#guard isUnsupported "#b01"
 #guard isUnsupported "(forall ((z Int)) p)"
 #guard isUnsupported "(/ x 2)"
-#guard isUnsupported "((_ extract 1 0) x)"
-#guard isUnsupported "(_ bv1 8)"
 
 end EremosTests.Reader

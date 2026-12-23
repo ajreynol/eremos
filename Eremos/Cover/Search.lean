@@ -20,14 +20,14 @@ Nothing in this file is proven. Its steps are checked, and so is its model.
 
 namespace Eremos.Cover
 
-/-- One fact that shrank a term's domain. -/
+/-- One change of a term's domain. -/
 structure Entry where
   term : Nat
   /-- The domain before. -/
   old : Dom
   /-- The previous entry for the term plus one, or `0`. -/
   previous : Nat
-  /-- Why the fact holds, or `none` if it was a guess. -/
+  /-- Why it was changed, or `none` if it was a guess. -/
   reason : Option Reason
   level : Nat
 deriving Inhabited
@@ -43,8 +43,10 @@ structure Context where
   sorts : Array (Option Srt)
   /-- The nodes that each node is an argument of. -/
   users : Array (Array Nat)
-  /-- The constants with numeric domains that are not Booleans. -/
+  /-- The constants that are integers. -/
   numbers : Array Nat
+  /-- The constants that are bit-vectors, with their widths. -/
+  words : Array (Nat × Nat)
   /-- Bounds further from `0` than this are ignored. Otherwise `x * x < x` would make
   them grow without end. -/
   greatest : Nat
@@ -121,30 +123,47 @@ entry `e`. -/
 def explainNode (n : Node) (i t : Nat) (target : Dom) (e : Nat) (s : Search) :
     List (Nat × Dom) := Id.run do
   let terms := (i :: n.args).eraseDups
-  let mut facts : List (Nat × Dom) := []
+  let mut facts : List (Nat × Nat × Dom) := []
   for u in terms do
-    let (d, _) := before s u e
+    let (d, last) := before s u e
     for fact in d.facts do
-      unless (s.root.getD u .any).subset fact do facts := (u, fact) :: facts
+      unless (s.root.getD u .any).subset fact do
+        facts := (established s fact last, u, fact) :: facts
+  let root := terms.map fun u => (u, s.root.getD u .any)
   let suffice (facts : List (Nat × Dom)) : Bool :=
-    let get (u : Nat) : Dom :=
-      facts.foldl (fun d (v, fact) => if v == u then d.meet fact else d) (s.root.getD u .any)
+    let doms := root.map fun (u, d) =>
+      (u, facts.foldl (fun d (v, fact) => if v == u then d.meet fact else d) d)
+    let get (u : Nat) : Dom := (doms.lookup u).getD .any
     let d := (implied get i n).foldl (fun d (v, fact) => if v == t then d.meet fact else d) (get t)
     d.isEmpty || d.subset target
-  -- Leave out facts one at a time, the latest first. Weaken those that are needed, so
-  -- that what is learned from them says more.
-  let time (l : Nat × Dom) : Nat := established s l.2 (before s l.1 e).2
+  -- Leave out facts, the latest first. Among facts of one entry, leave out those that are
+  -- not of the kind that is to be explained: bounds for bits, and bits for bounds.
+  let bitwise := target.bits != {}
+  let early (a b : Nat × Nat × Dom) : Bool :=
+    a.1 > b.1 || a.1 == b.1 && (bitwise == (a.2.2.bits == {}) || bitwise != (b.2.2.bits == {}))
   let mut kept : List (Nat × Dom) := []
-  let mut rest := (facts.map fun l => (time l, l)).mergeSort (fun a b => a.1 ≥ b.1) |>.map (·.2)
+  let mut rest := needed suffice [] ((facts.mergeSort early).map (·.2)) facts.length
+  -- Weaken those that are needed, so that what is learned from them says more.
   while !rest.isEmpty do
     match rest with
     | [] => break
     | l :: ls =>
-      if !suffice (kept ++ ls) then
-        kept := (l.1, weaken l.2 fun d => suffice ((l.1, d) :: kept ++ ls)) :: kept
+      kept := (l.1, weaken l.2 fun d => suffice ((l.1, d) :: kept ++ ls)) :: kept
       rest := ls
   return kept
 where
+  /-- Facts among `l` that suffice together with `others`, none of which can be left
+  out. It halves the list, so that leaving out many facts takes few tries. -/
+  needed (suffice : List (Nat × Dom) → Bool) (others l : List (Nat × Dom)) :
+      Nat → List (Nat × Dom)
+    | 0 => l
+    | n + 1 =>
+      if suffice others then []
+      else if l.length ≤ 1 then l
+      else
+        let (a, b) := l.splitAt (l.length / 2)
+        let a := needed suffice (others ++ b) a n
+        a ++ needed suffice (others ++ a) b n
   /-- The weakest version of a fact that is still good enough, found by doubling the
   distance and then halving it. -/
   weaken (fact : Dom) (good : Dom → Bool) : Dom := Id.run do
@@ -176,8 +195,21 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
 /-! ## Shrinking domains -/
 
 /-- A term that keeps changing between two splits is no longer followed after this
-many changes, so that `x < y ∧ y < x` does not run forever. -/
-def maxChanges : Nat := 30
+many changes, so that `x < y ∧ y < x` does not run forever. The next split follows it
+again. -/
+def maxChanges : Option Srt → Nat
+  | some (.word w) => 30 + w
+  | _ => 30
+
+/-- Look at everything that depends on a term's domain. -/
+def notify (ctx : Context) (s : Search) (t : Nat) : Search := Id.run do
+  let mut s := { s with terms := s.terms.push t }
+  unless s.waiting[t]! do
+    s := { s with nodes := s.nodes.push t, waiting := s.waiting.set! t true }
+  for u in ctx.users[t]! do
+    unless s.waiting[u]! do
+      s := { s with nodes := s.nodes.push u, waiting := s.waiting.set! u true }
+  return s
 
 /-- Restrict a term to a domain. Returns whether that changed anything. -/
 def assign (t : Nat) (d : Dom) (reason : Option Reason) : SearchM Bool := do
@@ -191,36 +223,25 @@ def assign (t : Nat) (d : Dom) (reason : Option Reason) : SearchM Bool := do
       | none => pure []
     modify fun s => { s with conflict := some { facts, hint := reason } }
     return true
-  let new := old.clip (← read).greatest new
+  let ctx ← read
+  let sort := ctx.sorts.getD t none
+  let new := if sort == some .int then old.clip ctx.greatest new else new
   if new == old then return false
   let lvl := s.levels.size
   modify fun s => Id.run do
-    let mut s := s
-    let mut before := old
-    for fact in new.facts do
-      unless before.subset fact do
-        let previous := s.last[t]!
-        s := { s with
-          trail := s.trail.push { term := t, old := before, previous, reason, level := lvl }
-          last := s.last.set! t (s.trail.size + 1) }
-        before := before.meet fact
-    s := { s with doms := s.doms.set! t new }
+    let previous := s.last[t]!
+    let mut s := { s with
+      trail := s.trail.push { term := t, old, previous, reason, level := lvl }
+      last := s.last.set! t (s.trail.size + 1)
+      doms := s.doms.set! t new }
     if lvl == 0 then s := { s with root := s.root.set! t new }
     return s
-  let users := (← read).users[t]!
   modify fun s => Id.run do
-    let mut s := s
     let n := s.changes[t]!
+    let mut s := { s with changes := s.changes.set! t (n + 1) }
     if n == 0 then s := { s with changed := s.changed.push t }
-    s := { s with changes := s.changes.set! t (n + 1) }
-    if n > maxChanges then return s
-    s := { s with terms := s.terms.push t }
-    unless s.waiting[t]! do
-      s := { s with nodes := s.nodes.push t, waiting := s.waiting.set! t true }
-    for u in users do
-      unless s.waiting[u]! do
-        s := { s with nodes := s.nodes.push u, waiting := s.waiting.set! u true }
-    return s
+    if n > maxChanges sort then return s
+    return notify ctx s t
   return true
 
 /-- Record a deduction at level `0`, where the checker has to follow. -/
@@ -368,8 +389,9 @@ def learn (conflict : Conflict) : SearchM Bool := do
     let entry := s.trail[i]!
     if fact == .any || entry.level != top then continue
     modify fun s => { s with needed := s.needed.set! i .any }
-    match entry.reason, count with
-    | none, _ | _, 1 => unique := some (entry.term, fact)
+    -- Only the opposite of a single fact is a domain.
+    match entry.reason, count == 1 && fact.facts.length == 1 with
+    | none, _ | _, true => unique := some (entry.term, fact)
     | some r, _ =>
       hints := r :: hints
       count := count - 1
@@ -392,7 +414,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
       let fact := s.needed[i]!
       if fact != .any then
         let entry := s.trail[i]!
-        others := (entry.level, entry.term, fact) :: others
+        others := fact.facts.map (entry.level, entry.term, ·) ++ others
         modify fun s => { s with needed := s.needed.set! i .any }
     others := others.mergeSort fun a b => a.1 ≥ b.1
     let root := (← get).root
@@ -407,11 +429,23 @@ def learn (conflict : Conflict) : SearchM Bool := do
 
 /-! ## Splitting -/
 
+/-- Look again at the terms that were no longer followed. Returns whether there were any. -/
+def follow : SearchM Bool := do
+  let ctx ← read
+  modifyGet fun s => Id.run do
+    let mut s := s
+    let mut found := false
+    for u in s.changed do
+      if s.changes[u]! > maxChanges (ctx.sorts.getD u none) + 1 then
+        s := notify ctx s u
+        found := true
+      s := { s with changes := s.changes.set! u 0 }
+    return (found, { s with changed := #[] })
+
 /-- Split a cell: assume a fact, and return to its opposite if that is refuted. -/
 def guess (t : Nat) (d : Dom) : SearchM Unit := do
-  modify fun s => { s with
-    levels := s.levels.push s.trail.size
-    changes := s.changed.foldl (·.set! · 0) s.changes, changed := #[] }
+  let _ ← follow
+  modify fun s => { s with levels := s.levels.push s.trail.size }
   let _ ← assign t d none
 
 /-- The Boolean term with the highest score that has no value yet. -/
@@ -451,6 +485,9 @@ def candidate (p : Problem) (a : Arithmetic) (s : Search) (suggest : Bool) : Mod
     match p.nodes[i].op with
     | .const x .bool => m.set x (.bool (s.doms.getD i .any).itv.isTrue)
     | .const x .int => m.set x (.int (closest (start i) (s.doms.getD i .any).itv))
+    | .const x (.word w) =>
+      let d := s.doms.getD i .any
+      m.set x (.word w (.ofNat w ((d.bits.leastFrom w (d.itv.lo.getD 0).toNat).getD 0)))
     | _ => m
 
 /-- The most pivots for one cell. -/
@@ -537,7 +574,22 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
         if width > 0 && (best.all fun (_, w) => w.all (width < ·)) then best := some (t, some width)
       | _ => if best.isNone then best := some (t, none)
     match best with
-    | none => return .unknown "a cell that cannot be split"
+    | none =>
+      -- Give a bit of a bit-vector a value: the highest one that is not known, of the
+      -- constant that was in the most conflicts.
+      let mut bit : Option (Nat × Nat) := none
+      for (t, w) in ctx.words do
+        let b := (s.doms.getD t .any).bits
+        let unknown := Bits.diff (Bits.mask w) (b.ones ||| b.zeros)
+        if unknown != 0 && bit.all fun (u, _) => s.heap.score.get! u < s.heap.score.get! t then
+          bit := some (t, 2 ^ unknown.log2)
+      match bit with
+      | none =>
+        if ← follow then loop limit restarts nextRestart
+        else return .unknown "a cell that cannot be split"
+      | some (t, b) =>
+        guess t (.num .top ⟨0, b⟩)
+        loop limit restarts nextRestart
     | some (t, _) =>
       let I := (s.doms.getD t .any).itv
       let v := closest 0 I
@@ -564,6 +616,10 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
       p.nodes[i].args.eraseDups.foldl (fun users a => users.modify a (·.push i)) users
     numbers := (Array.range n).filter fun t =>
       p.nodes[t]!.op matches .const _ _ && sorts.getD t none == some .int
+    words := (Array.range n).filterMap fun t =>
+      match p.nodes[t]!.op with
+      | .const _ (.word w) => some (t, w)
+      | _ => none
     greatest := 2 ^ 64 * p.nodes.foldl (init := 1) fun n node =>
       match node.op with
       | .int k | .div k | .mod k => max n k.natAbs

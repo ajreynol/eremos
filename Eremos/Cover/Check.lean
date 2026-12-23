@@ -61,7 +61,8 @@ def deduce (p : Problem) (linears : Array Linear) (covers : Array Cover) (get : 
 def domOfSort : Option Srt → Dom
   | some .bool => .num ⟨some 0, some 1⟩
   | some .int => .num .top
-  | _ => .any
+  | some (.word w) => .num ⟨some 0, some (2 ^ w - 1 : Nat)⟩ ⟨0, 2 ^ w⟩
+  | none => .any
 
 /-- The cell that every step so far leads to. -/
 structure Root where

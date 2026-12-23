@@ -1,3 +1,4 @@
+import Eremos.Word
 import Std.Data.HashMap
 
 /-!
@@ -27,6 +28,8 @@ namespace Eremos
 inductive Srt where
   | bool
   | int
+  /-- Bit-vectors of the given width. -/
+  | word (width : Nat)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-- A value that can be computed with. A sort may have other values too: only some
@@ -35,17 +38,20 @@ was found, but **"no `Val` works" does not mean "unsatisfiable"**. -/
 inductive Val where
   | bool (b : Bool)
   | int (n : Int)
+  | word (width : Nat) (x : BitVec width)
 deriving DecidableEq, Repr, Inhabited
 
 def Val.srt : Val → Srt
   | bool _ => .bool
   | int _ => .int
+  | word w _ => .word w
 
 /-- The value of a constant that a model does not mention, for sorts where there is
 an obvious one. -/
 def Srt.default : Srt → Option Val
   | .bool => some (.bool false)
   | .int => some (.int 0)
+  | .word w => some (.word w 0)
 
 /-- Values for the constants of a problem. -/
 structure Model where
@@ -80,6 +86,23 @@ inductive Op where
   | div (k : Int)
   /-- The remainder of `div`, which is never negative. -/
   | mod (k : Int)
+  /-- A bit-vector literal, with `n < 2 ^ width`. -/
+  | word (width n : Nat)
+  | wordUnary (f : WordUnary) (width : Nat)
+  | wordBinary (f : WordBinary) (width : Nat)
+  /-- Unsigned comparison: the first is less than the second. -/
+  | wordLt
+  /-- The bits of the first, above those of the second, which has width `low`. -/
+  | concat (low : Nat)
+  /-- The bits from `low` to `high`. -/
+  | extract (high low : Nat)
+  /-- Add `count` zeros above. -/
+  | zeroExtend (count : Nat)
+  /-- Add `count` copies of the highest of `width` bits above it. -/
+  | signExtend (width count : Nat)
+  /-- The number that a bit-vector stands for, without a sign. -/
+  | wordToInt
+  | intToWord (width : Nat)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 def Op.sort : Op → List Srt → Option Srt
@@ -96,6 +119,16 @@ def Op.sort : Op → List Srt → Option Srt
   | .le, [.int, .int] => some .bool
   | .div k, [.int] => if k = 0 then none else some .int
   | .mod k, [.int] => if k = 0 then none else some .int
+  | .word w n, [] => if n < 2 ^ w then some (.word w) else none
+  | .wordUnary _ w, [.word v] => if v = w then some (.word w) else none
+  | .wordBinary _ w, [.word u, .word v] => if u = w ∧ v = w then some (.word w) else none
+  | .wordLt, [.word u, .word v] => if u = v then some .bool else none
+  | .concat w, [.word u, .word v] => if v = w then some (.word (u + v)) else none
+  | .extract h l, [.word w] => if l ≤ h ∧ h < w then some (.word (h + 1 - l)) else none
+  | .zeroExtend k, [.word w] => some (.word (k + w))
+  | .signExtend w k, [.word v] => if v = w then some (.word (k + w)) else none
+  | .wordToInt, [.word _] => some .int
+  | .intToWord w, [.int] => some (.word w)
   | _, _ => none
 
 /-- The value of an application, given the constants and the arguments. `none` means
@@ -114,6 +147,21 @@ def Op.eval (m : Model) : Op → List Val → Option Val
   | .le, [.int x, .int y] => some (.bool (decide (x ≤ y)))
   | .div k, [.int x] => if k = 0 then none else some (.int (x / k))
   | .mod k, [.int x] => if k = 0 then none else some (.int (x % k))
+  | .word w n, [] => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
+  | .wordUnary f w, [.word u x] =>
+    if u = w then some (.word w (.ofNat w (f.apply w x.toNat))) else none
+  | .wordBinary f w, [.word u x, .word v y] =>
+    if u = w ∧ v = w then some (.word w (.ofNat w (f.apply w x.toNat y.toNat))) else none
+  | .wordLt, [.word _ x, .word _ y] => some (.bool (decide (x.toNat < y.toNat)))
+  | .concat w, [.word u x, .word v y] =>
+    if v = w then some (.word (u + w) (.ofNat (u + w) (x.toNat * 2 ^ w + y.toNat))) else none
+  | .extract h l, [.word _ x] =>
+    if l ≤ h then some (.word (h + 1 - l) (.ofNat (h + 1 - l) (x.toNat / 2 ^ l))) else none
+  | .zeroExtend k, [.word w x] => some (.word (k + w) (.ofNat (k + w) x.toNat))
+  | .signExtend w k, [.word v x] =>
+    if v = w then some (.word (k + w) (.ofNat (k + w) (Eremos.signExtend w k x.toNat))) else none
+  | .wordToInt, [.word _ x] => some (.int x.toNat)
+  | .intToWord w, [.int n] => some (.word w (.ofInt w n))
   | _, _ => none
 
 structure Node where

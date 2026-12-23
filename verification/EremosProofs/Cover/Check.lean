@@ -189,6 +189,13 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
           obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht
           rw [hn]
           exact Dom.mem_num_of (num?_numeral n) (Itv.mem_top n)
+        | word w =>
+          obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
+          rw [hn]
+          refine Dom.mem_of_allows (num?_wordValue hlt) (Dom.allows_natCast.2
+            ⟨Itv.mem_mk.2 ⟨by simp, ?_⟩, Bits.has_zeros.2 (Nat.testBit_lt_two_pow hlt)⟩)
+          simp only [Option.some.injEq, forall_eq']
+          omega
   unfold initial
   rw [← Array.foldl_toList]
   have h : ∀ a ∈ p.asserts.toList, p.den M a = .Boolean true :=

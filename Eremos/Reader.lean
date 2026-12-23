@@ -92,6 +92,132 @@ def mkDivMod (op : Int → Op) (name : String) (a b : Nat) : ReadM Nat := do
   | some k => if k = 0 then unsupported s!"{name} by 0" else mk (op k) [a] name
   | none => unsupported s!"{name} by a term that is not a literal"
 
+/-! ### Bit-vectors
+
+SMT-LIB defines most operators on bit-vectors as abbreviations of a few others. They are
+read as what they abbreviate. -/
+
+/-- The width of a bit-vector. -/
+def widthOf (a : Nat) (name : String) : ReadM Nat := do
+  match (← get).sorts[a]? with
+  | some (.word w) => return w
+  | _ => malformed s!"the arguments of {name} have the wrong sorts"
+
+/-- The widest bit-vectors that are read. Wider ones could need more memory than there
+is, for a script of a few characters. -/
+def maxWidth : Nat := 1000000
+
+def checkWidth (w : Nat) : ReadM Unit := do
+  if w = 0 then malformed "a bit-vector of width 0"
+  if w > maxWidth then unsupported s!"a bit-vector of width {w}"
+
+def mkWord (w n : Nat) : ReadM Nat := do
+  checkWidth w
+  mk (.word w n) [] "a bit-vector"
+
+def mkUnary (f : WordUnary) (name : String) (a : Nat) : ReadM Nat := do
+  mk (.wordUnary f (← widthOf a name)) [a] name
+
+def mkBinary (f : WordBinary) (name : String) (a b : Nat) : ReadM Nat := do
+  mk (.wordBinary f (← widthOf a name)) [a, b] name
+
+/-- `a ≤ b` without signs: not `b < a`. -/
+def mkWordLe (name : String) (a b : Nat) : ReadM Nat := do
+  mkNot (← mk .wordLt [b, a] name) name
+
+/-- The highest bit, as a bit-vector of width 1. -/
+def mkSign (name : String) (a : Nat) : ReadM Nat := do
+  let w ← widthOf a name
+  mk (.extract (w - 1) (w - 1)) [a] name
+
+/-- Whether a bit-vector is negative as a number with a sign. -/
+def mkNegative (name : String) (a : Nat) : ReadM Nat := do
+  mk .eq [← mkSign name a, ← mkWord 1 1] name
+
+/-- `a < b` with signs: `a` is negative and `b` is not, or the signs are equal and
+`a < b` without them. -/
+def mkSignedLt (name : String) (a b : Nat) : ReadM Nat := do
+  let low ← mk .wordLt [a, b] name
+  let (s, t) := (← mkSign name a, ← mkSign name b)
+  let first ← mk .and [← mkNegative name a, ← mk .eq [t, ← mkWord 1 0] name] name
+  mk .or [first, ← mk .and [← mk .eq [s, t] name, low] name] name
+
+def mkSignedLe (name : String) (a b : Nat) : ReadM Nat := do
+  mkNot (← mkSignedLt name b a) name
+
+/-- The absolute value, without a sign. -/
+def mkMagnitude (name : String) (a : Nat) : ReadM Nat := do
+  mk .ite [← mkNegative name a, ← mkUnary .neg name a, a] name
+
+/-- Shift, and fill with the highest bit. -/
+def mkArithmeticShift (name : String) (a b : Nat) : ReadM Nat := do
+  let negative ← mkNegative name a
+  let filled ← mkUnary .not name (← mkBinary .lshr name (← mkUnary .not name a) b)
+  mk .ite [negative, filled, ← mkBinary .lshr name a b] name
+
+/-- The quotient has a sign if the signs of the arguments differ. -/
+def mkSignedDiv (name : String) (a b : Nat) : ReadM Nat := do
+  let q ← mkBinary .udiv name (← mkMagnitude name a) (← mkMagnitude name b)
+  let same ← mk .eq [← mkNegative name a, ← mkNegative name b] name
+  mk .ite [same, q, ← mkUnary .neg name q] name
+
+/-- The remainder has the sign of `a`. -/
+def mkSignedRem (name : String) (a b : Nat) : ReadM Nat := do
+  let m ← mkBinary .urem name (← mkMagnitude name a) (← mkMagnitude name b)
+  mk .ite [← mkNegative name a, ← mkUnary .neg name m, m] name
+
+/-- The remainder has the sign of `b`. -/
+def mkSignedMod (name : String) (a b : Nat) : ReadM Nat := do
+  let m ← mkBinary .urem name (← mkMagnitude name a) (← mkMagnitude name b)
+  let minus ← mkUnary .neg name m
+  let (s, t) := (← mkNegative name a, ← mkNegative name b)
+  let divides ← mk .eq [m, ← mkWord (← widthOf a name) 0] name
+  let differ ← mk .ite [s, ← mkBinary .add name minus b, ← mkBinary .add name m b] name
+  let same ← mk .ite [s, minus, m] name
+  mk .ite [divides, m, ← mk .ite [← mk .eq [s, t] name, same, differ] name] name
+
+/-- Repeat a bit-vector `n + 1` times. -/
+def mkRepeat (name : String) (a : Nat) : Nat → ReadM Nat
+  | 0 => return a
+  | n + 1 => do
+    let rest ← mkRepeat name a n
+    mk (.concat (← widthOf rest name)) [a, rest] name
+
+/-- The low `k` bits moved above the others. -/
+def mkRotate (name : String) (a k : Nat) : ReadM Nat := do
+  let w ← widthOf a name
+  if k = 0 then return a
+  let (low, high) := (← mk (.extract (k - 1) 0) [a] name, ← mk (.extract (w - 1) k) [a] name)
+  mk (.concat (w - k)) [low, high] name
+
+/-- Apply an operator with indices, such as `(_ extract 7 0)`, to one argument. -/
+def applyIndexed (name : String) (indices : List Nat) (a : Nat) : ReadM Nat := do
+  match name, indices with
+  | "divisible", [n] =>
+    if n = 0 then malformed "divisible by 0"
+    mk .eq [← mk (.mod n) [a] name, ← mkInt 0] name
+  | "extract", [h, l] => mk (.extract h l) [a] name
+  | "zero_extend", [k] =>
+    checkWidth (k + (← widthOf a name))
+    mk (.zeroExtend k) [a] name
+  | "sign_extend", [k] =>
+    let w ← widthOf a name
+    checkWidth (k + w)
+    mk (.signExtend w k) [a] name
+  | "repeat", [k] =>
+    checkWidth (k * (← widthOf a name))
+    mkRepeat name a (k - 1)
+  | "rotate_left", [k] =>
+    let w ← widthOf a name
+    mkRotate name a ((w - k % w) % w)
+  | "rotate_right", [k] => mkRotate name a (k % (← widthOf a name))
+  | "int_to_bv", [w] | "int2bv", [w] =>
+    checkWidth w
+    mk (.intToWord w) [a] name
+  | _, _ => unsupported s!"the operator {name} with {indices.length} indices"
+
+/-! ### Operators -/
+
 /-- Combine terms from the left: `f (f a b) c`. -/
 def leftAssoc (f : Nat → Nat → ReadM Nat) : List Nat → ReadM Nat
   | [] => malformed "an operator has no arguments"
@@ -119,11 +245,24 @@ def operators : List (String × Nat × Option Nat) :=
     ("*", 2, none), ("div", 2, none), ("mod", 2, some 2), ("abs", 1, some 1), ("<=", 2, none),
     ("<", 2, none), (">=", 2, none), (">", 2, none)]
 
-/-- Names that belong to SMT-LIB's theories and cannot be declared. -/
+/-- The operators on bit-vectors. A script that does not use bit-vectors may give these
+names another meaning. -/
+def wordOperators : List (String × Nat × Option Nat) :=
+  [("concat", 2, none), ("bvnot", 1, some 1), ("bvneg", 1, some 1), ("bvand", 2, none),
+    ("bvor", 2, none), ("bvxor", 2, none), ("bvadd", 2, none), ("bvmul", 2, none),
+    ("bvnand", 2, some 2), ("bvnor", 2, some 2), ("bvxnor", 2, some 2), ("bvcomp", 2, some 2),
+    ("bvsub", 2, some 2), ("bvudiv", 2, some 2), ("bvurem", 2, some 2), ("bvsdiv", 2, some 2),
+    ("bvsrem", 2, some 2), ("bvsmod", 2, some 2), ("bvshl", 2, some 2), ("bvlshr", 2, some 2),
+    ("bvashr", 2, some 2), ("bvult", 2, some 2), ("bvule", 2, some 2), ("bvugt", 2, some 2),
+    ("bvuge", 2, some 2), ("bvslt", 2, some 2), ("bvsle", 2, some 2), ("bvsgt", 2, some 2),
+    ("bvsge", 2, some 2), ("ubv_to_int", 1, some 1), ("sbv_to_int", 1, some 1)]
+
+/-- Names that belong to SMT-LIB's core and integers, and cannot be declared. -/
 def isTheorySymbol (s : String) : Bool :=
   s == "true" || s == "false" || operators.any (·.1 == s)
 
-/-- Apply an operator to a number of arguments that `operators` allows. -/
+/-- Apply an operator to a number of arguments that `operators` or
+`wordOperators` allows. -/
 def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
   match op, args with
   | "not", [a] => mkNot a op
@@ -155,6 +294,42 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
   | "<", as => chain (fun a b => mkLt a b op) as
   | ">=", as => chain (fun a b => mk .le [b, a] op) as
   | ">", as => chain (fun a b => mkLt b a op) as
+  | "concat", as => leftAssoc (fun a b => do mk (.concat (← widthOf b op)) [a, b] op) as
+  | "bvnot", [a] => mkUnary .not op a
+  | "bvneg", [a] => mkUnary .neg op a
+  | "bvand", as => leftAssoc (mkBinary .and op) as
+  | "bvor", as => leftAssoc (mkBinary .or op) as
+  | "bvxor", as => leftAssoc (mkBinary .xor op) as
+  | "bvadd", as => leftAssoc (mkBinary .add op) as
+  | "bvmul", as => leftAssoc (mkBinary .mul op) as
+  | "bvnand", [a, b] => do mkUnary .not op (← mkBinary .and op a b)
+  | "bvnor", [a, b] => do mkUnary .not op (← mkBinary .or op a b)
+  | "bvxnor", [a, b] => do mkUnary .not op (← mkBinary .xor op a b)
+  | "bvcomp", [a, b] => do
+    let _ ← widthOf a op
+    mk .ite [← mk .eq [a, b] op, ← mkWord 1 1, ← mkWord 1 0] op
+  | "bvsub", [a, b] => do mkBinary .add op a (← mkUnary .neg op b)
+  | "bvudiv", [a, b] => mkBinary .udiv op a b
+  | "bvurem", [a, b] => mkBinary .urem op a b
+  | "bvsdiv", [a, b] => mkSignedDiv op a b
+  | "bvsrem", [a, b] => mkSignedRem op a b
+  | "bvsmod", [a, b] => mkSignedMod op a b
+  | "bvshl", [a, b] => mkBinary .shl op a b
+  | "bvlshr", [a, b] => mkBinary .lshr op a b
+  | "bvashr", [a, b] => mkArithmeticShift op a b
+  | "bvult", [a, b] => mk .wordLt [a, b] op
+  | "bvule", [a, b] => mkWordLe op a b
+  | "bvugt", [a, b] => mk .wordLt [b, a] op
+  | "bvuge", [a, b] => mkWordLe op b a
+  | "bvslt", [a, b] => mkSignedLt op a b
+  | "bvsle", [a, b] => mkSignedLe op a b
+  | "bvsgt", [a, b] => mkSignedLt op b a
+  | "bvsge", [a, b] => mkSignedLe op b a
+  | "ubv_to_int", [a] => mk .wordToInt [a] op
+  | "sbv_to_int", [a] => do
+    let n ← mk .wordToInt [a] op
+    let below ← mkSub n (← mkInt (2 ^ (← widthOf a op)))
+    mk .ite [← mkNegative op a, below, n] op
   | _, _ => malformed s!"wrong number of arguments for {op}"
 
 /-! ## Reading terms -/
@@ -163,6 +338,9 @@ def readSort : Sexp → ReadM Srt
   | .symbol "Bool" => return .bool
   | .symbol "Int" => return .int
   | .symbol s => unsupported s!"the sort {s}"
+  | .list [.reserved "_", .symbol "BitVec", .numeral w] => do
+    checkWidth w
+    return .word w
   | .list (_ :: _) => unsupported "a sort with arguments"
   | _ => malformed "expected a sort"
 
@@ -171,7 +349,7 @@ stack, so the depth of a term is bounded by memory only. -/
 inductive Task where
   | read (t : Sexp) (locals : Locals)
   | operator (op : String) (arity : Nat)
-  | divisible (n : Nat)
+  | indexed (op : String) (indices : List Nat)
   | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp)
   /-- Check the sort of a call's result and remember it. -/
   | return (f : String) (args : List Nat) (result : Srt)
@@ -213,6 +391,22 @@ where
       if seen.contains x then malformed s!"{Sexp.quote x} is bound twice"
       seen := seen.insert x
 
+/-- The width and the value of `#b…` and `#x…`. -/
+def parseBits (text : String) : Option (Nat × Nat) :=
+  let digits (base bits : Nat) (ds : List Char) : Option (Nat × Nat) := do
+    guard (!ds.isEmpty)
+    let n ← ds.foldlM (init := 0) fun n d =>
+      let k := if d.isDigit then d.toNat - '0'.toNat
+        else if 'a' ≤ d ∧ d ≤ 'f' then d.toNat - 'a'.toNat + 10
+        else if 'A' ≤ d ∧ d ≤ 'F' then d.toNat - 'A'.toNat + 10
+        else base
+      if k < base then some (base * n + k) else none
+    return (bits * ds.length, n)
+  match text.toList with
+  | '#' :: 'b' :: ds => digits 2 1 ds
+  | '#' :: 'x' :: ds => digits 16 4 ds
+  | _ => none
+
 /-- The tasks that read one term. -/
 def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
   let apply (args : List Sexp) (task : Task) : ReadM (Sum Nat (List Task)) :=
@@ -231,7 +425,17 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       if isTheorySymbol s then malformed s!"{s} needs arguments"
       unsupported s!"{Sexp.quote s} is not declared, or not known to Eremos"
   | .string _ => unsupported "strings"
-  | .other text => unsupported s!"the constant {text}"
+  | .other text =>
+    match parseBits text with
+    | some (w, n) => return .inl (← mkWord w n)
+    | none => unsupported s!"the constant {text}"
+  | .list [.reserved "_", .symbol f, .numeral w] =>
+    match f.dropPrefix? "bv" |>.bind (·.toNat?) with
+    | some n =>
+      checkWidth w
+      if n ≥ 2 ^ w then malformed s!"{n} needs more than {w} bits"
+      return .inl (← mkWord w n)
+    | none => unsupported s!"a term that starts with (_ {f}"
   | .reserved w => malformed s!"unexpected {w}"
   | .keyword k => malformed s!"unexpected {k}"
   | .list [.reserved "let", .list bindings, body] =>
@@ -248,9 +452,15 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     if w == "forall" || w == "exists" then unsupported "quantifiers"
     if w == "_" || w == "as" || w == "match" then unsupported s!"a term that starts with {w}"
     malformed s!"unexpected {w}"
-  | .list [.list [.reserved "_", .symbol "divisible", .numeral n], a] =>
-    if n = 0 then malformed "divisible by 0"
-    apply [a] (.divisible n)
+  | .list (.list (.reserved "_" :: .symbol f :: indices) :: args) =>
+    let indices ← indices.mapM fun
+      | .numeral n => return n
+      | _ => unsupported s!"an index of {f} that is not a numeral"
+    unless ["divisible", "extract", "zero_extend", "sign_extend", "repeat", "rotate_left",
+        "rotate_right", "int_to_bv", "int2bv"].contains f do
+      unsupported s!"the operator {f} with indices"
+    if args.length ≠ 1 then malformed s!"wrong number of arguments for {f}"
+    apply args (.indexed f indices)
   | .list (.list (.reserved w :: _) :: _) =>
     if w == "_" || w == "as" then unsupported s!"a function that starts with {w}"
     malformed s!"unexpected {w}"
@@ -264,7 +474,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       apply args (.call f params result body)
     | some _ => malformed s!"{Sexp.quote f} is not a function"
     | none =>
-      match operators.find? (·.1 == f) with
+      match (operators ++ wordOperators).find? (·.1 == f) with
       | none => unsupported s!"{Sexp.quote f} is not declared, or not known to Eremos"
       | some (_, least, greatest) =>
         if args.length < least || greatest.any (args.length > ·) then
@@ -287,10 +497,9 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
   | .operator op arity :: tasks, done => do
     let (args, done) := popArgs arity done
     run tasks ((← applyOperator op args) :: done)
-  | .divisible n :: tasks, done => do
+  | .indexed op indices :: tasks, done => do
     let (args, done) := popArgs 1 done
-    let r ← leftAssoc (mkDivMod .mod "divisible") (args ++ [← mkInt n])
-    run tasks ((← mk .eq [r, ← mkInt 0] "divisible") :: done)
+    run tasks ((← applyIndexed op indices (args.headD 0)) :: done)
   | .call f params result body :: tasks, done => do
     let (args, done) := popArgs params.length done
     let b ← get

@@ -51,7 +51,11 @@ theorem unsat_of_den {p : Problem} (hp : p.wellFormed = true)
 
 theorem Val.eval_eq (u v : Val) :
     __smtx_model_eval_eq u.toSmt v.toSmt = .Boolean (decide (u = v)) := by
-  have hinj : u.toSmt = v.toSmt ↔ u = v := by cases u <;> cases v <;> simp [toSmt]
+  have hinj : u.toSmt = v.toSmt ↔ u = v := by
+    cases u <;> cases v <;> simp [toSmt]
+    next w x v y =>
+      rintro rfl
+      exact ⟨fun h => heq_of_eq (BitVec.eq_of_toNat_eq h), fun h => congrArg _ (eq_of_heq h)⟩
   unfold __smtx_model_eval_eq
   split
   · next h _ => cases u <;> simp [toSmt] at h
@@ -111,6 +115,58 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
       cases h
       simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
+  · cases hts
+    split at h
+    · next hn => cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt, Nat.mod_eq_of_lt hn]
+    · simp at h
+  · next w u x =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next hu =>
+      subst hu; cases h
+      simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofNat] using WordUnary.eval_toSmt _ x.isLt ha
+    · simp at h
+  · next w u x v y =>
+    obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at h
+    · next hu =>
+      obtain ⟨rfl, rfl⟩ := hu; cases h
+      simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofNat] using WordBinary.eval_toSmt _ x.isLt y.isLt ha hb
+    · simp at h
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_bvult,
+      __smtx_model_eval_bvugt, native_zlt]
+  · next w u x v y =>
+    obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at h
+    · next hu =>
+      subst hu; cases h
+      simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofNat] using eval_concat ha hb
+    · simp at h
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next hl =>
+      cases h
+      simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofNat] using eval_extract hl ha
+    · simp at h
+  · next k w x =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    cases h
+    simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofNat] using eval_zeroExtend x.isLt ha
+  · next w k v x =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next hv =>
+      subst hv; cases h
+      simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofNat] using eval_signExtend x.isLt ha
+    · simp at h
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    cases h
+    simpa only [Op.toSmt, Val.toSmt] using eval_wordToInt ha
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    cases h
+    simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofInt] using eval_intToWord ha
   · simp at h
 
 theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m) (i : Nat)

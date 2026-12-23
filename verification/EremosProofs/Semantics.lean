@@ -40,13 +40,40 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | le {x y} : Spec .le [.Numeral x, .Numeral y] (.Boolean (decide (x ≤ y)))
   | div {x k} (hk : k ≠ 0) : Spec (.div k) [.Numeral x] (.Numeral (x / k))
   | mod {x k} (hk : k ≠ 0) : Spec (.mod k) [.Numeral x] (.Numeral (x % k))
+  | word {w n} (h : n < 2 ^ w) : Spec (.word w n) [] (wordValue w n)
+  | wordUnary {f w x} (hx : x < 2 ^ w) :
+      Spec (.wordUnary f w) [wordValue w x] (wordValue w (f.apply w x % 2 ^ w))
+  | wordBinary {f w x y} (hx : x < 2 ^ w) (hy : y < 2 ^ w) :
+      Spec (.wordBinary f w) [wordValue w x, wordValue w y]
+        (wordValue w (f.apply w x y % 2 ^ w))
+  | wordLt {w x y} (hx : x < 2 ^ w) (hy : y < 2 ^ w) :
+      Spec .wordLt [wordValue w x, wordValue w y] (.Boolean (decide (x < y)))
+  | concat {u w x y} (hx : x < 2 ^ u) (hy : y < 2 ^ w) :
+      Spec (.concat w) [wordValue u x, wordValue w y]
+        (wordValue (u + w) ((x * 2 ^ w + y) % 2 ^ (u + w)))
+  | extract {w h l x} (hl : l ≤ h) (hx : x < 2 ^ w) :
+      Spec (.extract h l) [wordValue w x]
+        (wordValue (h + 1 - l) (x / 2 ^ l % 2 ^ (h + 1 - l)))
+  | zeroExtend {w k x} (hx : x < 2 ^ w) :
+      Spec (.zeroExtend k) [wordValue w x] (wordValue (k + w) (x % 2 ^ (k + w)))
+  | signExtend {w k x} (hx : x < 2 ^ w) :
+      Spec (.signExtend w k) [wordValue w x]
+        (wordValue (k + w) (Eremos.signExtend w k x % 2 ^ (k + w)))
+  | wordToInt {w x} (hx : x < 2 ^ w) : Spec .wordToInt [wordValue w x] (.Numeral x)
+  | intToWord {w} {x : Int} :
+      Spec (.intToWord w) [.Numeral x] (wordValue w (x % (2 ^ w : Nat)).toNat)
 
 /-- No sort of Eremos is the type of regular expressions, on which Logos defines
 equality differently. -/
 theorem Srt.toSmt_ne_regLan (s : Srt) : s.toSmt ≠ .RegLan := by cases s <;> simp [toSmt]
 
 /-- A constant of any sort of Eremos has a value of that sort. -/
-theorem Srt.type_wf (s : Srt) : __smtx_type_wf s.toSmt = true := by cases s <;> decide +kernel
+theorem Srt.type_wf (s : Srt) : __smtx_type_wf s.toSmt = true := by
+  cases s with
+  | word w =>
+    simp [toSmt, __smtx_type_wf, __smtx_type_wf_component, SmtEval.native_and,
+      __smtx_type_wf_rec, __smtx_inhabited_type]
+  | _ => decide +kernel
 
 /-- The value of an application meets the specification of its operator, if the
 values of the arguments have the right sorts. -/
@@ -128,6 +155,65 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
       obtain ⟨x, hx⟩ := eq_numeral_of_typeof ha
       simpa [Op.toSmt, __smtx_model_eval, hx, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total] using Spec.mod hk
+  -- Bit-vectors.
+  · cases hts
+    split at hs
+    · next hn => exact .word hn
+    · simp at hs
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at hs
+    · next hv =>
+      subst hv
+      obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+      simpa only [Op.toSmt, List.map, WordUnary.eval_toSmt _ hx ha, ha] using Spec.wordUnary hx
+    · simp at hs
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at hs
+    · next hv =>
+      obtain ⟨rfl, rfl⟩ := hv
+      obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+      obtain ⟨y, hy, hb⟩ := eq_wordValue_of_typeof hb
+      simpa only [Op.toSmt, List.map, WordBinary.eval_toSmt _ hx hy ha hb, ha, hb]
+        using Spec.wordBinary hx hy
+    · simp at hs
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at hs
+    · next hv =>
+      subst hv
+      obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+      obtain ⟨y, hy, hb⟩ := eq_wordValue_of_typeof hb
+      simpa only [Op.toSmt, List.map, eval_wordLt ha hb, ha, hb] using Spec.wordLt hx hy
+    · simp at hs
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at hs
+    · next hv =>
+      subst hv
+      obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+      obtain ⟨y, hy, hb⟩ := eq_wordValue_of_typeof hb
+      simpa only [Op.toSmt, List.map, eval_concat ha hb, ha, hb] using Spec.concat hx hy
+    · simp at hs
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at hs
+    · next hv =>
+      obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+      simpa only [Op.toSmt, List.map, eval_extract hv.1 ha, ha] using Spec.extract hv.1 hx
+    · simp at hs
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+    simpa only [Op.toSmt, List.map, eval_zeroExtend hx ha, ha] using Spec.zeroExtend hx
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at hs
+    · next hv =>
+      subst hv
+      obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+      simpa only [Op.toSmt, List.map, eval_signExtend hx ha, ha] using Spec.signExtend hx
+    · simp at hs
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
+    simpa only [Op.toSmt, List.map, eval_wordToInt ha, ha] using Spec.wordToInt hx
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    obtain ⟨x, ha⟩ := eq_numeral_of_typeof ha
+    simpa only [Op.toSmt, List.map, eval_intToWord ha, ha] using Spec.intToWord
   · simp at hs
 
 /-- The result has the sort that the operator gives it. -/
@@ -146,6 +232,36 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
     split
     · exact h.trans hb
     · exact hb
+  | word hn =>
+    rw [typeof_wordValue hn]
+    unfold Op.sort at hs
+    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs <;> simp_all [Srt.toSmt]
+  | wordUnary hx | extract _ hx | signExtend hx | zeroExtend hx =>
+    obtain _ | ⟨ha, _ | _⟩ := hus
+    rw [typeof_wordValue hx] at ha
+    rw [typeof_wordValue (Nat.mod_lt _ (Nat.two_pow_pos _))]
+    unfold Op.sort at hs
+    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs
+    all_goals simp_all [Srt.toSmt]
+  | wordBinary hx hy | concat hx hy =>
+    obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hus
+    rw [typeof_wordValue hx] at ha
+    rw [typeof_wordValue hy] at hb
+    rw [typeof_wordValue (Nat.mod_lt _ (Nat.two_pow_pos _))]
+    unfold Op.sort at hs
+    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs
+    all_goals simp_all [Srt.toSmt]
+  | intToWord =>
+    have hlt : ∀ (x : Int) (w : Nat), (x % ((2 ^ w : Nat) : Int)).toNat < 2 ^ w := by
+      intro x w
+      have hpos : (0 : Int) < ((2 ^ w : Nat) : Int) := by exact_mod_cast Nat.two_pow_pos w
+      have := Int.emod_lt_of_pos x hpos
+      have := Int.emod_nonneg x hpos.ne'
+      omega
+    rw [typeof_wordValue (hlt _ _)]
+    unfold Op.sort at hs
+    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs
+    all_goals simp_all [Srt.toSmt]
   | _ =>
     unfold Op.sort at hs
     split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs <;>

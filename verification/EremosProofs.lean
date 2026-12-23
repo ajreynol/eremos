@@ -1,3 +1,4 @@
+import EremosProofs.Bits
 import EremosProofs.Bridge
 import EremosProofs.Correct
 import EremosProofs.Cover.Axioms
@@ -11,3 +12,5 @@ import EremosProofs.Problem
 import EremosProofs.Rules
 import EremosProofs.Semantics
 import EremosProofs.Value
+import EremosProofs.Word
+import EremosProofs.WordRules

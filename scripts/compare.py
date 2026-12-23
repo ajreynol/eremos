@@ -6,6 +6,9 @@ reader needs testing. This generates scripts that use every construct the reader
 accepts, runs both solvers, and compares the answers one by one. Constants have
 few values, and many have one, so that Eremos can decide most of them.
 
+Before that, it compares the operators on bit-vectors for all values of width 3, because
+random terms seldom reach every case of the signed divisions.
+
     scripts/compare.py --reference cvc5 --count 200 --seed 1
 
 A script on which the solvers disagree is saved in scratch/. The exit code is 1 if
@@ -25,6 +28,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 EREMOS = ROOT / ".lake/build/bin/eremos"
 
 
+def word(width):
+    return f"(_ BitVec {width})"
+
+
+def width_of(sort):
+    """The width of a sort of bit-vectors, or `None` for other sorts."""
+    return int(sort.split()[-1].rstrip(")")) if "BitVec" in sort else None
+
+
 class Generator:
     """Writes one script."""
 
@@ -33,7 +45,13 @@ class Generator:
         self.lines = []
         self.fresh = 0
         # The names that can be used, by sort. The scopes of push and pop nest.
-        self.names = {"Bool": [], "Int": []}
+        self.sorts = ["Bool", "Int"]
+        if self.rng.random() < 0.6:
+            widths = self.rng.sample([1, 2, 3, 4, 5, 6, 8], self.rng.randint(1, 3))
+            self.sorts += [word(w) for w in widths]
+            if self.rng.random() < 0.7:
+                self.sorts.remove("Int")
+        self.names = {s: [] for s in self.sorts}
         self.functions = []
 
     def new_name(self, prefix):
@@ -52,21 +70,31 @@ class Generator:
         n = self.rng.choice([0, 1, 2, 3, 5, 7, 12, 40])
         return f"(- {n})" if self.rng.random() < 0.3 else str(n)
 
+    def word_literal(self, width):
+        n = self.rng.choice([0, 1, 2, 3, 2 ** width - 1, 2 ** (width - 1), self.rng.randrange(2 ** width)])
+        n %= 2 ** width
+        if width % 4 == 0 and self.rng.random() < 0.3:
+            digits = f"{n:0{width // 4}x}"
+            return f"#x{digits.upper() if self.rng.random() < 0.5 else digits}"
+        return self.rng.choice([f"#b{n:0{width}b}", f"(_ bv{n} {width})"])
+
     def divisor(self):
         n = self.rng.choice([1, 2, 3, 5, 7])
         return f"(- {n})" if self.rng.random() < 0.4 else str(n)
 
     def leaf(self, sort, scope):
-        names = scope[sort]
+        names = scope.get(sort, [])
         if names and self.rng.random() < 0.8:
             return self.use(self.rng.choice(names))
-        return self.rng.choice(["true", "false"]) if sort == "Bool" else self.literal()
+        if sort == "Bool":
+            return self.rng.choice(["true", "false"])
+        return self.word_literal(width_of(sort)) if width_of(sort) else self.literal()
 
     def let(self, sort, depth, scope):
         bindings, inner = [], {s: list(names) for s, names in scope.items()}
         bound = set()
         for _ in range(self.rng.randint(1, 3)):
-            s = self.rng.choice(["Bool", "Int"])
+            s = self.rng.choice(self.sorts)
             # Often reuse a name, possibly of the other sort, to test shadowing.
             old = [n for names in scope.values() for n in names]
             name = self.rng.choice(old) if old and self.rng.random() < 0.5 else self.new_name("l")
@@ -98,6 +126,20 @@ class Generator:
             return f"({self.use(name)} {args})"
         if rng.random() < 0.12:
             return f"(ite {terms('Bool', 1, 1)} {terms(sort, 2, 2)})"
+        if width_of(sort):
+            return self.word_term(width_of(sort), depth, scope)
+        if sort == "Bool" and self.sorts[-1] != "Int" and rng.random() < 0.6:
+            s = rng.choice(self.words())
+            compare = ["bvult", "bvule", "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge"]
+            return rng.choice([
+                lambda: f"(= {terms(s, 2, 3)})",
+                lambda: f"(distinct {terms(s, 2, 3)})",
+                lambda: f"({rng.choice(compare)} {terms(s, 2, 2)})",
+                lambda: f"({rng.choice(compare)} {terms(s, 2, 2)})",
+            ])()
+        if sort == "Int" and self.sorts[-1] != "Int" and rng.random() < 0.3:
+            s = rng.choice(self.words())
+            return f"({rng.choice(['ubv_to_int', 'sbv_to_int'])} {terms(s, 1, 1)})"
         if sort == "Bool":
             return rng.choice([
                 lambda: f"(not {terms('Bool', 1, 1)})",
@@ -125,9 +167,56 @@ class Generator:
             lambda: f"(abs {terms('Int', 1, 1)})",
         ])()
 
+    def word_term(self, width, depth, scope):
+        rng, sort = self.rng, word(width)
+
+        def terms(s, least, most):
+            return " ".join(self.term(s, depth - 1, scope) for _ in range(rng.randint(least, most)))
+
+        def extract():
+            low = rng.randint(0, 3)
+            wide = width + low + rng.randint(0, 3)
+            return f"((_ extract {low + width - 1} {low}) {terms(word(wide), 1, 1)})"
+
+        def concat():
+            if width == 1:
+                return extract()
+            low = rng.randint(1, width - 1)
+            return f"(concat {terms(word(width - low), 1, 1)} {terms(word(low), 1, 1)})"
+
+        def extend():
+            count = rng.randint(0, width - 1)
+            name = rng.choice(["zero_extend", "sign_extend"])
+            return f"((_ {name} {count}) {terms(word(width - count), 1, 1)})"
+
+        def repeat():
+            count = rng.choice([n for n in range(1, width + 1) if width % n == 0])
+            return f"((_ repeat {count}) {terms(word(width // count), 1, 1)})"
+
+        def from_int():
+            return f"((_ int_to_bv {width}) {terms('Int', 1, 1)})" if "Int" in self.sorts else concat()
+
+        division = ["bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod"]
+        return rng.choice([
+            lambda: f"({rng.choice(['bvnot', 'bvneg'])} {terms(sort, 1, 1)})",
+            lambda: f"({rng.choice(['bvand', 'bvor', 'bvxor'])} {terms(sort, 2, 3)})",
+            lambda: f"({rng.choice(['bvnand', 'bvnor', 'bvxnor'])} {terms(sort, 2, 2)})",
+            lambda: f"(bvadd {terms(sort, 2, 3)})",
+            lambda: f"(bvsub {terms(sort, 2, 2)})",
+            lambda: f"(bvmul {terms(sort, 2, 2)})",
+            lambda: f"({rng.choice(division)} {terms(sort, 2, 2)})",
+            lambda: f"({rng.choice(['bvshl', 'bvlshr', 'bvashr'])} {terms(sort, 2, 2)})",
+            lambda: f"((_ {rng.choice(['rotate_left', 'rotate_right'])} {rng.randint(0, 9)}) {terms(sort, 1, 1)})",
+            lambda: f"(bvcomp {terms(rng.choice(self.words()), 2, 2)})" if width == 1 else extend(),
+            extract, concat, extend, repeat, from_int,
+        ])()
+
+    def words(self):
+        return [s for s in self.sorts if width_of(s)]
+
     def declare(self):
         rng = self.rng
-        sort = rng.choice(["Bool", "Int"])
+        sort = rng.choice(self.sorts)
         name = self.new_name("c")
         if rng.random() < 0.5:
             self.lines.append(f"(declare-const {name} {sort})")
@@ -138,19 +227,22 @@ class Generator:
             high = low + rng.choice([0, 0, 1, 3, 6])
             low, high = (f"(- {-n})" if n < 0 else str(n) for n in (low, high))
             self.lines.append(f"(assert (<= {low} {name} {high}))")
+        elif width_of(sort):
+            if rng.random() < 0.4:
+                self.lines.append(f"(assert (= {name} {self.word_literal(width_of(sort))}))")
         elif rng.random() < 0.3:
             self.lines.append(f"(assert {rng.choice([name, f'(not {name})'])})")
         self.names[sort].append(name)
 
     def define(self):
         rng = self.rng
-        sort = rng.choice(["Bool", "Int"])
+        sort = rng.choice(self.sorts)
         if rng.random() < 0.4:
             name = self.new_name("d")
             self.lines.append(f"(define-fun {name} () {sort} {self.term(sort, 2, self.names)})")
             self.names[sort].append(name)
             return
-        params = [(self.new_name("p"), rng.choice(["Bool", "Int"])) for _ in range(rng.randint(1, 3))]
+        params = [(self.new_name("p"), rng.choice(self.sorts)) for _ in range(rng.randint(1, 3))]
         inner = {s: names + [p for p, t in params if t == s] * 3 for s, names in self.names.items()}
         name = self.new_name("f")
         body = self.term(sort, 3, inner)
@@ -202,6 +294,21 @@ class Generator:
         return "\n".join(self.lines) + "\n"
 
 
+def tables():
+    """Every bit of the result of each operator, for all bit-vectors of width 3."""
+    unary = ["bvnot", "bvneg"] + [f"(_ rotate_{side} {k})" for side in ("left", "right") for k in range(5)]
+    binary = ["bvadd", "bvsub", "bvmul", "bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod", "bvand", "bvor",
+              "bvxor", "bvnand", "bvnor", "bvxnor", "bvshl", "bvlshr", "bvashr"]
+    relations = ["bvult", "bvule", "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge"]
+    values = [f"#b{n:03b}" for n in range(8)]
+    pairs = [f"{x} {y}" for x in values for y in values]
+    results = [f"({op} {x})" for op in unary for x in values] + [f"({op} {xy})" for op in binary for xy in pairs]
+    questions = [f"(= ((_ extract {k} {k}) {t}) #b1)" for t in results for k in range(3)]
+    questions += [f"({op} {xy})" for op in relations for xy in pairs]
+    questions += [f"(= (sbv_to_int {x}) {n})" for x in values for n in ["0", "1", "3", "(- 1)", "(- 4)"]]
+    return "(set-option :incremental true)\n(set-logic ALL)\n" + "".join(f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
+
+
 def answers(command, script):
     try:
         run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=60)
@@ -212,7 +319,8 @@ def answers(command, script):
 
 
 def compare(seed, options):
-    script = Generator(seed).script()
+    """Compare on the script for a seed, or on the tables if there is none."""
+    script = tables() if seed is None else Generator(seed).script()
     ours = answers([EREMOS, "--steps", str(options.steps)], script)
     theirs = answers([options.reference, *options.reference_option], script)
     counts = collections.Counter()
@@ -223,6 +331,8 @@ def compare(seed, options):
     elif any(a not in known for a in theirs):
         # A script that the reference rejects or cannot finish tests nothing.
         counts["reference failed"] += 1
+        if seed is None:
+            problem = "the reference failed on the tables"
     elif len(ours) != len(theirs):
         problem = f"{len(ours)} answers and {len(theirs)} from the reference"
     else:
@@ -235,7 +345,7 @@ def compare(seed, options):
                 problem = problem or f"answer {number} is {a}, and {b} from the reference"
     if problem:
         counts["failed scripts"] += 1
-        path = ROOT / "scratch" / f"compare-{seed}.smt2"
+        path = ROOT / "scratch" / f"compare-{'tables' if seed is None else seed}.smt2"
         path.parent.mkdir(exist_ok=True)
         path.write_text(script)
         problem = f"{path.relative_to(ROOT)}: {problem}"
@@ -255,7 +365,7 @@ def main():
 
     totals = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        seeds = range(options.seed, options.seed + options.count)
+        seeds = [None, *range(options.seed, options.seed + options.count)]
         for counts, problem in pool.map(lambda seed: compare(seed, options), seeds):
             totals += counts
             if problem:

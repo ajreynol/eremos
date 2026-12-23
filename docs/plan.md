@@ -6,7 +6,7 @@ semantics is the only fixed point. Algorithms, architecture and proof methods ar
 open, and work that differs from existing solvers is preferred.
 
 **Current milestone: [2, the covering experiment](#milestones).** The solver works
-end to end for Booleans and integers.
+end to end for Booleans, integers and bit-vectors.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
@@ -70,7 +70,7 @@ evaluating any well-typed term gives a value of its type, and that a well-formed
 model exists. Eremos proves the cases it needs itself: values have the right sort
 because `Problem` has its own sorts, and
 [a model exists](../verification/EremosProofs/Model.lean) for any values of the
-Boolean and integer constants. A [small change to Logos](../logos-cpc-free-lemmas.md)
+constants of the sorts that Eremos has. A [small change to Logos](../logos-cpc-free-lemmas.md)
 would make both available in general, which matters more as sorts are added.
 
 ### Follow the Eunoia ecosystem's conventions, not its goals
@@ -154,7 +154,8 @@ Split the space of models into finitely many cells, and show that the formula is
 false on each. The [covering engine](../Eremos/Cover) does this:
 
 - **A cell gives each term a domain**, which describes the values it may have. For
-  Booleans and integers that is an interval. For a datatype it could be a set of
+  Booleans and integers that is an interval. For a bit-vector it is an interval and the
+  [bits that are known](../Eremos/Bits.lean). For a datatype it could be a set of
   constructors.
 - **Rules shrink cells.** A [rule](../Eremos/Rules.lean) says what an operator implies
   about the domains of its arguments and its result.
@@ -163,6 +164,9 @@ false on each. The [covering engine](../Eremos/Cover) does this:
 - **Explanations need no code from the theory.** To find out which facts a deduction
   needed, the search repeats the rule with fewer and weaker facts. So a rule and its
   proof are all that a new operator costs.
+- **Bit-vectors are not translated to Booleans.** A [rule](../Eremos/WordRules.lean)
+  for an addition works on the whole word at once, and a cover can still speak of a
+  single bit.
 - **Sums of inequalities relate terms.** A domain is about one term, so domains alone
   cannot refute `x < y ∧ y < x`. A cell also implies
   [linear inequalities](../Eremos/Linear.lean), and a weighted sum of them can be a
@@ -212,7 +216,9 @@ What was learned on the way:
 - **The checker finds bugs in the search.** Three mistakes in the search and the
   simplex showed up as rejected refutations, and none as a wrong answer.
 
-Still to do: bit-vectors, and the time spent in explanations and cover visits.
+Bit-vectors work, and solve 45 of 60 files of QF_BV on the first try. **Still to do:**
+linear inequalities for bit-vectors, without which `(u & v) > u` takes too long to
+refute, and the time spent in explanations and cover visits.
 
 **A trial with datatypes** added recursive datatypes to a copy of the solver, with
 constructors, testers and selectors. The solver needed only additions, and refuted

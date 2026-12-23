@@ -212,7 +212,7 @@ theorem numOf_mem {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {i : Nat}
   | any => simp [hd, Dom.itv] at h
   | num I =>
     rw [hd] at hvi
-    obtain ⟨n, hn, hI⟩ := Dom.mem_num.1 hvi
+    obtain ⟨n, hn, hI, _⟩ := Dom.mem_num.1 hvi
     exact numOf_eq hn ▸ hI
 
 theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : Source}

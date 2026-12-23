@@ -1,6 +1,6 @@
 import Eremos.Rules
-import EremosProofs.Dom
 import EremosProofs.Semantics
+import EremosProofs.WordRules
 
 /-!
 # The rules are sound
@@ -12,10 +12,6 @@ for every operator that has a rule. The proof uses only `Op.Spec`.
 namespace Eremos
 
 open Smtm Itv
-
-theorem forall_mem_given {α : Type u} {c : Bool} {l : List α} {P : α → Prop} :
-    (∀ z ∈ given c l, P z) ↔ (c = true → ∀ z ∈ l, P z) := by
-  cases c <;> simp [given]
 
 /-! ## Intervals
 
@@ -119,6 +115,35 @@ theorem le_sound (hi : f i = bit (decide (f a ≤ f b))) :
     have hab : ¬ f a ≤ f b := by omega
     simp [hi, hab]
 
+theorem wordLt_sound (hi : f i = bit (decide (f a < f b))) :
+    ∀ z ∈ impliedNum get i .wordLt [a, b], f z.1 ∈ z.2 := by
+  have hr := hf i; have ha := hf a; have hb := hf b
+  simp only [impliedNum, List.forall_mem_append, forall_mem_given, List.mem_cons,
+    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, mem_mk, mem_point,
+    Option.map_eq_some_iff]
+  refine ⟨⟨⟨fun h => ?_, fun h => ?_⟩, fun h => ?_⟩, fun h => ?_⟩
+  · have := one_le_of_isTrue hr h
+    have hab : f a < f b := by by_contra hn; simp [hn] at hi; omega
+    refine ⟨⟨by simp, ?_⟩, ?_, by simp⟩
+    · rintro _ ⟨u, hu, rfl⟩
+      have := hb.2 u hu; omega
+    · rintro _ ⟨l, hl, rfl⟩
+      have := ha.1 l hl; omega
+  · have := le_zero_of_isFalse hr h
+    have hab : f b ≤ f a := by by_contra hn; simp [not_le.1 hn] at hi; omega
+    exact ⟨⟨fun l hl => (hb.1 l hl).trans hab, by simp⟩, by simp, fun u hu => hab.trans (ha.2 u hu)⟩
+  · have := one_le_of_isTrue (mem_sub hb ha) h
+    have hab : f a < f b := by omega
+    simp [hi, hab]
+  · have := le_zero_of_isFalse (mem_sub hb ha) h
+    have hab : ¬ f a < f b := by omega
+    simp [hi, hab]
+
+theorem wordToInt_sound (hi : f i = f a) :
+    ∀ z ∈ impliedNum get i .wordToInt [a], f z.1 ∈ z.2 := by
+  simp only [impliedNum, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨hi ▸ hf a, hi ▸ hf i⟩
+
 omit hf in
 theorem mod_mem (n : Int) {k : Int} (hk : k ≠ 0) :
     n % k ∈ (⟨some 0, some (k.natAbs - 1)⟩ : Itv) := by
@@ -153,6 +178,16 @@ theorem impliedNum_term {get : Nat → Itv} {i : Nat} {op : Op} {args : List Nat
   unfold impliedNum at hz
   split at hz <;> grind [given]
 
+/-- The rules for bit-vectors speak only of the node and its arguments. -/
+theorem impliedWord_term {get : Nat → Dom} {i : Nat} {op : Op} {args : List Nat} :
+    ∀ z ∈ impliedWord get i op args, z.1 = i ∨ z.1 ∈ args := by
+  unfold impliedWord
+  split <;> first
+    | exact fun _ h => absurd h List.not_mem_nil
+    | simp only [List.forall_mem_append, forall_mem_given]
+      (repeat' apply And.intro) <;> (repeat' split) <;> simp [forall_mem_given]
+    | simp
+
 /-! ## Domains -/
 
 theorem map_eq_one {α : Type u} {β : Type v} {f : α → β} {l : List α} {x : β}
@@ -172,37 +207,45 @@ section dom
 variable {get : Nat → Dom} {v : Nat → SmtValue} (hv : ∀ j, v j ∈ get j) {i : Nat}
 include hv
 
-/-- To use a rule for numbers, show that the node and its arguments stand for
-numbers, and that the rule is sound for these. -/
-theorem implied_of_num {op : Op} {args : List Nat} (hop : implied get i ⟨op, args⟩ =
-      (impliedNum (fun j => (get j).itv) i op args).map fun (j, I) => (j, .num I))
+/-- To use the rules for numbers and bit-vectors, show that the node and its arguments
+stand for numbers, and that the rules are sound for these. -/
+theorem implied_of_num {op : Op} {args : List Nat} (hop : impliedByOp get i ⟨op, args⟩ =
+      (impliedNum (fun j => (get j).itv) i op args).map (fun (j, I) => (j, .num I)) ++
+        impliedWord get i op args)
     (hnum : ∀ j ∈ i :: args, (num? (v j)).isSome)
     (h : ∀ f : Nat → Int, (∀ j ∈ i :: args, num? (v j) = some (f j)) →
-      (∀ j, f j ∈ (get j).itv) → ∀ z ∈ impliedNum (fun j => (get j).itv) i op args, f z.1 ∈ z.2) :
-    ∀ z ∈ implied get i ⟨op, args⟩, v z.1 ∈ z.2 := by
+      (∀ j, (get j).Allows (f j)) →
+      (∀ z ∈ impliedNum (fun j => (get j).itv) i op args, f z.1 ∈ z.2) ∧
+        ∀ z ∈ impliedWord get i op args, z.2.Allows (f z.1)) :
+    ∀ z ∈ impliedByOp get i ⟨op, args⟩, v z.1 ∈ z.2 := by
   have hf : ∀ j ∈ i :: args, num? (v j) = some ((num? (v j)).getD 0) := by
     intro j hj
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hnum j hj)
     simp [hn]
-  have hmem : ∀ j, (num? (v j)).getD 0 ∈ (get j).itv := by
+  have hmem : ∀ j, (get j).Allows ((num? (v j)).getD 0) := by
     intro j
     cases hn : num? (v j) with
-    | some n => exact Dom.mem_itv hn (hv j)
+    | some n => exact Dom.allows_of_mem hn (hv j)
     | none =>
       cases hd : get j with
-      | any => exact mem_top _
+      | any => trivial
       | num I =>
         obtain ⟨n, hn', _⟩ := Dom.mem_num.1 (hd ▸ hv j)
         simp [hn] at hn'
+  obtain ⟨h1, h2⟩ := h _ hf hmem
   rw [hop]
-  simp only [List.mem_map, forall_exists_index, and_imp]
-  rintro _ z hz rfl
-  have hz' : z.1 ∈ i :: args := by simpa using impliedNum_term z hz
-  exact Dom.mem_num_of (hf z.1 hz') (h _ hf hmem z hz)
+  simp only [List.forall_mem_append, List.mem_map, forall_exists_index, and_imp]
+  constructor
+  · rintro _ z hz rfl
+    have hz' : z.1 ∈ i :: args := by simpa using impliedNum_term z hz
+    exact Dom.mem_num_of (hf z.1 hz') (h1 z hz)
+  · intro z hz
+    have hz' : z.1 ∈ i :: args := by simpa using impliedWord_term z hz
+    exact Dom.mem_of_allows (hf z.1 hz') (h2 z hz)
 
 theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
     (ht : __smtx_typeof_value (v a) = __smtx_typeof_value (v b)) (h : c = true ↔ v a = v b) :
-    ∀ z ∈ implied get i ⟨.eq, [a, b]⟩, v z.1 ∈ z.2 := by
+    ∀ z ∈ impliedByOp get i ⟨.eq, [a, b]⟩, v z.1 ∈ z.2 := by
   have hr := Dom.mem_itv (by rw [hc]; rfl) (hv i)
   have ha := hv a; have hb := hv b
   have eq_of_true (h' : (get i).itv.isTrue = true) : v a = v b := by
@@ -211,7 +254,7 @@ theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
   have ne_of_false (h' : (get i).itv.isFalse = true) : v a ≠ v b := by
     have := le_zero_of_isFalse hr h'
     cases c <;> simp_all
-  simp only [implied, List.forall_mem_append, forall_mem_given, List.mem_cons,
+  simp only [impliedByOp, List.forall_mem_append, forall_mem_given, List.mem_cons,
     List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hc, Dom.mem_bool, Bool.and_eq_true,
     beq_iff_eq]
   refine ⟨⟨⟨⟨fun h' => ?_, fun h' => ?_⟩, fun h' => ?_⟩, ?_⟩, ?_⟩
@@ -237,10 +280,10 @@ theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
 
 theorem ite_sound {c a b : Nat} {t : Bool} (hc : v c = .Boolean t)
     (h : v i = if t then v a else v b) :
-    ∀ z ∈ implied get i ⟨.ite, [c, a, b]⟩, v z.1 ∈ z.2 := by
+    ∀ z ∈ impliedByOp get i ⟨.ite, [c, a, b]⟩, v z.1 ∈ z.2 := by
   have ht := Dom.mem_itv (by rw [hc]; rfl) (hv c)
   have hr := hv i; have ha := hv a; have hb := hv b
-  simp only [implied, List.forall_mem_append, forall_mem_given, List.mem_cons,
+  simp only [impliedByOp, List.forall_mem_append, forall_mem_given, List.mem_cons,
     List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hc, Dom.mem_bool]
   refine ⟨⟨⟨⟨fun h' => ?_, fun h' => ?_⟩, fun h' => ?_⟩, fun h' => ?_⟩, ?_⟩
   · have := one_le_of_isTrue ht h'
@@ -253,52 +296,53 @@ theorem ite_sound {c a b : Nat} {t : Bool} (hc : v c = .Boolean t)
     cases t <;> simp_all
   · exact Dom.mem_join (by cases t <;> simp_all)
 
-/-- What a node implies about domains is true of the values in them. -/
-theorem implied_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
-    ∀ z ∈ implied get i n, v z.1 ∈ z.2 := by
+/-- What an operator implies about domains is true of the values in them. -/
+theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
+    ∀ z ∈ impliedByOp get i n, v z.1 ∈ z.2 := by
   obtain ⟨op, args⟩ := n
   simp only at h
   generalize hargs : args.map v = us at h
   generalize hi : v i = w at h
+  have hmod (n w : Nat) : n % 2 ^ w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
   cases h with
-  | const => simp [implied, impliedNum]
+  | const => simp [impliedByOp, impliedNum, impliedWord]
   | bool =>
     obtain rfl := List.map_eq_nil_iff.1 hargs
-    refine implied_of_num hv rfl (by simp [hi]) fun f hf _ => ?_
+    refine implied_of_num hv rfl (by simp [hi]) fun f hf _ => ⟨?_, by simp [impliedWord]⟩
     have := hf i (by simp)
     simp_all [impliedNum, mem_point, bit]
   | int =>
     obtain rfl := List.map_eq_nil_iff.1 hargs
-    refine implied_of_num hv rfl (by simp [hi]) fun f hf _ => ?_
+    refine implied_of_num hv rfl (by simp [hi]) fun f hf _ => ⟨?_, by simp [impliedWord]⟩
     have := hf i (by simp)
     simp_all [impliedNum, mem_point]
-  | not =>
-    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
-    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ?_
-    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
-      num?_boolean, Option.some.injEq] at hf
-    exact not_sound hm hf.2.symm hf.1.symm
   | eq ht hb =>
     obtain ⟨a, b, rfl, rfl, rfl⟩ := map_eq_two hargs
     exact eq_sound hv hi ht hb
   | ite ht =>
     obtain ⟨c, a, b, rfl, hc, rfl, rfl⟩ := map_eq_three hargs
     exact ite_sound hv hc hi
-  | div hk =>
+  | word hn =>
+    obtain rfl := List.map_eq_nil_iff.1 hargs
+    refine implied_of_num hv rfl (by simp [hi, num?_wordValue hn]) fun f hf hm =>
+      ⟨by simp [impliedNum], ?_⟩
+    have := hf i (by simp)
+    rw [hi, num?_wordValue hn, Option.some.injEq] at this
+    exact word_sound this.symm
+  | not | div hk | mod hk =>
     obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
-    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ?_
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨?_, by simp [impliedWord]⟩
+    have hm := fun j => (hm j).itv
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
-      num?_numeral, Option.some.injEq] at hf
-    exact div_sound hm hk (by rw [← hf.1, ← hf.2])
-  | mod hk =>
-    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
-    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ?_
-    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
-      num?_numeral, Option.some.injEq] at hf
-    exact mod_sound hm hk (by rw [← hf.1, ← hf.2])
-  | _ =>
+      num?_boolean, num?_numeral, Option.some.injEq] at hf
+    first
+      | exact not_sound hm hf.2.symm hf.1.symm
+      | exact div_sound hm hk (by rw [← hf.1, ← hf.2])
+      | exact mod_sound hm hk (by rw [← hf.1, ← hf.2])
+  | and | or | add | mul | le =>
     obtain ⟨a, b, rfl, ha, hb⟩ := map_eq_two hargs
-    refine implied_of_num hv rfl (by simp [hi, ha, hb]) fun f hf hm => ?_
+    refine implied_of_num hv rfl (by simp [hi, ha, hb]) fun f hf hm => ⟨?_, by simp [impliedWord]⟩
+    have hm := fun j => (hm j).itv
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha, hb,
       num?_boolean, num?_numeral, Option.some.injEq] at hf
     obtain ⟨h1, h2, h3⟩ := hf
@@ -308,6 +352,124 @@ theorem implied_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
       | exact add_sound hm (by rw [← h1, ← h2, ← h3])
       | exact mul_sound hm (by rw [← h1, ← h2, ← h3])
       | exact le_sound hm (by rw [← h1, ← h2, ← h3])
+  | wordLt hx hy =>
+    obtain ⟨a, b, rfl, ha, hb⟩ := map_eq_two hargs
+    have ha := congrArg num? ha; have hb := congrArg num? hb; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue hy, num?_boolean] at ha hb hi
+    refine implied_of_num hv rfl (by simp [hi, ha, hb]) fun f hf hm => ⟨?_, by simp [impliedWord]⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha, hb,
+      Option.some.injEq] at hf
+    obtain ⟨h1, h2, h3⟩ := hf
+    exact wordLt_sound (fun j => (hm j).itv) (by rw [← h1, ← h2, ← h3]; simp)
+  | wordToInt hx =>
+    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
+    have ha := congrArg num? ha; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_numeral] at ha hi
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨?_, by simp [impliedWord]⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
+      Option.some.injEq] at hf
+    exact wordToInt_sound (fun j => (hm j).itv) (by rw [← hf.1, ← hf.2])
+  | @intToWord w x =>
+    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
+    have hpos := two_pow_pos' w
+    have h0 := Int.emod_nonneg x hpos.ne'
+    have hlt := Int.emod_lt_of_pos x hpos
+    have hi := congrArg num? hi
+    rw [num?_wordValue (by omega), Int.toNat_of_nonneg h0] at hi
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
+      num?_numeral, Option.some.injEq] at hf
+    exact intToWord_sound hm hf.2.symm hf.1.symm
+  | @wordUnary g w x hx =>
+    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
+    have ha := congrArg num? ha; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue (hmod _ _)] at ha hi
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
+      Option.some.injEq] at hf
+    obtain ⟨h1, h2⟩ := hf
+    cases g with
+    | not =>
+      rw [WordUnary.apply, Nat.mod_eq_of_lt (by have := Nat.two_pow_pos w; omega)] at h1
+      exact wordNot_sound hm h2.symm hx h1.symm
+    | neg => exact wordNeg_sound hm h2.symm hx h1.symm
+  | extract hl hx =>
+    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
+    have ha := congrArg num? ha; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue (hmod _ _)] at ha hi
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
+      Option.some.injEq] at hf
+    exact extract_sound hm hl hf.2.symm hf.1.symm
+  | @zeroExtend w k x hx =>
+    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
+    have ha := congrArg num? ha; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue (hmod _ _)] at ha hi
+    rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) (by omega)))] at hi
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
+      Option.some.injEq] at hf
+    exact zeroExtend_sound hm hf.2.symm hf.1.symm
+  | @signExtend w k x hx =>
+    obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
+    have ha := congrArg num? ha; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue (hmod _ _)] at ha hi
+    have hle : 2 ^ w ≤ 2 ^ (k + w) := Nat.pow_le_pow_right (by omega) (by omega)
+    rw [Nat.mod_eq_of_lt (by unfold Eremos.signExtend; split <;> omega)] at hi
+    refine implied_of_num hv rfl (by simp [hi, ha]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
+      Option.some.injEq] at hf
+    exact signExtend_sound hm hf.2.symm hx hf.1.symm
+  | @concat u w x y hx hy =>
+    obtain ⟨a, b, rfl, ha, hb⟩ := map_eq_two hargs
+    have ha := congrArg num? ha; have hb := congrArg num? hb; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue hy, num?_wordValue (hmod _ _)] at ha hb hi
+    have hlt : x * 2 ^ w + y < 2 ^ (u + w) := by
+      have : (x + 1) * 2 ^ w ≤ 2 ^ u * 2 ^ w := Nat.mul_le_mul_right _ hx
+      rw [Nat.pow_add]; rw [Nat.add_mul] at this; omega
+    rw [Nat.mod_eq_of_lt hlt] at hi
+    refine implied_of_num hv rfl (by simp [hi, ha, hb]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha, hb,
+      Option.some.injEq] at hf
+    exact Eremos.concat_sound hm hf.2.1.symm hf.2.2.symm hy hf.1.symm
+  | @wordBinary g w x y hx hy =>
+    obtain ⟨a, b, rfl, ha, hb⟩ := map_eq_two hargs
+    have ha := congrArg num? ha; have hb := congrArg num? hb; have hi := congrArg num? hi
+    simp only [num?_wordValue hx, num?_wordValue hy, num?_wordValue (hmod _ _)] at ha hb hi
+    refine implied_of_num hv rfl (by simp [hi, ha, hb]) fun f hf hm => ⟨by simp [impliedNum], ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha, hb,
+      Option.some.injEq] at hf
+    obtain ⟨h1, h2, h3⟩ := hf
+    have hpos := Nat.two_pow_pos w
+    cases g <;> simp only [WordBinary.apply] at h1
+    case and =>
+      rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left hx)] at h1
+      exact wordAnd_sound hm h2.symm h3.symm h1.symm
+    case or =>
+      rw [Nat.mod_eq_of_lt (Nat.or_lt_two_pow hx hy)] at h1
+      exact wordOr_sound hm h2.symm h3.symm h1.symm
+    case xor =>
+      rw [Nat.mod_eq_of_lt (Nat.xor_lt_two_pow hx hy)] at h1
+      exact wordXor_sound hm h2.symm h3.symm h1.symm
+    case add => exact wordAdd_sound hm h2.symm h3.symm hx hy h1.symm
+    case mul => exact wordMul_sound hm h2.symm h3.symm hx hy h1.symm
+    case udiv =>
+      rw [Nat.mod_eq_of_lt (by have := Nat.div_le_self x y; split <;> omega)] at h1
+      exact wordUdiv_sound hm h2.symm h3.symm h1.symm
+    case urem =>
+      rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le x y) hx)] at h1
+      exact wordUrem_sound hm h2.symm h3.symm h1.symm
+    case shl => exact wordShl_sound hm h2.symm h3.symm h1.symm
+    case lshr =>
+      rw [Nat.mod_eq_of_lt (by have := Nat.div_le_self x (2 ^ y); split <;> omega)] at h1
+      exact wordLshr_sound hm h2.symm h3.symm h1.symm
+
+/-- What a node implies about domains is true of the values in them. -/
+theorem implied_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
+    ∀ z ∈ implied get i n, v z.1 ∈ z.2 := by
+  simp only [implied, List.forall_mem_append, forall_mem_given, List.mem_cons, List.not_mem_nil,
+    or_false, forall_eq]
+  exact ⟨impliedByOp_sound hv h, fun _ => Dom.mem_reduce (hv i)⟩
 
 end dom
 

@@ -142,6 +142,27 @@ theorem mem_div {n k : Int} {I : Itv} (hk : k ≠ 0) (hn : n ∈ I) : n / k ∈ 
       omega
     rcases I with ⟨_ | a, _ | b⟩ <;> simp_all
 
+theorem mem_wrap {n m : Int} {I : Itv} (hm : 0 < m) (hn : n ∈ I) : n % m ∈ I.wrap m := by
+  unfold wrap
+  split
+  · next l h =>
+    split
+    · next hq =>
+      rw [mem_mk] at hn
+      have h1 := hn.1 l rfl
+      have h2 := hn.2 h rfl
+      have h3 := Int.ediv_le_ediv hm h1
+      have h4 := Int.ediv_le_ediv hm h2
+      have e1 := Int.mul_ediv_add_emod l m
+      have e2 := Int.mul_ediv_add_emod n m
+      have e3 := Int.mul_ediv_add_emod h m
+      have hln : l / m = n / m := by omega
+      rw [hln] at e1; rw [← hq, hln] at e3
+      simp only [mem_mk, Option.some.injEq, forall_eq']
+      omega
+    · exact mem_top _
+  · exact mem_top _
+
 theorem mem_without {n m : Int} {I : Itv} (hn : n ∈ I) (h : n ≠ m) : n ∈ I.without m := by
   unfold without
   split

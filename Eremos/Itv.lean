@@ -81,6 +81,12 @@ def div (I : Itv) (k : Int) : Itv :=
   if 0 < k then ⟨I.lo.map (· / k), I.hi.map (· / k)⟩
   else ⟨I.hi.map (· / k), I.lo.map (· / k)⟩
 
+/-- The members modulo `m`, for `m > 0`, if they all have the same quotient. -/
+def wrap (m : Int) (I : Itv) : Itv :=
+  match I with
+  | ⟨some l, some h⟩ => if l / m = h / m then ⟨some (l % m), some (h % m)⟩ else top
+  | _ => top
+
 /-- An interval that contains every member other than `n`. -/
 def without (I : Itv) (n : Int) : Itv :=
   if I.lo = some n then atLeast (n + 1)

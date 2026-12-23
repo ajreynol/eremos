@@ -1,3 +1,4 @@
+import Eremos.Bits
 import Eremos.Cover.Arithmetic
 import Eremos.Cover.Axioms
 import Eremos.Cover.Check
@@ -14,3 +15,5 @@ import Eremos.Rules
 import Eremos.Script
 import Eremos.Sexp
 import Eremos.Solve
+import Eremos.Word
+import Eremos.WordRules
