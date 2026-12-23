@@ -1,0 +1,23 @@
+name = "Eremos"
+version = "0.1.0"
+defaultTargets = ["Eremos", "EremosTests"]
+
+# Logos: the terms and the type checker of its SMT-LIB semantics. The solver
+# uses only `Cpc.SmtSyntax` and what it imports, which needs no Mathlib. Keep
+# `rev` equal to the one in verification/lakefile.toml; scripts/run-ci.sh
+# compares them.
+[[require]]
+name = "Cpc"
+git = "https://github.com/cvc5/logos"
+rev = "3f0b4a6ad29610901e6bc9e7aa6afb4a445b9435"
+
+# The solver. `warningAsError` rejects `sorry`.
+[[lean_lib]]
+name = "Eremos"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+# Tests that run while they compile (`#guard`).
+[[lean_lib]]
+name = "EremosTests"
+srcDir = "test"
+moreLeanArgs = ["-DwarningAsError=true"]

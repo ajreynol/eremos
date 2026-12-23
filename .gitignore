@@ -1,0 +1,6 @@
+# Lake build outputs and fetched dependencies (both projects)
+.lake/
+
+# Untracked working space
+scratch/
+*.local.md

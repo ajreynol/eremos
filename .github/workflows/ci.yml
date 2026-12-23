@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The solver compiles without Mathlib, and its tests pass.
+  solver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+      - run: bash scripts/run-ci.sh pins solver
+
+  # Lean accepts the soundness proofs, and they pass the audit of their axioms,
+  # imports and compiled code (verification/EremosAudit.lean).
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+      - uses: actions/cache@v5
+        id: dependencies
+        with:
+          path: verification/.lake/packages
+          key: verification-${{ runner.os }}-${{ hashFiles('verification/lean-toolchain', 'verification/lakefile.toml', 'verification/lake-manifest.json', 'scripts/cache-mathlib.sh') }}
+      - if: steps.dependencies.outputs.cache-hit != 'true'
+        run: bash scripts/cache-mathlib.sh
+      - run: bash scripts/run-ci.sh proofs

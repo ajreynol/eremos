@@ -1,0 +1,30 @@
+name = "EremosVerification"
+version = "0.1.0"
+defaultTargets = ["EremosProofs", "EremosAudit"]
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.36.0"
+
+# Logos: the model semantics and the lemmas about it. The same revision as the
+# `Cpc` requirement in ../lakefile.toml.
+[[require]]
+name = "LogosVerification"
+git = "https://github.com/cvc5/logos"
+rev = "3f0b4a6ad29610901e6bc9e7aa6afb4a445b9435"
+subDir = "verification"
+
+[[require]]
+name = "Eremos"
+path = ".."
+
+# The soundness proofs. `warningAsError` rejects `sorry`.
+[[lean_lib]]
+name = "EremosProofs"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+# Checks on the proofs that fail the build: axioms, imports and compiled code.
+[[lean_lib]]
+name = "EremosAudit"
+moreLeanArgs = ["-DwarningAsError=true"]
