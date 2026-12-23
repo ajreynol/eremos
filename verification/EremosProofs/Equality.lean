@@ -16,6 +16,23 @@ theorem spec_eq {us : List SmtValue} {w : SmtValue} (h : Op.Spec .eq us w) :
     ∃ x y b, us = [x, y] ∧ w = .Boolean b ∧ (b = true ↔ x = y) := by
   cases h with | eq _ hb => exact ⟨_, _, _, rfl, rfl, hb⟩
 
+/-- The sides of an equation have the same type. -/
+theorem spec_eq_typeof {x y w : SmtValue} (h : Op.Spec .eq [x, y] w) :
+    __smtx_typeof_value x = __smtx_typeof_value y := by
+  cases h with | eq h => exact h
+
+/-- What an application of a constructor says. -/
+theorem spec_construct {d : Datatype} {c : Nat} {us : List SmtValue} {w : SmtValue}
+    (h : Op.Spec (.construct d c) us w) :
+    w = d.built c us ∧ ∃ ss, d.fields c = some ss ∧ Typed us ss := by
+  cases h with | construct h hus => exact ⟨rfl, _, h, hus⟩
+
+/-- What a selector says about values that its constructor builds. -/
+theorem spec_select {d : Datatype} {c k : Nat} {us : List SmtValue} {w : SmtValue}
+    (h : Op.Spec (.select d c k) us w) :
+    ∃ u v, us = [u] ∧ w = v ∧ ∀ vs, u = d.built c vs → vs[k]? = some v := by
+  cases h with | select _ _ _ _ h => exact ⟨_, _, rfl, rfl, h⟩
+
 /-- The models give everything but bound variables the same value. -/
 structure Similar (M N : SmtModel) : Prop where
   values : ∀ x T, native_model_lookup M x T = native_model_lookup N x T
@@ -29,15 +46,19 @@ theorem Similar.apply {M N : SmtModel} (h : Similar M N) (f x : SmtValue) :
   unfold __smtx_model_eval_apply native_eval_fun_apply model_fun_lookup
   rw [h.funs]
 
+theorem Similar.select {M N : SmtModel} (h : Similar M N) (s : native_String)
+    (dd : SmtDatatypeDecl) (c k : Nat) (x : SmtValue) :
+    __smtx_model_eval_dt_sel M s dd c k x = __smtx_model_eval_dt_sel N s dd c k x := by
+  unfold __smtx_model_eval_dt_sel
+  rw [h.values, h.apply]
+
 /-- The value of a term without binders depends only on the values of its arguments. -/
 theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : op.binds = none)
     (hvar : M = N ∨ ∀ l s, op ≠ .var l s) {ts us : List SmtTerm}
     (h : ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval N)) :
     __smtx_model_eval M (op.toSmt ts) = __smtx_model_eval N (op.toSmt us) := by
-  by_cases hop : ∃ f ps s, op = .apply f ps s
-  · obtain ⟨f, ps, s, rfl⟩ := hop
-    simp only [Op.toSmt]
-    have key : ∀ (ts us : List SmtTerm) (f g : SmtTerm),
+  by_cases hop : (∃ f ps s, op = .apply f ps s) ∨ ∃ d c, op = .construct d c
+  · have key : ∀ (ts us : List SmtTerm) (f g : SmtTerm),
         ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval N) →
         (∀ s d i j, f ≠ .DtSel s d i j) → (∀ s d i, f ≠ .DtTester s d i) →
         (∀ s d i j, g ≠ .DtSel s d i j) → (∀ s d i, g ≠ .DtTester s d i) →
@@ -54,8 +75,11 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
           simp only [List.map_cons, List.cons.injEq] at h
           refine ih us _ _ h.2 (by simp) (by simp) (by simp) (by simp) ?_
           rw [eval_apply hf hf', eval_apply hg hg', h.1, hfg, hMN.apply]
-    exact key ts us _ _ h (by simp) (by simp) (by simp) (by simp)
-      (by simp only [__smtx_model_eval, hMN.values])
+    rcases hop with ⟨f, ps, s, rfl⟩ | ⟨d, c, rfl⟩ <;> simp only [Op.toSmt]
+    · exact key ts us _ _ h (by simp) (by simp) (by simp) (by simp)
+        (by simp only [__smtx_model_eval, hMN.values])
+    · exact key ts us _ _ h (by simp) (by simp) (by simp) (by simp)
+        (by simp only [__smtx_model_eval])
   · have hlen : ts.length = us.length := by simpa using congrArg List.length h
     obtain _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, ts⟩⟩⟩⟩ := ts <;>
       obtain _ | ⟨a', _ | ⟨b', _ | ⟨c', _ | ⟨d', us⟩⟩⟩⟩ := us <;>
@@ -64,12 +88,13 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
       simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at h
       cases op <;> first
         | (simp only [Op.toSmt, __smtx_model_eval]; done)
-        | exact absurd ⟨_, _, _, rfl⟩ hop
+        | exact absurd (.inl ⟨_, _, _, rfl⟩) hop
+        | exact absurd (.inr ⟨_, _, rfl⟩) hop
         | (rcases hvar with rfl | hvar
            · simp only [Op.toSmt, __smtx_model_eval]
            · exact absurd rfl (hvar _ _))
         | (simp [Op.binds] at hbinds; done)
-        | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply]; done)
+        | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply, hMN.select]; done)
         | (rename_i f w; cases f <;>
             simp only [Op.toSmt, WordUnary.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
 
@@ -150,6 +175,13 @@ theorem den_eq_of_equation {e a b : Nat} (he : p.nodes[e]? = some ⟨.eq, [a, b]
   have := Itv.one_le_of_isTrue (Dom.mem_itv (by rw [hr]; rfl) (hv e)) h
   exact hb.1 (by cases c <;> simp_all)
 
+omit hv in
+/-- What the operator of a node says. -/
+theorem spec_node {i : Nat} {n : Node} (h : p.nodes[i]? = some n) :
+    n.op.Spec (n.args.map (p.den M)) (p.den M i) := by
+  obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 h
+  exact p.spec hp hM hi
+
 theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b : Nat}
     (h : l.pair p p.sorts get c = some (a, b)) : p.den M a = p.den M b := by
   cases l with
@@ -219,6 +251,42 @@ theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b :
             simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true, List.length_cons,
               Nat.add_right_cancel_iff] at hlen hargs
             rw [List.map_cons, List.map_cons, hc.same hargs.1, ih bs hlen hargs.2]
+      · simp at h
+    · simp at h
+  | field i k =>
+    simp only [Link.pair] at h
+    split at h
+    · next d n j x e m args hi hk =>
+      split at h
+      · next hall =>
+        obtain ⟨rfl, rfl, hxk⟩ := hall
+        obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.1 h
+        cases h
+        have hi := spec_node hp hM hi
+        have hk := spec_node hp hM hk
+        simp only [List.map_cons, List.map_nil] at hi
+        rw [hc.same hxk] at hi
+        obtain ⟨u, w, hu, hw, hbuilt⟩ := spec_select hi
+        have := hbuilt _ ((List.cons.inj hu).1 ▸ (spec_construct hk).1)
+        rw [List.getElem?_map, hy] at this
+        rw [hw]
+        exact (Option.some.inj this).symm
+      · simp at h
+    · simp at h
+  | argument x y j =>
+    simp only [Link.pair] at h
+    split at h
+    · next d n xs e m ys hx hy =>
+      split at h
+      · next hall =>
+        obtain ⟨rfl, rfl, hxy⟩ := hall
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
+          Prod.mk.injEq] at h
+        obtain ⟨a', ha, b', hb, rfl, rfl⟩ := h
+        have hx := (spec_construct (spec_node hp hM hx)).1
+        have hy := (spec_construct (spec_node hp hM hy)).1
+        have := congrArg (·[j]?) (d.built_inj (hx.symm.trans ((hc.same hxy).trans hy))).2
+        simpa [ha, hb] using this
       · simp at h
     · simp at h
 

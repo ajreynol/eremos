@@ -6,10 +6,12 @@ import Eremos.Equality
 
 Congruence closure that can be undone. It keeps classes of equal terms, a table with the
 applications by the classes of their arguments, and a forest whose edges say why terms
-were merged. A path in the forest gives the links that `Eremos/Equality.lean` checks.
+were merged. A path in the forest gives the links that `Eremos/Equality.lean` checks. When a
+class has an application of a constructor, the selectors of its terms equal the arguments,
+and so do the arguments of any other one.
 
 Only terms that matter for functions take part: applications, their arguments, terms of
-declared sorts, and what these are compared with.
+declared sorts and datatypes, and what these are compared with.
 -/
 
 namespace Eremos.Cover
@@ -34,10 +36,10 @@ def Equations.ofGraph (g : Graph) : Equations := Id.run do
   let sorts := g.sorts
   let mut member := Array.replicate size false
   for i in [0:size] do
-    if sorts[i]! matches some (.declared _) then member := member.set! i true
+    if sorts[i]! matches some (.declared _) | some (.datatype _) then member := member.set! i true
     -- This includes the terms without variables in patterns.
-    if let ⟨.apply .., args⟩ := g.nodes[i]! then
-      member := (i :: args).foldl (·.set! · true) member
+    let n := g.nodes[i]!
+    if n.op.isFunction then member := (i :: n.args).foldl (·.set! · true) member
   if !member.any id then return {}
   -- What a member is compared with is one too, and so are the branches of an `ite`.
   let mut changed := true
@@ -59,8 +61,10 @@ def Equations.ofGraph (g : Graph) : Equations := Id.run do
   let mut branches := users
   for i in [0:size] do
     if g.isOpen i then continue
-    match g.nodes[i]! with
-    | ⟨.apply .., args⟩ => users := args.eraseDups.foldl (fun us a => us.modify a (·.push i)) users
+    let n := g.nodes[i]!
+    if n.op.isFunction then
+      users := n.args.eraseDups.foldl (fun us a => us.modify a (·.push i)) users
+    match n with
     | ⟨.eq, [a, b]⟩ =>
       if member[a]! then equations := (equations.modify a (·.push i)).modify b (·.push i)
     | ⟨.ite, [c, _, _]⟩ => if member[i]! then branches := branches.modify c (·.push i)
@@ -77,6 +81,7 @@ inductive Undo where
   | application (key : Nat × List Nat)
   | value (key : Srt × Int)
   | known (root : Nat)
+  | built (root : Nat)
 deriving Inhabited
 
 structure Classes where
@@ -91,8 +96,10 @@ structure Classes where
   applications : Std.HashMap (Nat × List Nat) Nat := {}
   /-- An argument of a function with each value. -/
   values : Std.HashMap (Srt × Int) Nat := {}
-  /-- A term with a single value in each class, by its root. -/
+  /-- A term with a single value or constructor in each class, by its root. -/
   known : Array (Option Nat) := #[]
+  /-- An application of a constructor in each class, by its root. -/
+  built : Array (Option Nat) := #[]
   /-- What to undo, with the length of the search's trail when it was done. -/
   trail : Array (Nat × Undo) := #[]
   /-- The part of the search's trail that has been looked at. -/
@@ -110,6 +117,7 @@ def ofSize (n : Nat) : Classes where
   terms := (Array.range n).map (#[·])
   edge := Array.replicate n none
   known := Array.replicate n none
+  built := Array.replicate n none
 
 /-- Make a term the root of its tree in the forest. -/
 def reroot (c : Classes) (a : Nat) : Classes := Id.run do
@@ -143,6 +151,7 @@ def backtrack (c : Classes) (size : Nat) : Classes := Id.run do
     | .application key => c := { c with applications := c.applications.erase key }
     | .value key => c := { c with values := c.values.erase key }
     | .known r => c := { c with known := c.known.set! r none }
+    | .built r => c := { c with built := c.built.set! r none }
   return { c with seen := min c.seen size, found := #[] }
 
 /-- The links that show that two terms of one class are equal, in the order in which the
@@ -168,8 +177,11 @@ where
       if s.1.contains t then continue
       s := (s.1.insert t, s.2)
       if let some (_, l) := c.edge[t]! then
-        if let .congruence x y := l then
-          for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args do s := go x y s
+        match l with
+        | .congruence x y => for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args do s := go x y s
+        | .field i k => s := go (g.nodes[i]!.args.headD 0) k s
+        | .argument x y _ => s := go x y s
+        | _ => pure ()
         s := (s.1, s.2.push l)
     return s
 
@@ -182,6 +194,16 @@ def enter (g : Graph) (i «at» : Nat) (c : Classes) : Nat × Classes :=
   | some j => (j, c)
   | none => (i, { c with
       applications := c.applications.insert key i, trail := c.trail.push («at», .application key) })
+
+/-- What the selectors of terms that equal `k`, an application of a constructor, equal. -/
+def fields (g : Graph) (q : Equations) (k : Nat) (terms : Array Nat) : List (Nat × Nat × Link) :=
+  match g.nodes[k]! with
+  | ⟨.construct d c, args⟩ =>
+    terms.foldl (init := []) fun found t => q.users[t]!.foldl (init := found) fun found i =>
+      match g.nodes[i]!.op with
+      | .select e c' j => if c = c' ∧ d = e then (i, args[j]!, .field i k) :: found else found
+      | _ => found
+  | _ => []
 
 /-- Merge the classes of terms, and those of other terms that are then equal. `at` is the
 length of the search's trail. -/
@@ -205,7 +227,7 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
       -- What the terms have in common.
       match c.known[small]!, c.known[big]! with
       | some x, some y =>
-        if doms[x]!.point? != doms[y]!.point? then c := { c with found := c.found.push (.same x y, x) }
+        if doms[x]!.single? != doms[y]!.single? then c := { c with found := c.found.push (.same x y, x) }
       | some x, none =>
         let others := c.terms[big]!.take (c.terms[big]!.size - moved.size)
         c := { c with
@@ -216,6 +238,19 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
         if doms[a]! != .any && doms[a]! != doms[b]! then
           c := { c with found := (c.found.push (.same a b, a)).push (.same a b, b) }
       let mut rest := rest
+      match c.built[small]!, c.built[big]! with
+      | some x, some y =>
+        if g.head[x]! == g.head[y]! then
+          for (j, x', y') in (List.range g.nodes[x]!.args.length).zip
+              (g.nodes[x]!.args.zip g.nodes[y]!.args) do
+            rest := (x', y', .argument x y j) :: rest
+        else c := { c with found := c.found.push (.same x y, x) }
+      | some x, none =>
+        let others := c.terms[big]!.take (c.terms[big]!.size - moved.size)
+        c := { c with built := c.built.set! big (some x), trail := c.trail.push («at», .built big) }
+        rest := fields g q x others ++ rest
+      | none, some y => rest := fields g q y moved ++ rest
+      | none, none => pure ()
       for t in moved do
         for e in q.equations[t]! do
           if let ⟨.eq, [x, y]⟩ := g.nodes[e]! then
@@ -246,15 +281,15 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
         new := (i, if d.itv.isTrue then a else b, .branch i) :: new
   if q.member[t]! then
     let r := c.root[t]!
-    match d.point?, g.sorts[t]! with
+    match d.single?, g.sorts[t]! with
     | some n, some s =>
       match c.known[r]! with
-      | some x => if doms[x]!.point? != some n then c := { c with found := c.found.push (.same t x, t) }
+      | some x => if doms[x]!.single? != some n then c := { c with found := c.found.push (.same t x, t) }
       | none =>
         c := { c with
           known := c.known.set! r (some t), trail := c.trail.push («at», .known r)
           found := c.terms[r]!.foldl (fun f u => if u == t then f else f.push (.same u t, u)) c.found }
-      if !q.users[t]!.isEmpty then
+      if d.point?.isSome && !q.users[t]!.isEmpty then
         match c.values[(s, n)]? with
         | some u => new := (t, u, .value t u) :: new
         | none => c := { c with
@@ -274,12 +309,17 @@ def update (g : Graph) (q : Equations) (doms : Array Dom)
   if !c.started then
     c := { c with started := true }
     for i in [0:g.nodes.size] do
+      if g.nodes[i]!.op matches .construct .. && !g.isOpen i then
+        c := { c with built := c.built.set! i (some i) }
+    for i in [0:g.nodes.size] do
       if let ⟨.eq, [a, b]⟩ := g.nodes[i]! then
         if a == b && q.member[a]! then c := { c with found := c.found.push (.equation i, i) }
-      if g.nodes[i]!.op matches .apply .. && !g.isOpen i then
+      if g.nodes[i]!.op.isFunction && !g.isOpen i then
         let (other, c') := c.enter g i 0
         c := c'
         if other != i then c := c.merge g q doms 0 [(i, other, .congruence i other)]
+      if g.nodes[i]!.op matches .construct .. && !g.isOpen i then
+        c := c.merge g q doms 0 (fields g q i #[i])
     for t in [0:g.nodes.size] do unless g.isOpen t do c := c.visit g q doms 0 t
   let first := size - changed.size
   for k in [0:changed.size] do c := c.visit g q doms (first + k + 1) changed[k]!

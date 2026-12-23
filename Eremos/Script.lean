@@ -48,6 +48,7 @@ def showSort : Srt → String
   | .int => "Int"
   | .word w => s!"(_ BitVec {w})"
   | .declared id => s!"the declared sort {id}"
+  | .datatype d => Sexp.quote d.name
 
 def showVal : Val → String
   | .bool b => toString b
@@ -117,6 +118,17 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
     s.read (Reader.declare x params srt) fun _ s => done s
   | "declare-sort", [.symbol x, .numeral 0] | "declare-sort", [.symbol x] =>
     s.read (Reader.declareSort x) fun _ s => done s
+  | "declare-datatype", [.symbol x, constructors] =>
+    s.read (Reader.declareDatatypes [(x, constructors)]) fun _ s => done s
+  | "declare-datatypes", [.list names, .list datatypes] =>
+    s.read (do
+      if names.isEmpty || names.length != datatypes.length then
+        Reader.malformed "expected one declaration for each datatype"
+      let names ← names.mapM fun
+        | .list [.symbol x, .numeral 0] => return x
+        | .list [.symbol _, .numeral _] => Reader.unsupported "datatypes with parameters"
+        | _ => Reader.malformed "expected the name of a datatype"
+      Reader.declareDatatypes (names.zip datatypes)) fun _ s => done s
   | "define-sort", [.symbol x, .list [], srt] =>
     s.read (do Reader.addSort x (← Reader.readSort srt)) fun _ s => done s
   | "define-const", [.symbol x, srt, body] | "define-fun", [.symbol x, .list [], srt, body] =>
@@ -158,8 +170,7 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
   | "get-info", [.keyword _] | "get-option", [.keyword _] | "get-value", [_]
   | "get-assertions", [] | "get-assignment", [] | "get-proof", []
   | "get-unsat-assumptions", [] | "get-unsat-core", [] => .continue s ["unsupported"]
-  | "declare-sort", _ :: _ | "define-sort", _ :: _ | "declare-datatype", _ :: _
-  | "declare-datatypes", _ :: _ | "define-fun-rec", _ :: _ | "define-funs-rec", _ :: _ => s.block name
+  | "declare-sort", _ :: _ | "define-sort", _ :: _ | "define-fun-rec", _ :: _ | "define-funs-rec", _ :: _ => s.block name
   | _, _ =>
     if Sexp.reservedWords.contains name || name == "define-const" then
       .error s!"{name} has the wrong arguments"

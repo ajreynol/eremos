@@ -13,6 +13,12 @@ Nothing here is proven. The checker computes everything again for the last graph
 
 namespace Eremos.Cover
 
+/-- Whether an operator is a function whose values the search compares: a declared function,
+or one of a datatype. -/
+def _root_.Eremos.Op.isFunction : Op → Bool
+  | .apply .. | .construct .. | .select .. | .test .. => true
+  | _ => false
+
 /-- An instance, which is true if the quantifier is, or false if `witness`. -/
 structure Made where
   terms : List Nat
@@ -131,6 +137,12 @@ def addMod (k : Int) (a : Nat) : GraphM Nat := do
   let _ ← add ⟨.eq, [r, ← add ⟨.add, [a, t]⟩]⟩
   return r
 
+/-- Add what the constructor with index `c` builds from the fields of a term, and the
+equation that says that it is the term. -/
+def unfold (d : Datatype) (c x : Nat) : GraphM Unit := do
+  let fields ← (List.range ((d.fields c).getD []).length).mapM fun k => add ⟨.select d c k, [x]⟩
+  let _ ← add ⟨.eq, [x, ← add ⟨.construct d c, fields⟩]⟩
+
 /-- Add the terms that the axioms need for the nodes from `start` on. -/
 def addTerms (start : Nat) : GraphM Unit := do
   let g ← get
@@ -216,7 +228,7 @@ def anyOf (s : Srt) : GraphM Nat := do
   | .bool => add ⟨.bool true, []⟩
   | .int => add ⟨.int 0, []⟩
   | .word w => add ⟨.word w 0, []⟩
-  | .declared _ => add ⟨.witness 0 s, [← add ⟨.bool true, []⟩]⟩
+  | .declared _ | .datatype _ => add ⟨.witness 0 s, [← add ⟨.bool true, []⟩]⟩
 
 /-- Instances that show that a quantifier is false, for all of its variables. -/
 partial def refute (q : Nat) : GraphM (List Instance) := do
@@ -255,7 +267,7 @@ def choosePatterns (g : Graph) (q : Nat) : List (List Nat) := Id.run do
     let n := g.nodes[a]!
     let free := g.free[a]!
     if n.args.any inside.contains then inside := inside.insert a
-    else if n.op matches .apply .. then
+    else if n.op matches .apply .. | .construct .. | .select .. then
       if free.isEmpty || !free.all vars.contains then continue
       if vars.all free.contains then
         found := [a] :: found

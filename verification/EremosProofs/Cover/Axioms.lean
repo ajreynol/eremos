@@ -92,6 +92,39 @@ theorem eq_of_polynomial {a b : Nat} (ha : p.sortOf a = some .int) (hb : p.sortO
   rw [h, polynomials_sound hall b, numOf_numeral hx, numOf_numeral hy] at hxy
   rw [hx, hy, hxy]
 
+/-- A value is what a constructor builds from its fields, or another one builds it. -/
+theorem unfold_sound {i a b c : Nat} {d : Datatype} {args : List Nat}
+    (hi : Op.Spec .eq [p.den M a, p.den M b] (p.den M i))
+    (hb : p.nodes[b]? = some ⟨.construct d c, args⟩)
+    (hargs : (args.zipIdx.all fun (x, k) => p.nodes[x]? == some ⟨.select d c k, [a]⟩) = true) :
+    Holds [(i, .bool true), (a, .oneOf d.size (Bits.diff (Bits.mask d.size) (2 ^ c)))] (p.den M) := by
+  obtain ⟨hb, ss, hf, hss⟩ := spec_construct (spec_node hp hM hb)
+  have hsort : __smtx_typeof_value (p.den M a) = Srt.toSmt (.datatype d) := by
+    rw [spec_eq_typeof hi, hb, d.typeof_built hf hss]
+  obtain ⟨u, w, e, huw, hi, he⟩ := spec_eq hi
+  simp only [List.cons.injEq, and_true] at huw
+  obtain ⟨rfl, rfl⟩ := huw
+  obtain ⟨c', us, ss', hf', hus, ha⟩ := d.exists_built hsort
+  by_cases hc : c' = c
+  · subst hc
+    obtain rfl : ss' = ss := by simpa [hf'] using hf
+    refine ⟨_, List.mem_cons_self, ?_⟩
+    rw [hi, Dom.mem_bool, he, hb]
+    rw [ha]
+    have hlen : us.length = (args.map (p.den M)).length := hus.length_eq.trans hss.length_eq.symm
+    refine congrArg _ (List.ext_getElem hlen fun k hk hk' => ?_)
+    have hk' : k < args.length := by simpa using hk'
+    have hx := List.all_eq_true.1 hargs (args[k], k) (List.mk_mem_zipIdx_iff_getElem?.2 (by simp))
+    obtain ⟨u, v, hu, hv, h⟩ := spec_select (spec_node hp hM (by simpa using hx))
+    obtain rfl := (List.cons.inj hu).1
+    have := h us ha
+    rw [List.getElem?_eq_getElem hk, Option.some.injEq] at this
+    rw [this, List.getElem_map, hv]
+  · refine ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, ?_⟩
+    rw [ha]
+    refine Dom.mem_oneOf.2 ⟨c', d.built?_built _ _, ?_⟩
+    simp [d.lt_size hf', Ne.symm hc]
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
@@ -104,7 +137,7 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
   split
   · next a b =>
     simp only [List.forall_mem_append]
-    refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
+    refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
     all_goals split
     · next j k hj hk =>
       obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
@@ -160,6 +193,13 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
         hbool he, hiff, ← hargs.1, ← hargs.2]
       exact eq_of_polynomial hp hM h.1 h.2.1 h.2.2
+    · simp
+    · next hb =>
+      split
+      · next h =>
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]
+        exact unfold_sound hp hM hspec hb h
+      · simp
     · simp
   · next k a =>
     split

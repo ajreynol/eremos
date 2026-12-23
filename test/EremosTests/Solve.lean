@@ -340,6 +340,48 @@ def nested : Problem :=
     [[(8, .bool false), (13, .bool true)]]
 #guard nested.free.getD 7 [] == [(0, .int)] && nested.free.getD 13 [] == []
 
+/-! ## Datatypes -/
+
+/-- The datatype with a name in a block, or one with a single value if the block is wrong. -/
+def datatype (name : String) (block : Block) : Datatype :=
+  if h : (block.has name && block.validIn block) = true then ⟨name, block, h⟩
+  else ⟨"error", .cons "error" (.cons .nil .nil) .nil, by simp [Block.has, Block.find,
+    Block.validIn, Constructors.valid, Fields.valid, Constructors.grounded, Fields.grounded]⟩
+
+/-- Lists of integers: `nil`, and `cons` with a number and a list. -/
+def list : Datatype :=
+  datatype "L" (.cons "L" (.cons .nil (.cons (.cons .int (.cons (.inner "L") .nil)) .nil)) .nil)
+
+#guard list.size == 2
+-- A block has to have values, and to declare what it refers to.
+#guard (datatype "L" (.cons "L" (.cons (.cons (.inner "L") .nil) .nil) .nil)).name == "error"
+#guard (datatype "L" (.cons "L" (.cons .nil (.cons (.cons (.inner "M") .nil) .nil)) .nil)).name ==
+  "error"
+#guard (datatype "M" (.cons "L" (.cons .nil .nil) .nil)).name == "error"
+#guard list.fields 0 == some []
+#guard list.fields 1 == some [.int, .datatype list]
+#guard list.fields 2 == none
+
+/-- `a`, `b`, their fields, what `cons` builds from those of `a`, and `a` equals that. -/
+def unfolded (first second : Nat) : Problem := { nodes := #[⟨.const "a" (.datatype list), []⟩,
+  ⟨.const "b" (.datatype list), []⟩, ⟨.select list 1 0, [0]⟩, ⟨.select list 1 1, [0]⟩,
+  ⟨.select list 1 0, [1]⟩, ⟨.construct list 1, [first, second]⟩, ⟨.eq, [0, 5]⟩] }
+
+#guard (unfolded 2 3).wellFormed && (unfolded 2 0).wellFormed
+#guard !(unfolded 3 2).wellFormed && !(unfolded 2 2).wellFormed
+#guard (coversOf (unfolded 2 3) {} (.node 6)).contains [(6, .bool true), (0, .oneOf 2 1)]
+-- The fields have to be those of `a`, and all of them.
+#guard (coversOf (unfolded 4 3) {} (.node 6)).isEmpty
+#guard (coversOf (unfolded 2 0) {} (.node 6)).isEmpty
+#guard (coversOf (unfolded 2 1) {} (.node 6)).isEmpty
+
+#guard (Dom.oneOf 3 5).facts == [.oneOf 3 5]
+#guard (Dom.oneOf 3 1).facts == [.oneOf 3 5, .oneOf 3 3]
+#guard (Dom.oneOf 3 5).complement (.oneOf 3 4) == .oneOf 3 1
+#guard ((Dom.oneOf 3 5).meet (.oneOf 3 2)).isEmpty
+#guard ((Dom.oneOf 3 5).meet .empty).isEmpty
+#guard (Dom.oneOf 3 4).single? == some 2 && (Dom.oneOf 3 5).single? == none
+
 /-! ## Bit-vectors, which are too wide to try all values -/
 
 -- (u & v) > u, u > (u | v), (u mod v) > u and (u >> v) > u

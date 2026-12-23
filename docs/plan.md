@@ -5,8 +5,9 @@ theorems in the semantics of [Logos](https://github.com/cvc5/logos). That
 semantics is the only fixed point. Algorithms, architecture and proof methods are
 open, and work that differs from existing solvers is preferred.
 
-**Current milestone: [3, competing engines](#milestones).** The solver works end to end
-for Booleans, integers and bit-vectors, with two unrelated engines.
+**Current milestone: [4, verification conditions](#milestones).** The solver works end to
+end for Booleans, integers, bit-vectors, functions, quantifiers and datatypes, with two
+unrelated engines.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
@@ -135,15 +136,14 @@ count work and not time, so an answer does not depend on the machine.
 
 ### Theories are added, not built in
 
-Datatypes and the other theories in [scope](../README.md#scope) have to fit without
-changing what is there. These choices keep room for them:
+The theories in [scope](../README.md#scope) have to fit without changing what is there.
+Datatypes did. These choices keep room for the next ones:
 
 - **A node is an operator with a list of arguments**, of any length. Its sort, value
   and meaning are functions of the operator alone, so nothing else lists operators.
-- **A sort describes itself completely**, as in Logos. The sort of a datatype will
-  contain its constructors, and no table has to be passed around. Lean derives
-  decidable equality for such a sort if its lists are its own mutual types, and not
-  `List`.
+- **A sort describes itself completely**, as in Logos. [The sort of a datatype](../Eremos/Sort.lean)
+  contains its declaration and a proof that Logos accepts it, and no table has to be passed
+  around.
 - **Evaluation can decline.** The value of a selector on the wrong constructor, or of
   a division by zero, depends on the model.
 - **Engines treat what they do not know as opaque.** A term of a new sort has the
@@ -159,8 +159,7 @@ false on each. The [covering engine](../Eremos/Cover) does this:
 
 - **A cell gives each term a domain**, which describes the values it may have. For
   Booleans and integers that is an interval. For a bit-vector it is an interval and the
-  [bits that are known](../Eremos/Bits.lean). For a datatype it could be a set of
-  constructors.
+  [bits that are known](../Eremos/Bits.lean). For a datatype it is a set of constructors.
 - **Rules shrink cells.** A [rule](../Eremos/Rules.lean) says what an operator implies
   about the domains of its arguments and its result.
 - **A refuted cell teaches a cover**: a list of facts of which one must hold in every
@@ -225,7 +224,7 @@ Each has a result that would change the plan.
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
-| **4. Verification conditions** (current) | functions and quantifiers (done), then datatypes | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
+| **4. Verification conditions** (current) | functions, quantifiers and datatypes (done), then division by terms, and speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
 | **5. Combination and breadth** | sharing facts between engines, then reals and arrays | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
@@ -367,18 +366,42 @@ Of random files from SMT-LIB that are marked `unsat`, in 4 seconds:
 | UFIDL | 12 | 12 | 12 | 0 |
 | UFNIA | 20 | 14 | 7 | 0 |
 
+**Datatypes (done).** Constructors, selectors and testers are functions for the closure, with
+two more kinds of links: a selector of what its constructor builds is an argument, and
+arguments of equal applications of a constructor are equal. What is left concerns values
+that no term builds yet:
+
+- **The search splits on the constructor** of a term only if the term has to differ from
+  another one, or if its sort has finitely many values.
+- **Then it asks for what that constructor builds** from the fields of the term. An
+  [axiom](../Eremos/Cover/Axioms.lean) says that this is the term, or that another
+  constructor builds it.
+- **A selector of another constructor** is an unknown function, as in Logos.
+
+Of random files from SMT-LIB, with and without a known answer, in 3 seconds:
+
+| | Files | cvc5 `unsat` | Eremos `unsat` | cvc5 `sat` |
+| --- | --- | --- | --- | --- |
+| QF_DT | 35 | 19 | 19 | 15 |
+| QF_UFDT | 25 | 0 | 0 | 4 |
+| UFDT | 40 | 18 | 20 | 0 |
+| UFDTLIA | 40 | 28 | 23 | 0 |
+| UFDTNIA | 20 | 7 | 0 | 0 |
+
+**A deduction must rest on one entry for each fact.** The search finds out which entry
+of its trail made a fact true. That failed for sets of constructors at first, because one entry can
+exclude a constructor and a later one another. So an explanation now speaks of each
+excluded constructor on its own, and of each bound and each bit of a number.
+
+**The sample of the target.** In 5 seconds, Eremos refutes 46 of the 96 files, and cvc5 82.
+Eremos cannot read 29 of the others, all because they divide by a term that is not a literal.
+
 **Still to do:**
 
-1. **Datatypes**, as in the trial below.
+1. **Division by a term that is not a literal.**
 2. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
-3. **Division by a term that is not a literal**, which some of the files in UFNIA need.
-
-### A trial with datatypes
-
-A trial added recursive datatypes to a copy of the solver, with constructors, testers and
-selectors. The solver needed only additions, and refuted small problems about lists. The
-proofs were not finished. They need `Srt.toSmt` to be recursive, and lemmas about sorts to
-be proven by induction instead of by cases.
+3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
+4. **Models with datatypes,** which `sat` needs.
 
 ## Measuring success
 

@@ -1,7 +1,7 @@
 import Eremos.Dom
 import EremosProofs.Bits
+import EremosProofs.Datatype
 import EremosProofs.Itv
-import EremosProofs.Value
 
 /-!
 # Domains are sound
@@ -55,6 +55,11 @@ theorem num?_cases {v : SmtValue} {n : Int} (h : num? v = some n) :
       rw [← he]; simpa using h
   · simp at h
 
+/-- No constructor of a datatype builds a value that stands for a number. -/
+theorem built?_of_num? {v : SmtValue} {n : Int} (h : num? v = some n) : built? v = none := by
+  rcases num?_cases h with ⟨b, rfl, _⟩ | rfl | ⟨k, x, _, rfl, _⟩ <;>
+    simp [built?, __smtx_apply_head_value, wordValue]
+
 /-- Values of one type that stand for one number are equal. -/
 theorem eq_of_num? {u v : SmtValue} {n : Int} (hu : num? u = some n) (hv : num? v = some n)
     (h : __smtx_typeof_value u = __smtx_typeof_value v) : u = v := by
@@ -82,6 +87,7 @@ def Allows (d : Dom) (n : Int) : Prop :=
   match d with
   | any => True
   | num I b => n ∈ I ∧ b.Has n.toNat
+  | oneOf _ _ => False
 
 theorem allows_num {I : Itv} {b : Bits} {n : Int} :
     (num I b).Allows n ↔ n ∈ I ∧ b.Has n.toNat := Iff.rfl
@@ -93,18 +99,29 @@ theorem Allows.itv {d : Dom} {n : Int} (h : d.Allows n) : n ∈ d.itv := by
   cases d with
   | any => exact Itv.mem_top _
   | num => exact h.1
+  | oneOf => exact h.elim
 
 theorem Allows.bits {d : Dom} {n : Int} (h : d.Allows n) : d.bits.Has n.toNat := by
   cases d with
   | any => exact Bits.has_default _
   | num => exact h.2
+  | oneOf => exact h.elim
 
 instance : Membership SmtValue Dom where
   mem d v := match d with
     | any => True
     | num I b => ∃ n, num? v = some n ∧ n ∈ I ∧ b.Has n.toNat
+    | oneOf _ s => ∃ c, built? v = some c ∧ s.testBit c = true
 
 theorem mem_any (v : SmtValue) : v ∈ any := trivial
+
+theorem mem_oneOf {v : SmtValue} {n s : Nat} :
+    v ∈ oneOf n s ↔ ∃ c, built? v = some c ∧ s.testBit c = true := Iff.rfl
+
+theorem not_mem_oneOf {v : SmtValue} {m : Int} (hv : num? v = some m) (n s : Nat) :
+    v ∉ oneOf n s := by
+  rintro ⟨c, hc, _⟩
+  simp [built?_of_num? hv] at hc
 
 theorem mem_num {v : SmtValue} {I : Itv} {b : Bits} :
     v ∈ num I b ↔ ∃ n, num? v = some n ∧ n ∈ I ∧ b.Has n.toNat := Iff.rfl
@@ -114,6 +131,7 @@ theorem mem_of_allows {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom}
   cases d with
   | any => trivial
   | num => exact ⟨n, hv, h⟩
+  | oneOf => exact h.elim
 
 theorem allows_of_mem {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom} (h : v ∈ d) :
     d.Allows n := by
@@ -123,6 +141,7 @@ theorem allows_of_mem {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom} 
     obtain ⟨m, hm, h⟩ := h
     rw [hv, Option.some.injEq] at hm
     exact hm ▸ h
+  | oneOf => exact not_mem_oneOf hv _ _ h
 
 theorem mem_num_of {v : SmtValue} {n : Int} (hv : num? v = some n) {I : Itv} (h : n ∈ I) :
     v ∈ num I := mem_of_allows hv (allows_itv.2 h)
@@ -136,22 +155,38 @@ theorem mem_bool {b c : Bool} : SmtValue.Boolean b ∈ bool c ↔ b = c := by
 theorem mem_meet {v : SmtValue} {d e : Dom} (hd : v ∈ d) (he : v ∈ e) : v ∈ d.meet e := by
   cases d with
   | any => exact he
-  | num I b => cases e with
+  | num I b =>
+    obtain ⟨n, hn, hI, hb⟩ := mem_num.1 hd
+    cases e with
     | any => exact hd
     | num J c =>
-      obtain ⟨n, hn, hI, hb⟩ := mem_num.1 hd
       have := allows_of_mem hn he
       exact ⟨n, hn, Itv.mem_inter.2 ⟨hI, this.1⟩, Bits.has_meet hb this.2⟩
+    | oneOf => exact absurd he (not_mem_oneOf hn _ _)
+  | oneOf n s => cases e with
+    | any => exact hd
+    | num J c =>
+      obtain ⟨n, hn, _⟩ := mem_num.1 he
+      exact absurd hd (not_mem_oneOf hn _ _)
+    | oneOf _ t =>
+      obtain ⟨c, hc, hs⟩ := hd
+      obtain ⟨c', hc', ht⟩ := he
+      obtain rfl : c = c' := by simpa [hc] using hc'
+      exact ⟨c, hc, by simp [hs, ht]⟩
 
 theorem mem_join {v : SmtValue} {d e : Dom} (h : v ∈ d ∨ v ∈ e) : v ∈ d.join e := by
   cases d with
   | any => exact mem_any v
   | num I b => cases e with
-    | any => exact mem_any v
     | num J c =>
       rcases h with h | h <;> obtain ⟨n, hn, hI, hb⟩ := mem_num.1 h
       · exact ⟨n, hn, Itv.mem_hull (.inl hI), Bits.has_join (.inl hb)⟩
       · exact ⟨n, hn, Itv.mem_hull (.inr hI), Bits.has_join (.inr hb)⟩
+    | _ => exact mem_any v
+  | oneOf n s => cases e with
+    | oneOf _ t =>
+      rcases h with ⟨c, hc, h⟩ | ⟨c, hc, h⟩ <;> exact ⟨c, hc, by simp [h]⟩
+    | _ => exact mem_any v
 
 theorem not_mem_of_isEmpty {v : SmtValue} {d : Dom} (h : d.isEmpty = true) : v ∉ d := by
   cases d with
@@ -163,6 +198,10 @@ theorem not_mem_of_isEmpty {v : SmtValue} {d : Dom} (h : d.isEmpty = true) : v �
     rcases h with h | h
     · exact Itv.not_mem_of_isEmpty h hI
     · exact Bits.not_has_of_isEmpty h hb
+  | oneOf n s =>
+    rintro ⟨c, _, hs⟩
+    simp only [isEmpty, beq_iff_eq] at h
+    simp [h] at hs
 
 theorem num?_of_point? {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : d.point? = some n) :
     num? v = some n := by
@@ -171,6 +210,7 @@ theorem num?_of_point? {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : d.
   | num I b =>
     obtain ⟨m, hm, hI, _⟩ := mem_num.1 hv
     rw [hm, Itv.eq_of_point? hI h]
+  | oneOf => simp [point?] at h
 
 theorem mem_without {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : num? v ≠ some n) :
     v ∈ d.without n := by
@@ -179,6 +219,7 @@ theorem mem_without {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : num? 
   | num I b =>
     obtain ⟨m, hm, hI, _⟩ := mem_num.1 hv
     exact mem_num_of hm (Itv.mem_without hI fun hmn => h (hmn ▸ hm))
+  | oneOf => exact hv
 
 theorem mem_complement {v : SmtValue} {within d : Dom} (hw : v ∈ within) (h : v ∉ d) :
     v ∈ within.complement d := by
@@ -255,6 +296,13 @@ theorem mem_complement {v : SmtValue} {within d : Dom} (hw : v ∈ within) (h : 
         · simp only [hj, decide_false, Bool.or_eq_false_iff] at h1
           simp [h1.1, h1.2]
       · exact mem_any v
+  · next n s _ t =>
+    obtain ⟨c, hc, hs⟩ := hw
+    refine ⟨c, hc, ?_⟩
+    have : t.testBit c = false := by
+      by_contra ht
+      exact h ⟨c, hc, by simpa using ht⟩
+    simp [hs, this]
   · exact mem_any v
 
 theorem allows_reduce {d : Dom} {n : Int} (h : d.Allows n) : d.reduce.Allows n := by
@@ -285,6 +333,7 @@ theorem mem_reduce {v : SmtValue} {d : Dom} (h : v ∈ d) : v ∈ d.reduce := by
   | num I b =>
     obtain ⟨n, hn, h⟩ := mem_num.1 h
     exact mem_of_allows hn (allows_reduce h)
+  | oneOf => exact mem_any v
 
 end Dom
 

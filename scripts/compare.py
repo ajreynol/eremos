@@ -56,9 +56,114 @@ class Generator:
         if self.rng.random() < 0.3:
             self.declared = ["U", "|a sort|"][:self.rng.randint(1, 2)]
             self.sorts = self.declared + self.sorts
-        self.names = {s: [] for s in self.sorts}
+        # For each datatype, its constructors, each with its selectors and their sorts. The
+        # terms of the first constructor in `base` do not need others of the same datatype.
+        self.datatypes, self.base = {}, {}
         self.functions = []
+        self.declarations = []
+        if self.rng.random() < 0.35:
+            for _ in range(self.rng.randint(1, 2)):
+                self.declare_datatypes()
+        self.names = {s: [] for s in self.sorts}
+        for sort, constructors in self.datatypes.items():
+            for name, fields in constructors:
+                if fields:
+                    self.functions.append((name, [s for _, s in fields], sort))
+                else:
+                    self.names[sort].append(name)
+                self.functions += [(selector, [sort], s) for selector, s in fields]
         self.quantifiers = self.rng.random() < 0.3
+
+    def declare_datatypes(self):
+        """Declare datatypes that can contain each other and the sorts before them."""
+        rng = self.rng
+        names = [self.new_name("D") for _ in range(rng.choice([1, 1, 2, 3]))]
+        outside = list(self.sorts)
+        for i, sort in enumerate(names):
+            if rng.random() < 0.25:
+                fields = [[] for _ in range(rng.randint(1, 4))]
+            else:
+                # Each datatype needs a constructor that refers only to later ones.
+                fields = [[rng.choice(outside + names[i + 1:]) for _ in range(rng.randint(0, 2))]]
+                for _ in range(rng.randint(0, 2)):
+                    fields.append([rng.choice(outside + names * 2) for _ in range(rng.randint(0, 3))])
+            constructors = [(self.new_name("k"), [(self.new_name("s"), s) for s in f]) for f in fields]
+            self.base[sort] = constructors[0]
+            rng.shuffle(constructors)
+            self.datatypes[sort] = constructors
+        self.sorts = names + self.sorts
+        rng.shuffle(names)
+
+        def body(sort):
+            return "(" + " ".join(f"({' '.join([c] + [f'({f} {s})' for f, s in fields])})"
+                                  for c, fields in self.datatypes[sort]) + ")"
+
+        if len(names) == 1 and rng.random() < 0.5:
+            self.declarations.append(f"(declare-datatype {names[0]} {body(names[0])})")
+        else:
+            self.declarations.append(f"(declare-datatypes ({' '.join(f'({n} 0)' for n in names)})"
+                                     f" ({' '.join(body(n) for n in names)}))")
+
+    def value(self, sort, depth=2):
+        """A term without variables, built by constructors and literals only."""
+        if sort not in self.datatypes:
+            return self.leaf(sort, {})
+        name, fields = self.rng.choice(self.datatypes[sort]) if depth > 0 else self.base[sort]
+        if not fields and self.rng.random() < 0.2:
+            return f"(as {self.use(name)} {sort})"
+        return self.build(name, [self.value(s, depth - 1) for _, s in fields])
+
+    def build(self, name, args):
+        return f"({self.use(name)} {' '.join(args)})" if args else self.use(name)
+
+    def structural(self):
+        """A formula about datatypes that is often valid, or the opposite of a valid one."""
+        rng = self.rng
+        sort = rng.choice(list(self.datatypes))
+        constructors = self.datatypes[sort]
+        name, fields = rng.choice(constructors)
+        args = [self.value(s, 1) for _, s in fields]
+        term = self.build(name, args)
+        x = rng.choice(self.names[sort] + [f"some{list(self.datatypes).index(sort)}"])
+
+        def test(name, t):
+            return f"((_ is {self.use(name)}) {t})"
+
+        def selected():
+            if not fields:
+                return tested()
+            k = rng.randrange(len(fields))
+            other = rng.choice([args[k], args[k], self.value(fields[k][1], 1)])
+            return f"(= ({self.use(fields[k][0])} {term}) {other})"
+
+        def misapplied():
+            # Nothing is known of a selector of the wrong constructor, but it is a function.
+            selectors = [(f, s) for _, fields in constructors for f, s in fields]
+            if not selectors:
+                return tested()
+            f, _ = rng.choice(selectors)
+            return f"(=> (= {x} {term}) (= ({f} {x}) ({f} {term})))"
+
+        def tested():
+            return test(rng.choice(constructors)[0], rng.choice([term, self.value(sort)]))
+
+        def equal():
+            changed = [self.value(s, 1) if rng.random() < 0.3 else a for a, (_, s) in zip(args, fields)]
+            return f"(= {term} {self.build(name, changed)})"
+
+        def rebuilt():
+            parts = [f"({f} {x})" for f, _ in fields]
+            tester = rng.choice([name, name, rng.choice(constructors)[0]])
+            return f"(=> {test(tester, x)} (= {x} {self.build(name, parts)}))"
+
+        def covered():
+            some = [c for c, _ in constructors if rng.random() < 0.9]
+            return f"(or false {' '.join(test(c, x) for c in some)})"
+
+        def exclusive():
+            return f"(not (and {test(name, x)} {test(rng.choice(constructors)[0], x)}))"
+
+        return rng.choice([selected, selected, misapplied, tested, equal, rebuilt, covered, exclusive])()
 
     def new_name(self, prefix):
         self.fresh += 1
@@ -96,6 +201,8 @@ class Generator:
             return self.rng.choice(["true", "false"])
         if sort in self.declared:
             return f"element{self.declared.index(sort)}"
+        if sort in self.datatypes:
+            return f"some{list(self.datatypes).index(sort)}"
         return self.word_literal(width_of(sort)) if width_of(sort) else self.literal()
 
     def let(self, sort, depth, scope):
@@ -133,8 +240,8 @@ class Generator:
         usable = [f for f in self.functions if f[0].strip("|") not in hidden and any(s in f[1] for _, s in variables)]
         if usable and rng.random() < 0.5:
             f, params, _ = rng.choice(usable)
-            args = " ".join(self.use(rng.choice([n for n, t in variables if t == s] or [self.leaf(s, inner)]))
-                            for s in params)
+            bound = {s: [n for n, t in variables if t == s] for s in params}
+            args = " ".join(self.use(rng.choice(bound[s])) if bound[s] else self.leaf(s, inner) for s in params)
             body = f"(! {body} :pattern (({self.use(f)} {args})) :qid some.name)"
         listed = " ".join(f"({n} {s})" for n, s in variables)
         return f"({rng.choice(['forall', 'forall', 'exists'])} ({listed}) {body})"
@@ -181,13 +288,13 @@ class Generator:
         if rng.random() < 0.05:
             return f"(! {self.term(sort, depth - 1, scope)} :note (a |b c| \"d\") :flag)"
         functions = [f for f in self.functions if f[2] == sort]
-        if functions and rng.random() < 0.2:
+        if functions and rng.random() < (0.7 if sort in self.datatypes else 0.2):
             name, params, _ = rng.choice(functions)
             args = " ".join(self.term(s, depth - 1, scope) for s in params)
             return f"({self.use(name)} {args})"
         if rng.random() < 0.12:
             return f"(ite {terms('Bool', 1, 1)} {terms(sort, 2, 2)})"
-        if sort in self.declared:
+        if sort in self.declared or sort in self.datatypes:
             return self.leaf(sort, scope)
         if width_of(sort):
             return self.word_term(width_of(sort), depth, scope)
@@ -202,6 +309,13 @@ class Generator:
             ])()
         if sort == "Bool" and self.declared and rng.random() < 0.5:
             return f"({rng.choice(['=', '=', 'distinct'])} {terms(rng.choice(self.declared), 2, 3)})"
+        if sort == "Bool" and self.datatypes and rng.random() < 0.5:
+            s = rng.choice(list(self.datatypes))
+            # A variable can hide a constructor without fields.
+            testers = [c for c, fields in self.datatypes[s] if fields or c in scope[s]]
+            if testers and rng.random() < 0.5:
+                return f"((_ is {self.use(rng.choice(testers))}) {terms(s, 1, 1)})"
+            return f"({rng.choice(['=', '=', 'distinct'])} {terms(s, 2, 3)})"
         if sort == "Int" and self.sorts[-1] != "Int" and rng.random() < 0.3:
             s = rng.choice(self.words())
             return f"({rng.choice(['ubv_to_int', 'sbv_to_int'])} {terms(s, 1, 1)})"
@@ -295,6 +409,8 @@ class Generator:
         elif width_of(sort):
             if rng.random() < 0.4:
                 self.lines.append(f"(assert (= {name} {self.word_literal(width_of(sort))}))")
+        elif sort in self.datatypes and rng.random() < 0.5:
+            self.lines.append(f"(assert (= {name} {self.value(sort)}))")
         elif sort == "Bool" and rng.random() < 0.3:
             self.lines.append(f"(assert {rng.choice([name, f'(not {name})'])})")
         self.names[sort].append(name)
@@ -327,6 +443,8 @@ class Generator:
                        "(set-option :incremental true)", "(set-logic ALL)"]
         for i, sort in enumerate(self.declared):
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
+        self.lines += self.declarations
+        self.lines += [f"(declare-const some{i} {sort})" for i, sort in enumerate(self.datatypes)]
         for _ in range(rng.randint(2, 6)):
             self.declare()
         if self.declared or rng.random() < 0.1:
@@ -366,9 +484,10 @@ class Generator:
                     self.lines.append(f"(check-sat-assuming ({t} {self.leaf('Bool', self.names)}))")
                 else:
                     self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
-        for _ in range(12 if self.quantifiers else 0):
-            t = self.closed()
-            for t in (t, f"(not {t})"):
+        closed = [self.closed() for _ in range(12 if self.quantifiers else 0)]
+        closed += [self.structural() for _ in range(20 if self.datatypes else 0)]
+        for formula in closed:
+            for t in (formula, f"(not {formula})"):
                 self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"

@@ -1,7 +1,6 @@
 import Cpc.Proofs.ModelEval
-import EremosProofs.Meaning
+import EremosProofs.Datatype
 import EremosProofs.Problem
-import EremosProofs.Value
 
 /-!
 # The values of a problem's terms
@@ -67,30 +66,13 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | wordToInt {w x} (hx : x < 2 ^ w) : Spec .wordToInt [wordValue w x] (.Numeral x)
   | intToWord {w} {x : Int} :
       Spec (.intToWord w) [.Numeral x] (wordValue w (x % (2 ^ w : Nat)).toNat)
-
-/-- No sort of Eremos is the type of regular expressions, on which Logos defines
-equality differently. -/
-theorem Srt.toSmt_ne_regLan (s : Srt) : s.toSmt ≠ .RegLan := by cases s <;> simp [toSmt]
-
-/-- A constant of any sort of Eremos has a value of that sort. -/
-theorem Srt.type_wf (s : Srt) : __smtx_type_wf s.toSmt = true := by
-  cases s with
-  | word _ | declared _ =>
-    simp [toSmt, __smtx_type_wf, __smtx_type_wf_component, SmtEval.native_and,
-      __smtx_type_wf_rec, __smtx_inhabited_type]
-  | _ => decide +kernel
-
-/-- A sort of Eremos can be the type of a parameter. -/
-theorem Srt.type_wf_component (s : Srt) : __smtx_type_wf_component s.toSmt = true := by
-  have h := s.type_wf
-  cases s <;> simpa only [toSmt, __smtx_type_wf] using h
-
-theorem functionType_wf (ps : List Srt) (s : Srt) : __smtx_type_wf (functionType ps s) = true := by
-  induction ps with
-  | nil => exact s.type_wf
-  | cons p ps ih =>
-    simp only [functionType, List.foldr_cons, __smtx_type_wf, SmtEval.native_and, Bool.and_eq_true]
-    exact ⟨p.type_wf_component, ih⟩
+  | construct {d : Datatype} {c ss us} (h : d.fields c = some ss) (hus : Typed us ss) :
+      Spec (.construct d c) us (d.built c us)
+  | select {d : Datatype} {c k ss s u v} (h : d.fields c = some ss) (hs : ss[k]? = some s)
+      (hu : __smtx_typeof_value u = Srt.toSmt (.datatype d)) (hv : __smtx_typeof_value v = s.toSmt)
+      (hbuilt : ∀ us, u = d.built c us → us[k]? = some v) : Spec (.select d c k) [u] v
+  | test {d : Datatype} {c u} {b : Bool} (hu : __smtx_typeof_value u = Srt.toSmt (.datatype d))
+      (hb : b = true ↔ ∃ us, u = d.built c us) : Spec (.test d c) [u] (.Boolean b)
 
 /-- Applying a term that is not a selector or a tester applies its value. -/
 theorem eval_apply {M : SmtModel} {f x : SmtTerm} (hsel : ∀ s d i j, f ≠ .DtSel s d i j)
@@ -105,6 +87,29 @@ theorem eval_apply {M : SmtModel} {f x : SmtTerm} (hsel : ∀ s d i j, f ≠ .Dt
 def Ranges (M : SmtModel) (T : SmtType) (v : SmtValue) : Prop :=
   __smtx_typeof_value v = T ∧ __smtx_value_canonical M.usortDom v = true
 
+/-- Applying a function to a value of its parameter's type gives one of its result's. -/
+theorem apply_ranges {M : SmtModel} (hM : model_wf M) {A B : SmtType}
+    (hT : __smtx_type_wf (.FunType A B) = true) {f x : SmtValue}
+    (hf : __smtx_typeof_value f = .FunType A B) (hx : __smtx_typeof_value x = A) :
+    Ranges M B (__smtx_model_eval_apply M f x) := by
+  obtain ⟨e, rfl⟩ := eq_fun_of_typeof hf
+  have hvalue : x ≠ .NotValue := by
+    rintro rfl
+    simp only [__smtx_typeof_value] at hx
+    subst hx
+    simp [__smtx_type_wf, __smtx_type_wf_component, SmtEval.native_and, __smtx_inhabited_type] at hT
+  have := hM.2.2.1 e _ _ _ hT hx
+  unfold __smtx_model_eval_apply
+  split
+  · next h => exact absurd rfl hvalue
+  · next h _ => simp at h
+  · next h _ => simp at h
+  · next h _ =>
+    simp only [SmtValue.Fun.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact this
+  · simp_all
+
 /-- A function applied to arguments of the right sorts has a value of its result's sort. -/
 theorem application_ranges {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps : List Srt}
     {f : SmtTerm} {ts : List SmtTerm}, (∀ s d i j, f ≠ .DtSel s d i j) →
@@ -114,22 +119,78 @@ theorem application_ranges {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps 
   | [], _, _, _, _, hf, .nil => hf
   | p :: ps, f, t :: ts, hsel, htest, hf, .cons ht hts => by
     refine application_ranges hM (ps := ps) (f := .Apply f t) (by simp) (by simp) ?_ hts
-    obtain ⟨e, he⟩ := eq_fun_of_typeof hf.1
-    rw [eval_apply hsel htest, he]
-    have hvalue : __smtx_model_eval M t ≠ .NotValue := by
-      intro h
-      cases p <;> simp [h, __smtx_typeof_value, Srt.toSmt] at ht
-    have := hM.2.2.1 e _ _ _ (functionType_wf (p :: ps) s) ht
-    unfold __smtx_model_eval_apply
-    split
-    · next h => exact absurd h hvalue
-    · next h _ => simp at h
-    · next h _ => simp at h
-    · next h _ =>
-      simp only [SmtValue.Fun.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      exact this
-    · next h _ => exact absurd rfl (h _ _ _)
+    rw [eval_apply hsel htest]
+    exact apply_ranges hM (functionType_wf (p :: ps) s) hf.1 ht
+
+/-! ### Datatypes -/
+
+theorem ne_notValue {v : SmtValue} {s : Srt} (h : __smtx_typeof_value v = s.toSmt) :
+    v ≠ .NotValue := by
+  rintro rfl
+  exact s.toSmt_ne_none (by rw [← h]; simp [__smtx_typeof_value])
+
+namespace Datatype
+
+variable (d : Datatype) {M : SmtModel} {c k : Nat} {ss : List Srt} {s : Srt}
+
+theorem eval_apply_built (us : List SmtValue) {x : SmtValue} (hx : x ≠ .NotValue) :
+    __smtx_model_eval_apply M (d.built c us) x = d.built c (us ++ [x]) := by
+  rcases List.eq_nil_or_concat us with rfl | ⟨us, u, rfl⟩ <;>
+    cases x <;> simp_all [built, __smtx_model_eval_apply]
+
+/-- A constructor applied to terms builds its value from theirs. -/
+theorem eval_construct : ∀ {ts : List SmtTerm} {f : SmtTerm} {us : List SmtValue},
+    (∀ s d i j, f ≠ .DtSel s d i j) → (∀ s d i, f ≠ .DtTester s d i) →
+    __smtx_model_eval M f = d.built c us → (∀ t ∈ ts, __smtx_model_eval M t ≠ .NotValue) →
+    __smtx_model_eval M (ts.foldl .Apply f) = d.built c (us ++ ts.map (__smtx_model_eval M))
+  | [], _, _, _, _, hf, _ => by simpa using hf
+  | t :: ts, f, us, hsel, htest, hf, hts => by
+    have := eval_construct (ts := ts) (f := .Apply f t) (us := us ++ [__smtx_model_eval M t])
+      (by simp) (by simp)
+      (by rw [eval_apply hsel htest, hf, d.eval_apply_built us (hts t (by simp))])
+      fun t ht => hts t (by simp [ht])
+    simpa using this
+
+/-- The value of a selector. -/
+theorem eval_sel (hM : model_wf M) (h : d.fields c = some ss) (hs : ss[k]? = some s)
+    {u v : SmtValue} (hu : __smtx_typeof_value u = Srt.toSmt (.datatype d))
+    (hv : v = __smtx_model_eval_dt_sel M (native_string_lit d.name) d.block.toSmt c k u) :
+    __smtx_typeof_value v = s.toSmt ∧ (∀ us, u = d.built c us → us[k]? = some v) ∧
+      (__smtx_value_canonical M.usortDom u = true → __smtx_value_canonical M.usortDom v = true) := by
+  subst hv
+  obtain ⟨c', us, ss', h', hus, rfl⟩ := d.exists_built hu
+  simp only [__smtx_model_eval_dt_sel, head_built, native_ite, native_veq, SmtValue.DtCons.injEq,
+    true_and, decide_eq_true_eq]
+  split
+  · next hc =>
+    subst hc
+    obtain rfl : ss' = ss := by simpa [h'] using h
+    have hlen := hus.length_eq
+    obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 hs
+    rw [d.num_sels h, ← hlen, built, nth_foldl_apply _ _ (hlen ▸ hk)]
+    refine ⟨hus.get (hlen ▸ hk) hk, fun vs hvs => ?_, fun hc => ?_⟩
+    · obtain ⟨_, rfl⟩ := d.built_inj hvs
+      simp [hlen, hk]
+    · exact (d.canonical_built _).1 hc _ (List.getElem_mem _)
+  · next hc =>
+    have hT : __smtx_type_wf (.FunType (Srt.datatype d).toSmt s.toSmt) = true :=
+      functionType_wf [.datatype d] s
+    have hsel : __smtx_ret_typeof_sel (native_string_lit d.name) d.block.toSmt c k = s.toSmt := by
+      rw [d.typeof_selector h, hs]; rfl
+    rw [hsel]
+    have := apply_ranges hM hT (hM.1 false (native_wrong_apply_sel_id c k) _ hT) hu
+    exact ⟨this.1, fun vs hvs => absurd (d.built_inj hvs).1 hc, fun _ => this.2⟩
+
+/-- The value of a tester. -/
+theorem eval_tester {u : SmtValue} (hu : __smtx_typeof_value u = Srt.toSmt (.datatype d)) :
+    ∃ b : Bool, __smtx_model_eval_dt_tester (native_string_lit d.name) d.block.toSmt c u = .Boolean b ∧
+      (b = true ↔ ∃ us, u = d.built c us) := by
+  obtain ⟨c', us, ss', h', hus, rfl⟩ := d.exists_built hu
+  refine ⟨_, rfl, ?_⟩
+  simp only [head_built, native_veq, SmtValue.DtCons.injEq, true_and, decide_eq_true_eq]
+  exact ⟨fun h => ⟨us, by rw [h]⟩, fun ⟨vs, h⟩ => (d.built_inj h).1⟩
+
+end Datatype
 
 open Classical in
 /-- What Logos's `choice` picks. -/
@@ -313,6 +374,39 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
   · obtain _ | ⟨ha, _ | _⟩ := hts
     obtain ⟨x, ha⟩ := eq_numeral_of_typeof ha
     simpa only [Op.toSmt, List.map, eval_intToWord ha, ha] using Spec.intToWord
+  -- Datatypes.
+  · next d c =>
+    split at hs
+    · next h =>
+      have := d.eval_construct (M := M) (c := c) (ts := ts)
+        (f := .DtCons (native_string_lit d.name) d.block.toSmt c) (us := []) (by simp) (by simp)
+        (by simp only [__smtx_model_eval]; rfl) (by
+          intro t ht
+          obtain ⟨s, _, h⟩ := Problem.exists_of_mem hts t ht
+          exact ne_notValue h)
+      rw [Op.toSmt, this, List.nil_append]
+      exact .construct h (List.forall₂_map_left_iff.2 hts)
+    · simp at hs
+  · next d c k e =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at hs
+    · next he =>
+      subst he
+      obtain ⟨ss, h, hs⟩ := Option.bind_eq_some_iff.1 hs
+      simp only [Op.toSmt, List.map_cons, List.map_nil, __smtx_model_eval]
+      have := e.eval_sel hM h hs ha rfl
+      exact .select h hs ha this.1 this.2.1
+    · simp at hs
+  · next d c e =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at hs
+    · next he =>
+      obtain ⟨rfl, _⟩ := he
+      obtain ⟨b, hb, h⟩ := e.eval_tester (c := c) ha
+      simp only [Op.toSmt, List.map_cons, List.map_nil, __smtx_model_eval]
+      rw [hb]
+      exact .test ha h
+    · simp at hs
   · simp at hs
 
 /-- The result has the sort that the operator gives it. -/
@@ -334,13 +428,14 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
   | word hn =>
     rw [typeof_wordValue hn]
     unfold Op.sort at hs
-    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs <;> simp_all [Srt.toSmt]
+    split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
+    all_goals simp_all [Srt.toSmt]
   | wordUnary hx | extract _ _ hx | signExtend hx | zeroExtend hx =>
     obtain _ | ⟨ha, _ | _⟩ := hus
     rw [typeof_wordValue hx] at ha
     rw [typeof_wordValue (Nat.mod_lt _ (Nat.two_pow_pos _))]
     unfold Op.sort at hs
-    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs
+    split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
     all_goals simp_all [Srt.toSmt]
   | wordBinary hx hy | concat hx hy =>
     obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hus
@@ -348,7 +443,7 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
     rw [typeof_wordValue hy] at hb
     rw [typeof_wordValue (Nat.mod_lt _ (Nat.two_pow_pos _))]
     unfold Op.sort at hs
-    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs
+    split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
     all_goals simp_all [Srt.toSmt]
   | intToWord =>
     have hlt : ∀ (x : Int) (w : Nat), (x % ((2 ^ w : Nat) : Int)).toNat < 2 ^ w := by
@@ -359,12 +454,20 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
       omega
     rw [typeof_wordValue (hlt _ _)]
     unfold Op.sort at hs
-    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs
+    split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
     all_goals simp_all [Srt.toSmt]
+  | @construct d c _ _ h hus' =>
+    simp only [Op.sort, Option.ite_none_right_eq_some, Option.some.injEq] at hs
+    rw [← hs.2, d.typeof_built h hus']
+  | @select d c k ss' s' _ _ h hs' hu hv =>
+    obtain ⟨b, rfl⟩ := List.length_eq_one_iff.1 hus.length_eq.symm
+    cases b <;> simp only [Op.sort, reduceCtorEq, Option.ite_none_right_eq_some, h, Option.bind_some,
+      hs', Option.some.injEq] at hs
+    rw [← hs.2, hv]
   | _ =>
     unfold Op.sort at hs
-    split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs <;>
-      simp_all [__smtx_typeof_value, Srt.toSmt]
+    split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
+    all_goals simp_all [__smtx_typeof_value, Srt.toSmt]
 
 namespace Problem
 

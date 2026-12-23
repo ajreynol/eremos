@@ -16,6 +16,8 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
   expressed by products of single terms in a fixed order.
 * A sum or a product with a constant of bit-vectors is a sum of integers modulo `2 ^ w`.
   This is how linear arithmetic applies to bit-vectors.
+* A value of a datatype is what a constructor builds from its fields, or another
+  constructor builds it.
 * A quantifier is false, or its instance is true.
 -/
 
@@ -76,7 +78,13 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     | _, _ => []) ++
     (if t.sorts.getD a none = some .int ∧ t.sorts.getD b none = some .int ∧
         t.polynomials.getD a (.term a) = t.polynomials.getD b (.term b) then [[(i, .bool true)]]
-      else [])
+      else []) ++
+    (match p.nodes[b]? with
+    | some ⟨.construct d c, args⟩ =>
+      if args.zipIdx.all fun (x, k) => p.nodes[x]? == some ⟨.select d c k, [a]⟩ then
+        [[(i, .bool true), (a, .oneOf d.size (Bits.diff (Bits.mask d.size) (2 ^ c)))]]
+      else []
+    | _ => [])
   | ⟨.mod k, [a]⟩ =>
     let sum := do
       let u ← find ⟨.mul, [← find ⟨.int (-k), []⟩, ← find ⟨.div k, [a]⟩]⟩

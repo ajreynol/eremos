@@ -51,17 +51,17 @@ theorem typeof_seq_value_cases (q : SmtSeq) :
     · exact .inr rfl
 
 /-- An application has a type only if its function is a constructor that still
-expects an argument. -/
+expects an argument of this type. -/
 theorem typeof_apply_value_eq {F X R : SmtType}
     (h : __smtx_typeof_apply_value F X = R) (hR : R ≠ .None) :
-    ∃ A, F = .DtcAppType A R := by
+    F = .DtcAppType X R := by
   unfold __smtx_typeof_apply_value at h
   split at h
   · simp only [__smtx_typeof_guard, native_ite] at h
     split at h
     · exact absurd h.symm hR
     · split at h
-      · exact ⟨_, by rw [h]⟩
+      · next hT => rw [h, of_decide_eq_true hT]
       · exact absurd h.symm hR
   · exact absurd h.symm hR
 
@@ -74,7 +74,7 @@ theorem finalType_of_typeof_app : ∀ (v : SmtValue) {A B : SmtType},
     simpa [h, finalType] using this
   | .Apply f x, A, B, h => by
     rw [__smtx_typeof_value] at h
-    obtain ⟨C, hf⟩ := typeof_apply_value_eq h (by simp)
+    have hf := typeof_apply_value_eq h (by simp)
     simpa [finalType] using finalType_of_typeof_app f hf
   | .Map m, A, B, h => by
     rw [__smtx_typeof_value] at h
@@ -119,7 +119,7 @@ theorem basic_value {v : SmtValue} {T : SmtType} (hT : IsBasic T) (h : __smtx_ty
     exact absurd (h ▸ this) hFinal
   | Apply f x =>
     rw [__smtx_typeof_value] at h
-    obtain ⟨A, hf⟩ := typeof_apply_value_eq h hNone
+    have hf := typeof_apply_value_eq h hNone
     exact absurd (finalType_of_typeof_app f hf) hFinal
   | Map m =>
     rw [__smtx_typeof_value] at h

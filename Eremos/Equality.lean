@@ -4,7 +4,8 @@ import Eremos.Problem
 /-!
 # Equal terms
 
-Equations and congruence say that terms are equal: if `a = b`, then `f a = f b`. A
+Equations and congruence say that terms are equal: if `a = b`, then `f a = f b`. So do
+the constructors of a datatype, whose arguments can be read off from what they build. A
 derivation is a list of links, each of which merges two classes of equal terms. This
 file checks derivations. `Eremos/Cover/Classes.lean` finds them.
 -/
@@ -21,6 +22,11 @@ inductive Link where
   | value (a b : Nat)
   /-- The same operator is applied to arguments that are equal by earlier links. -/
   | congruence (a b : Nat)
+  /-- The selector `i` is applied to a term that equals `k`, an application of its
+  constructor. So it equals an argument of that. -/
+  | field (i k : Nat)
+  /-- The arguments with this index of two applications of a constructor that are equal. -/
+  | argument (a b index : Nat)
 deriving Repr, Inhabited, DecidableEq, Hashable
 
 /-- What follows from links. -/
@@ -70,6 +76,14 @@ def Link.pair (p : Problem) (sorts : Array (Option Srt)) (get : Nat → Dom) (c 
     | some m, some n =>
       if m.op = n.op ∧ m.op.binds = none ∧ m.args.length = n.args.length ∧
         (m.args.zip n.args).all fun (x, y) => c.same x y then some (a, b) else none
+    | _, _ => none
+  | .field i k => match p.nodes[i]?, p.nodes[k]? with
+    | some ⟨.select d n j, [x]⟩, some ⟨.construct e m, args⟩ =>
+      if d = e ∧ n = m ∧ c.same x k then args[j]?.map (i, ·) else none
+    | _, _ => none
+  | .argument a b j => match p.nodes[a]?, p.nodes[b]? with
+    | some ⟨.construct d n, xs⟩, some ⟨.construct e m, ys⟩ =>
+      if d = e ∧ n = m ∧ c.same a b then do return (← xs[j]?, ← ys[j]?) else none
     | _, _ => none
 
 /-- Merge the classes that the links say are equal. Links that do not hold are left out. -/

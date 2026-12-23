@@ -416,6 +416,67 @@ theorem substitution_sound {env : Env} (henv : env.Good p) {pairs : List (Nat ×
 
 /-! ### Canonical values -/
 
+/-- The sorts whose values are all canonical because of their type. -/
+def Srt.isBasic : Srt → Bool
+  | .bool | .int | .word _ => true
+  | .declared _ | .datatype _ => false
+
+omit hp in
+/-- An operator gives a canonical value if its arguments have such values. -/
+theorem Op.canonical {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt} {s : Srt}
+    (hop : op.sort ss = some s) (hs : s.isBasic = false) {ts : List SmtTerm}
+    (hranges : List.Forall₂ (fun t s => Ranges M (Srt.toSmt s) (__smtx_model_eval M t)) ts ss) :
+    __smtx_value_canonical M.usortDom (__smtx_model_eval M (op.toSmt ts)) = true := by
+  have htyped := hranges.imp fun _ _ h => h.1
+  have hall : ∀ t ∈ ts, __smtx_value_canonical M.usortDom (__smtx_model_eval M t) = true := by
+    intro t ht
+    obtain ⟨_, _, h⟩ := Problem.exists_of_mem hranges t ht
+    exact h.2
+  unfold Op.sort at hop
+  split at hop
+  all_goals try (split at hop)
+  all_goals try simp only [Option.some.injEq, reduceCtorEq] at hop
+  all_goals try (subst hop; simp [Srt.isBasic] at hs; done)
+  · rw [List.forall₂_nil_right_iff.1 hranges]
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact hM.2.1 false _ _ (Srt.type_wf _)
+  · next h =>
+    obtain ⟨_, rfl⟩ := h
+    rw [hop]
+    refine (application_ranges (s := s) hM (by simp) (by simp) ⟨?_, ?_⟩ htyped).2 <;>
+      simp only [__smtx_model_eval]
+    · exact hM.1 false _ _ (functionType_wf _ _)
+    · exact hM.2.1 false _ _ (functionType_wf _ _)
+  · rw [List.forall₂_nil_right_iff.1 hranges]
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact hM.2.1 true _ _ (Srt.type_wf _)
+  · obtain _ | ⟨_, _ | _⟩ := hranges
+    simp only [Op.toSmt, eval_choice]
+    exact (pick_ranges hM _ _).2
+  · next h =>
+    subst h
+    obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hranges
+    obtain ⟨c, hc⟩ := eq_boolean_of_typeof hc.1
+    simp only [Op.toSmt, __smtx_model_eval, hc]
+    cases c
+    · simpa [__smtx_model_eval_ite] using hb.2
+    · simpa [__smtx_model_eval_ite] using ha.2
+  · next d c h =>
+    have := d.eval_construct (M := M) (c := c) (ts := ts)
+      (f := .DtCons (native_string_lit d.name) d.block.toSmt c) (us := []) (by simp) (by simp)
+      (by simp only [__smtx_model_eval]; rfl) (by
+        intro t ht
+        obtain ⟨s, _, h⟩ := Problem.exists_of_mem htyped t ht
+        exact ne_notValue h)
+    rw [Op.toSmt, this, d.canonical_built]
+    simpa using hall
+  · next d c k e he =>
+    subst he
+    obtain _ | ⟨ha, _ | _⟩ := hranges
+    obtain ⟨ss, h, hs⟩ := Option.bind_eq_some_iff.1 hop
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact (e.eval_sel hM h hs ha.1 rfl).2.2 ha.2
+
 /-- The value of a node is one that a variable of its sort ranges over. -/
 theorem den_ranges {M : SmtModel} (hM : model_wf M) {i : Nat} {s : Srt}
     (h : p.sortOf i = some s) : Ranges M s.toSmt (p.den M i) := by
@@ -432,45 +493,11 @@ theorem den_ranges {M : SmtModel} (hM : model_wf M) {i : Nat} {s : Srt}
       simp only [__smtx_value_canonical, native_ite, native_zleq, native_zeq,
         native_mod_total, pow2_natCast, ← Int.natCast_mod, Nat.mod_eq_of_lt hlt]
       simp
-    | declared id =>
+    | declared _ | datatype _ =>
       obtain ⟨hi, ss, hop, hargs⟩ := Problem.sortOf_node h
-      have hranges : List.Forall₂ (fun a s => Ranges M (Srt.toSmt s) (p.den M a))
-          p.nodes[i].args ss := hargs.imp fun a t h => ih a h.1 h.2
-      rw [den_node hp hi] at ht ⊢
-      generalize p.nodes[i].op = op at hop ht ⊢
-      generalize p.nodes[i].args = args at hranges ht ⊢
-      unfold Op.sort at hop
-      split at hop <;> try simp only [Option.some.injEq, reduceCtorEq] at hop
-      all_goals try (split at hop <;> simp only [Option.some.injEq, reduceCtorEq] at hop)
-      · subst hop
-        rw [List.forall₂_nil_right_iff.1 hranges]
-        simp only [List.map_nil, Op.toSmt, __smtx_model_eval]
-        exact hM.2.1 false _ _ (Srt.type_wf _)
-      · next h =>
-        obtain ⟨_, rfl⟩ := h
-        subst hop
-        refine (application_ranges (s := .declared id) hM (by simp) (by simp) ⟨?_, ?_⟩
-          (List.forall₂_map_left_iff.2 (hranges.imp fun _ _ h => h.1))).2 <;> simp only [__smtx_model_eval]
-        · exact hM.1 false _ _ (functionType_wf _ _)
-        · exact hM.2.1 false _ _ (functionType_wf _ _)
-      · subst hop
-        rw [List.forall₂_nil_right_iff.1 hranges]
-        simp only [List.map_nil, Op.toSmt, __smtx_model_eval]
-        exact hM.2.1 true _ _ (Srt.type_wf _)
-      · subst hop
-        obtain _ | ⟨_, _ | _⟩ := hranges
-        simp only [List.map_cons, List.map_nil, Op.toSmt, eval_choice]
-        exact (pick_ranges hM _ _).2
-      · next h =>
-        subst hop h
-        obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hranges
-        obtain ⟨c, hc⟩ := eq_boolean_of_typeof hc.1
-        simp only [List.map_cons, List.map_nil, Op.toSmt, __smtx_model_eval]
-        change __smtx_value_canonical _ (__smtx_model_eval_ite (p.den M _) (p.den M _) (p.den M _)) = _
-        rw [hc]
-        cases c
-        · simpa [__smtx_model_eval_ite] using hb.2
-        · simpa [__smtx_model_eval_ite] using ha.2
+      rw [den_node hp hi]
+      exact Op.canonical hM hop rfl
+        (List.forall₂_map_left_iff.2 (hargs.imp fun a t h => ih a h.1 h.2))
 
 /-! ### Instances -/
 

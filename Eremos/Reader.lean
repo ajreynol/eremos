@@ -34,6 +34,9 @@ inductive Global where
   /-- A defined constant or a term with a `:named` attribute. -/
   | term (node : Nat)
   | function (params : List (String × Srt)) (result : Srt) (body : Sexp)
+  /-- The constructor with index `c` of a datatype, which has so many fields. -/
+  | constructor (d : Datatype) (c arity : Nat)
+  | selector (d : Datatype) (c field : Nat)
 
 /-- What the names stand for that `let`, a quantifier or a definition binds. -/
 structure Locals where
@@ -49,6 +52,9 @@ structure Builder where
   globals : Std.TreeMap String Global := {}
   /-- The declared and defined sorts, whose names are independent of those of terms. -/
   sortNames : Std.TreeMap String Srt := {}
+  /-- How many fields the declaration of each datatype has, with those of the datatypes of
+  other blocks inside. -/
+  datatypeSizes : Std.HashMap String Nat := {}
   /-- How many sorts have been declared, including those that `pop` has removed. -/
   declaredSorts : Nat := 0
   /-- The patterns of quantifiers, as in `Problem`. -/
@@ -364,7 +370,10 @@ inductive Task where
   | read (t : Sexp) (locals : Locals)
   | operator (op : String) (arity : Nat)
   | indexed (op : String) (indices : List Nat)
-  | apply (f : String) (params : List Srt) (result : Srt)
+  /-- Apply an operator that needs no translation. `name` is for an error message. -/
+  | node (op : Op) (name : String) (arity : Nat)
+  /-- Check the sort of a term. -/
+  | sort (srt : Srt)
   | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp) (depth : Nat)
   /-- Bind variables from level `depth` on. The results are the body, and then the terms of
   each pattern. -/
@@ -376,6 +385,8 @@ inductive Task where
 
 /-- Whether a name can be declared, defined or used for a `:named` term. -/
 def checkFresh (s : String) : ReadM Unit := do
+  -- Logos gives a selector of the wrong constructor the value of a function with such a name.
+  if s.startsWith "@wrong_apply_sel_" then unsupported s!"the reserved name {Sexp.quote s}"
   if isTheorySymbol s then malformed s!"{Sexp.quote s} is a symbol of the theory"
   if (← get).globals.contains s then malformed s!"{Sexp.quote s} is already declared"
 
@@ -447,7 +458,9 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     match (← get).globals[s]? with
     | some (.const srt) => return .inl (← mk (.const s srt) [] s)
     | some (.term i) => return .inl i
-    | some (.function ..) | some (.declared ..) => malformed s!"{Sexp.quote s} needs arguments"
+    | some (.constructor d c 0) => return .inl (← mk (.construct d c) [] s)
+    | some (.function ..) | some (.declared ..) | some (.constructor ..) | some (.selector ..) =>
+      malformed s!"{Sexp.quote s} needs arguments"
     | none =>
       if s == "true" then return .inl (← mk (.bool true) [] s)
       if s == "false" then return .inl (← mk (.bool false) [] s)
@@ -494,9 +507,17 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     let (body, patterns) := splitPatterns body
     let task := .quantify (w == "exists") locals.depth sorts.reverse (patterns.map (·.length))
     return .inr ((body :: patterns.flatten).map (.read · inner) ++ [task])
+  | .list [.reserved "as", .symbol s, srt] =>
+    let srt ← readSort srt
+    return .inr [.read (.symbol s) locals, .sort srt]
   | .list (.reserved w :: _) =>
     if w == "_" || w == "as" || w == "match" then unsupported s!"a term that starts with {w}"
     malformed s!"unexpected {w}"
+  | .list (.list [.reserved "_", .symbol "is", .symbol f] :: args) =>
+    let some (.constructor d c _) := (← get).globals[f]? |
+      malformed s!"{Sexp.quote f} is not a constructor"
+    if args.length ≠ 1 then malformed "wrong number of arguments for is"
+    apply args (.node (.test d c) "is" 1)
   | .list (.list (.reserved "_" :: .symbol f :: indices) :: args) =>
     let indices ← indices.mapM fun
       | .numeral n => return n
@@ -520,7 +541,13 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     | some (.declared params result) =>
       if args.length ≠ params.length then
         malformed s!"wrong number of arguments for {Sexp.quote f}"
-      apply args (.apply f params result)
+      apply args (.node (.apply f params result) (Sexp.quote f) params.length)
+    | some (.constructor d c arity) =>
+      if args.length ≠ arity then malformed s!"wrong number of arguments for {Sexp.quote f}"
+      apply args (.node (.construct d c) (Sexp.quote f) arity)
+    | some (.selector d c k) =>
+      if args.length ≠ 1 then malformed s!"wrong number of arguments for {Sexp.quote f}"
+      apply args (.node (.select d c k) (Sexp.quote f) 1)
     | some _ => malformed s!"{Sexp.quote f} is not a function"
     | none =>
       match (operators ++ wordOperators).find? (·.1 == f) with
@@ -549,9 +576,12 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
   | .indexed op indices :: tasks, done => do
     let (args, done) := popArgs 1 done
     run tasks ((← applyIndexed op indices (args.headD 0)) :: done)
-  | .apply f params result :: tasks, done => do
-    let (args, done) := popArgs params.length done
-    run tasks ((← mk (.apply f params result) args (Sexp.quote f)) :: done)
+  | .node op name arity :: tasks, done => do
+    let (args, done) := popArgs arity done
+    run tasks ((← mk op args name) :: done)
+  | .sort srt :: tasks, done => do
+    if (← get).sorts[done.headD 0]? != some srt then malformed "a term has the wrong sort"
+    run tasks done
   | .call f params result body depth :: tasks, done => do
     let (args, done) := popArgs params.length done
     let b ← get
@@ -605,16 +635,103 @@ def declare (s : String) (params : List Sexp) (srt : Sexp) : ReadM Unit := do
   let result ← readSort srt
   addGlobal s (if params.isEmpty then .const result else .declared params result)
 
-def addSort (s : String) (srt : Srt) : ReadM Unit := do
+def checkFreshSort (s : String) : ReadM Unit := do
   if ["Bool", "Int", "Real", "BitVec", "Array", "String"].contains s then
     malformed s!"{s} is a sort of the theory"
   if (← get).sortNames.contains s then malformed s!"the sort {Sexp.quote s} is already declared"
+
+def addSort (s : String) (srt : Srt) : ReadM Unit := do
+  checkFreshSort s
   modify fun b => { b with sortNames := b.sortNames.insert s srt }
 
 def declareSort (s : String) : ReadM Unit := do
   let id := (← get).declaredSorts
   addSort s (.declared id)
   modify fun b => { b with declaredSorts := id + 1 }
+
+/-! ### Datatypes -/
+
+/-- A declared constructor: its name, and the names and sorts of its fields. -/
+structure Declared where
+  name : String
+  fields : List (String × Field)
+
+/-- The most fields that the declaration of a datatype can have, with those of datatypes of
+other blocks inside, which are counted each time that they are used. -/
+def maxFields : Nat := 1000000
+
+/-- The constructors of a datatype in a block that declares the names `inner`. -/
+def readConstructors (inner : List String) : Sexp → ReadM (List Declared)
+  | .list (.reserved "par" :: _) => unsupported "datatypes with parameters"
+  | .list [] => malformed "a datatype without constructors"
+  | .list constructors => constructors.mapM fun
+    | .list (.symbol c :: fields) => do
+      let fields ← fields.mapM fun
+        | .list [.symbol s, srt] => return (s, ← readField srt)
+        | _ => malformed s!"expected a field of {Sexp.quote c}"
+      return { name := c, fields }
+    | _ => malformed "expected a constructor"
+  | _ => malformed "expected the constructors of a datatype"
+where
+  readField (srt : Sexp) : ReadM Field := do
+    if let .symbol s := srt then
+      if inner.contains s then return .inner s
+    match ← readSort srt with
+    | .bool => return .bool
+    | .int => return .int
+    | .word w => return .word w
+    | .declared id => return .declared id
+    | .datatype d => return .outer d.name d.block
+
+/-- Put datatypes in an order in which each has a constructor whose fields refer only to
+later ones. -/
+def orderBlock (datatypes : List (String × List Declared)) : ReadM (List (String × List Declared)) := do
+  let mut left := datatypes
+  let mut found := []
+  let mut names : Std.HashSet String := {}
+  while !left.isEmpty do
+    let mut others := []
+    for d in left do
+      let ready := d.2.any fun c => c.fields.all fun
+        | (_, .inner n) => names.contains n
+        | _ => true
+      if ready then
+        found := d :: found
+        names := names.insert d.1
+      else others := d :: others
+    if others.length == left.length then
+      malformed s!"the datatype {Sexp.quote (left.head!).1} has no values"
+    left := others.reverse
+  return found
+
+def declareDatatypes (datatypes : List (String × Sexp)) : ReadM Unit := do
+  let inner := datatypes.map (·.1)
+  readBindings.checkDuplicates inner
+  for s in inner do checkFreshSort s
+  let declared ← datatypes.mapM fun (s, constructors) =>
+    return (s, ← readConstructors inner constructors)
+  let names := declared.flatMap fun (_, cs) => cs.flatMap fun c => c.name :: c.fields.map (·.1)
+  readBindings.checkDuplicates names
+  for s in names do checkFresh s
+  let sizes := (← get).datatypeSizes
+  let size := (declared.flatMap (·.2)).foldl (init := 0) fun n c => c.fields.foldl (init := n) fun
+    | n, (_, .outer s _) => n + 1 + sizes.getD s 0
+    | n, _ => n + 1
+  if size > maxFields then unsupported "datatypes that contain too many others"
+  let fields (c : Declared) : Fields := c.fields.foldr (fun (_, f) fs => .cons f fs) .nil
+  let block : Block := (← orderBlock declared).foldr (init := .nil) fun (s, cs) b =>
+    .cons s (cs.foldr (fun c cs => .cons (fields c) cs) .nil) b
+  if hv : block.validIn block = true then
+    for (s, constructors) in declared do
+      if hs : block.has s = true then
+        let d : Datatype := ⟨s, block, by rw [hs, hv]; rfl⟩
+        modify fun b => { b with
+          sortNames := b.sortNames.insert s (.datatype d)
+          datatypeSizes := b.datatypeSizes.insert s size }
+        for (c, i) in constructors.zipIdx do
+          addGlobal c.name (.constructor d i c.fields.length)
+          for ((f, _), k) in c.fields.zipIdx do addGlobal f (.selector d i k)
+  else unsupported "these datatypes"
 
 def define (s : String) (params : List Sexp) (srt body : Sexp) : ReadM Unit := do
   checkFresh s

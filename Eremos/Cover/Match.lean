@@ -39,7 +39,7 @@ def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (relevant : Ar
   let mut seen : Std.HashSet (Nat × List Nat) := {}
   for t in marked do
     let n := graph.nodes[t]!
-    if n.op matches .apply .. then
+    if n.op.isFunction then
       -- One of the applications to equal arguments is enough.
       let key := (graph.head[t]!, n.args.map v.root)
       if seen.contains key then continue

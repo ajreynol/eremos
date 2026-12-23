@@ -52,8 +52,8 @@ Do not assume a fixed list of sorts, operators or arities anywhere else. Prefer 
 express an operator through existing ones in
 [`Reader.applyOperator`](../Eremos/Reader.lean) if that loses nothing. Otherwise:
 
-1. **[`Problem.lean`](../Eremos/Problem.lean):** add a constructor to `Op` or `Srt`,
-   with its case in `Op.sort` and `Op.eval`. `Op.eval` returns `none` where the value
+1. **[`Problem.lean`](../Eremos/Problem.lean) or [`Sort.lean`](../Eremos/Sort.lean):** add a
+   constructor to `Op` or `Srt`, with its case in `Op.sort` and `Op.eval`. `Op.eval` returns `none` where the value
    depends on more than a `Model` says. A sort whose values can be computed also gets
    a constructor of `Val`.
 2. **[`Meaning.lean`](../verification/EremosProofs/Meaning.lean):** say what it means
@@ -74,10 +74,17 @@ An inequality that depends on bounds must name them in its `Source`, as `corner`
 that it also holds in every smaller cell.
 Congruence holds for every operator without a binder, by `Op.eval_congr` in
 [`Equality.lean`](../verification/EremosProofs/Equality.lean), which has a case for each.
+The search uses it for the operators in `Op.isFunction`. If an operator makes other terms
+equal, as a constructor does with its arguments, add a kind of `Link` in
+[`Equality.lean`](../Eremos/Equality.lean).
 If reasoning about it needs terms that the
 problem may not have, add them in `Graph.addTerms` in
 [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean), and a cover that relates them in
 [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean).
+
+A sort whose values are not all canonical in Logos needs `Op.canonical` in
+[`Quantifier.lean`](../verification/EremosProofs/Quantifier.lean) to cover the operators
+with a result of that sort, because a variable ranges over canonical values only.
 
 An operator that binds a variable needs a case in `Op.binds` and in `eval_binder_congr` in
 [`Quantifier.lean`](../verification/EremosProofs/Quantifier.lean). A node with a free

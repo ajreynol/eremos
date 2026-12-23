@@ -13,11 +13,36 @@ namespace Eremos
 
 open Smtm SmtEval
 
+mutual
+
+def Field.toSmt : Field → SmtType
+  | .bool => .Bool
+  | .int => .Int
+  | .word w => .BitVec w
+  | .declared id => .USort id
+  | .inner n => .TypeRef (native_string_lit n)
+  | .outer n b => .Datatype (native_string_lit n) b.toSmt
+
+def Fields.toSmt : Fields → SmtDatatypeCons
+  | .nil => .unit
+  | .cons f fs => .cons f.toSmt fs.toSmt
+
+def Constructors.toSmt : Constructors → SmtDatatype
+  | .nil => .null
+  | .cons fs cs => .sum fs.toSmt cs.toSmt
+
+def Block.toSmt : Block → SmtDatatypeDecl
+  | .nil => .nil
+  | .cons n cs rest => .cons (native_string_lit n) cs.toSmt rest.toSmt
+
+end
+
 def Srt.toSmt : Srt → SmtType
   | .bool => .Bool
   | .int => .Int
   | .word w => .BitVec w
   | .declared id => .USort id
+  | .datatype d => .Datatype (native_string_lit d.name) d.block.toSmt
 
 def WordUnary.toSmt : WordUnary → SmtTerm → SmtTerm
   | .not => .bvnot
@@ -72,6 +97,10 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .signExtend _ k, [a] => .sign_extend (.Numeral k) a
   | .wordToInt, [a] => .ubv_to_int a
   | .intToWord w, [a] => .int_to_bv (.Numeral w) a
+  | .construct d c, args =>
+    args.foldl .Apply (.DtCons (native_string_lit d.name) d.block.toSmt c)
+  | .select d c k, [a] => .Apply (.DtSel (native_string_lit d.name) d.block.toSmt c k) a
+  | .test d c, [a] => .Apply (.DtTester (native_string_lit d.name) d.block.toSmt c) a
   | _, _ => .None
 
 /-- The Logos term for every node. -/

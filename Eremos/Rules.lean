@@ -77,6 +77,15 @@ def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
     given t.isTrue [(i, x), (a, r)] ++ given t.isFalse [(i, y), (b, r)] ++
       given (r.meet x).isEmpty [(c, .bool false)] ++
       given (r.meet y).isEmpty [(c, .bool true)] ++ [(i, x.join y)]
+  | .construct d c, _ => [(i, .oneOf d.size (2 ^ c))]
+  | .test d c, [a] =>
+    let r := (get i).itv
+    given r.isTrue [(a, .oneOf d.size (2 ^ c))] ++
+      match get a with
+      | .oneOf n s =>
+        given r.isFalse [(a, .oneOf n (Bits.diff s (2 ^ c)))] ++
+          given (!s.testBit c) [(i, .bool false)] ++ given (s == 2 ^ c) [(i, .bool true)]
+      | _ => []
   | op, args =>
     (impliedNum (fun j => (get j).itv) i op args).map (fun (j, I) => (j, .num I)) ++
       impliedWord get i op args

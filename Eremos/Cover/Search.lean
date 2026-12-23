@@ -63,6 +63,10 @@ structure Context where
   added : Nat
   /-- An equality `a = b` with the nodes `a ≤ b` and `b ≤ a`, for each one of numbers. -/
   comparisons : Array (Nat × Nat × Nat)
+  /-- The equations between terms of datatypes. -/
+  structural : Array Nat
+  /-- The terms of datatypes whose constructors have no fields. -/
+  enumerated : Array Nat
   /-- Whether there are no products of terms. -/
   linear : Bool
   /-- Whether to split only on terms that decide whether an assertion holds. In a problem
@@ -78,6 +82,8 @@ inductive Request where
   | refute (q : Nat)
   /-- An equation to split on. -/
   | equation (a b : Nat)
+  /-- What the constructor with index `c` builds from the fields of `x`. -/
+  | unfold (x c : Nat)
 deriving Inhabited
 
 inductive Outcome where
@@ -225,7 +231,7 @@ def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (N
     | .equation i => [(i, .bool true)]
     | .branch i => value (p.nodes[i]!.args.headD 0)
     | .value a b => value a ++ value b
-    | .congruence .. => []
+    | .congruence .. | .field .. | .argument .. => []
 
 /-- Facts that suffice for links and their goal to restrict `t` to `target` before entry
 `e`. -/
@@ -478,21 +484,23 @@ def learn (conflict : Conflict) : SearchM Bool := do
   modify fun s => { s with
     conflict := none, conflicts := s.conflicts + 1
     needed := s.needed ++ Array.replicate (s.trail.size - s.needed.size) .any }
-  -- Mark the entry that established a fact as needed. Returns the entry's level, or
-  -- `0` if that adds nothing.
-  let need (t : Nat) (fact : Dom) (e : Nat) : SearchM Nat := do
-    let s ← get
-    let i := established s fact (before s t e).2
-    if i == 0 then return 0
-    let level := s.trail[i - 1]!.level
-    if level == 0 then return 0
-    let new := s.needed[i - 1]! == .any
-    modify fun s => { s with needed := s.needed.modify (i - 1) (·.meet fact) }
-    bumpTerm t
-    return if new then level else 0
+  -- Mark the entries that established a domain as needed. Returns the levels of those that
+  -- were not marked before.
+  let need (t : Nat) (d : Dom) (e : Nat) : SearchM (List Nat) := do
+    let mut levels := []
+    for fact in d.facts do
+      let s ← get
+      let i := established s fact (before s t e).2
+      if i == 0 then continue
+      let level := s.trail[i - 1]!.level
+      if level == 0 then continue
+      if s.needed[i - 1]! == .any then levels := level :: levels
+      modify fun s => { s with needed := s.needed.modify (i - 1) (·.meet fact) }
+      bumpTerm t
+    return levels
   let size := (← get).trail.size
   let mut found : List Nat := []
-  for (t, fact) in conflict.facts do found := (← need t fact size) :: found
+  for (t, d) in conflict.facts do found := (← need t d size) ++ found
   let mut top := found.foldl max 0
   -- Replace the latest needed fact by its explanation, until only one is left at its
   -- level.
@@ -507,14 +515,13 @@ def learn (conflict : Conflict) : SearchM Bool := do
     let entry := s.trail[i]!
     if fact == .any || entry.level != top then continue
     modify fun s => { s with needed := s.needed.set! i .any }
-    -- Only the opposite of a single fact is a domain.
-    match entry.reason, count == 1 && fact.facts.length == 1 with
+    match entry.reason, count == 1 && fact.hasOpposite with
     | none, _ | _, true => unique := some (entry.term, fact)
     | some r, _ =>
       hints := r :: hints
       count := count - 1
-      for (t, fact) in ← explain r entry.term fact i do
-        if (← need t fact i) == top then count := count + 1
+      for (t, d) in ← explain r entry.term fact i do
+        count := count + (← need t d i).count top
       -- A deduction can be made at a later level than its reasons. Then go on with the
       -- latest level that is left.
       if count == 0 then
@@ -539,7 +546,8 @@ def learn (conflict : Conflict) : SearchM Bool := do
       let fact := s.needed[i]!
       if fact != .any then
         let entry := s.trail[i]!
-        others := fact.facts.map (entry.level, entry.term, ·) ++ others
+        let parts := if fact.hasOpposite then [fact] else fact.facts
+        others := parts.map (entry.level, entry.term, ·) ++ others
         modify fun s => { s with needed := s.needed.set! i .any }
     others := others.mergeSort fun a b => a.1 ≥ b.1
     let root := (← get).root
@@ -700,8 +708,10 @@ def maxCutRounds : Nat := 20
 
 /-- Add inequalities for terms that are equal because of functions, but not in the solution
 of the simplex. Each term is compared with its neighbor in the forest, so that the
-explanations are short. Returns whether there were any. -/
-def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) : Bool × Bounds := Id.run do
+explanations are short. Returns whether there were any, or a conflict if two such terms are
+never equal. -/
+def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
+    Except Conflict (Bool × Bounds) := do
   let mut bounds := bounds
   let mut found := false
   for t in ctx.equations.numbers do
@@ -713,6 +723,7 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) : Bool × B
     let (source, e) : Source × Linear := if value < 0 then (.equal links t u, e)
       else (.equal links u t, e.scale (-1))
     let facts := linkFacts ctx.problem links s.trail.size s
+    if e.terms.isEmpty then throw { facts, hint := some (.linear [(1, source)]) }
     let (new, bounds') := bounds.addCut ctx.arithmetic before source facts e s.trail.size
     bounds := bounds'
     found := found || new
@@ -729,15 +740,17 @@ def checkCuts : SearchM Unit := do
       let bounds := s.bounds
       let s := { s with bounds := default }
       let before := bounds.simplex.work
-      let (found, bounds) :=
-        if bounds.cuts.size ≥ Bounds.maxCuts then (false, bounds)
-        else
-          let (found, bounds) :=
-            bounds.cut ctx.arithmetic ctx.problem ctx.sorts ctx.linears s.doms s.trail.size
-          let (equal, bounds) := cutClasses ctx s bounds bounds
-          (found || equal, bounds)
-      (found, { s with
-        work := s.work + (bounds.simplex.work - before) + ctx.arithmetic.products.size, bounds })
+      let result := do
+        if bounds.cuts.size ≥ Bounds.maxCuts then return (false, bounds)
+        let (found, cut) :=
+          bounds.cut ctx.arithmetic ctx.problem ctx.sorts ctx.linears s.doms s.trail.size
+        let (equal, cut) ← cutClasses ctx s cut cut
+        return (found || equal, cut)
+      match result with
+      | .error conflict => (true, { s with bounds, conflict := some conflict })
+      | .ok (found, bounds) => (found, { s with
+          work := s.work + (bounds.simplex.work - before) + ctx.arithmetic.products.size, bounds })
+    if (← get).conflict.isSome then return
     if !found then return
     checkLinear
 
@@ -800,33 +813,110 @@ def separate (ctx : Context) (s : Search) : Option Nat :=
         if solutionOf ctx s x == some 0 then some (if s.phase[j]! then k else j) else none
       | _ => none
 
-/-- Numbers that are equal in the solution of the simplex, where a function would then have
-equal arguments and different values. -/
+/-- What terms of a datatype need, because they have to be different or have few values: a
+constructor to split on for one that can have several, or else to be what theirs builds. -/
+def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request := Id.run do
+  let matters (i : Nat) : Bool :=
+    !ctx.justify || s.relevant[i]! || ctx.graph.shared.contains i
+  let mut terms := ctx.enumerated.toList.filter matters
+  for i in ctx.structural do
+    if !matters i || !s.doms[i]!.itv.isFalse then continue
+    if let [a, b] := ctx.graph.nodes[i]!.args then
+      if !s.doms[a]!.disjoint s.doms[b]! then terms := a :: b :: terms
+  let mut seen : Std.HashSet Nat := {}
+  let mut found := []
+  for t in terms do
+    let r := s.classes.root[t]!
+    if seen.contains r || s.classes.built[r]!.isSome then continue
+    seen := seen.insert r
+    match s.doms[t]!, s.doms[t]!.single? with
+    | _, some c => found := .unfold t c.toNat :: found
+    | .oneOf n set, none => return (some (t, .oneOf n (2 ^ Bits.lowestOne set)), [])
+    | _, none => pure ()
+  return (none, found.reverse)
+
+/-- What stands for the values of terms in a cell. -/
+structure Codes where
+  /-- By the root of a class. -/
+  known : Std.HashMap Nat Nat := {}
+  /-- By a constructor and what stands for its arguments. -/
+  built : Std.HashMap (Datatype × Nat × List (Nat × Int × Nat)) Nat := {}
+
+/-- The fields of a term of a datatype whose constructor has the index `c`, if there are terms
+for all of them. -/
+def fieldsOf (ctx : Context) (s : Search) (d : Datatype) (c t : Nat) : Option (List Nat) := do
+  let r := s.classes.root[t]!
+  match s.classes.built[r]! with
+  | some k => return ctx.graph.nodes[k]!.args
+  | none =>
+    let mut found := Array.replicate (← d.fields c).length none
+    for u in s.classes.terms[r]! do
+      for i in ctx.equations.users[u]! do
+        if let .select e c' k := ctx.graph.nodes[i]!.op then
+          if c == c' && d == e then found := found.set! k (some i)
+    found.toList.mapM id
+
+/-- What stands for the value of a term: the number in the solution of the simplex, or else
+the class. Classes that one constructor builds from equal fields have the same. -/
+partial def codeOf (ctx : Context) (s : Search) (t : Nat) : StateM Codes (Nat × Int × Nat) := do
+  let r := s.classes.root[t]!
+  match ctx.graph.sorts[t]! with
+  | some .bool => if let some n := s.doms[t]!.point? then return (0, n, 1)
+  | some .int | some (.word _) =>
+    if ctx.equations.member[t]! then
+      if let some x := solutionOf ctx s ctx.linears[t]! then return (0, x.num, x.den)
+  | some (.datatype d) =>
+    if let some code := (← get).known[r]? then return (code, 0, 1)
+    modify fun codes => { codes with known := codes.known.insert r (r + 1) }
+    if let some c := s.doms[t]!.single? then
+      if let some fields := fieldsOf ctx s d c.toNat t then
+        let fields ← fields.mapM (codeOf ctx s)
+        return ← modifyGet fun codes =>
+          let key := (d, c.toNat, fields)
+          let code := codes.built.getD key (r + 1)
+          ((code, 0, 1),
+            { known := codes.known.insert r code, built := codes.built.insertIfNew key code })
+  | _ => pure ()
+  return (r + 1, 0, 1)
+
+/-- Terms that have equal values in the solution of the simplex, where a function would then
+have equal arguments and different values, or a constructor would build what has to be
+different. -/
 def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
   let g := ctx.graph
-  if ctx.equations.numbers.isEmpty then return []
-  -- What stands for a term in the solution.
-  let code (t : Nat) : Nat × Rat :=
-    if ctx.equations.member[t]! && g.sorts[t]! matches some .int | some (.word _) then
-      match solutionOf ctx s ctx.linears[t]! with
-      | some x => (0, x)
-      | none => (s.classes.root[t]! + 1, 0)
-    else (s.classes.root[t]! + 1, 0)
-  let mut first : Std.HashMap (Nat × List (Nat × Int × Nat)) Nat := {}
+  if ctx.equations.numbers.isEmpty && ctx.structural.isEmpty then return []
+  let matters (i : Nat) : Bool := !ctx.justify || s.relevant[i]! || g.shared.contains i
+  let differ (a b : Nat) : Bool := s.classes.root[a]! != s.classes.root[b]!
+  let mut codes : Codes := {}
   let mut found := []
+  for i in ctx.structural do
+    if !matters i || !s.doms[i]!.itv.isFalse then continue
+    if let [a, b] := g.nodes[i]!.args then
+      let (x, codes') := (codeOf ctx s a).run codes
+      let (y, codes') := (codeOf ctx s b).run codes'
+      codes := codes'
+      if x == y then
+        if let (some j, some k) := (s.classes.built[s.classes.root[a]!]!, s.classes.built[s.classes.root[b]!]!) then
+          if let some pair := (g.nodes[j]!.args.zip g.nodes[k]!.args).find? fun (a, b) => differ a b then
+            found := pair :: found
+  let mut first : Std.HashMap (Nat × List (Nat × Int × Nat)) Nat := {}
   for i in [0:g.nodes.size] do
     let n := g.nodes[i]!
     unless n.op matches .apply .. do continue
     if g.isOpen i || ctx.justify && !s.relevant[i]! then continue
-    let key := (g.head[i]!, n.args.map fun a => let (r, x) := code a; (r, x.num, x.den))
+    let (args, codes') := (n.args.mapM (codeOf ctx s)).run codes
+    codes := codes'
+    let key := (g.head[i]!, args)
     match first[key]? with
     | none => first := first.insert key i
     | some j =>
-      if s.classes.root[i]! == s.classes.root[j]! || code i == code j then continue
-      for (a, b) in n.args.zip g.nodes[j]!.args do
-        if s.classes.root[a]! != s.classes.root[b]! then
-          found := (a, b) :: found
-          break
+      if !differ i j then continue
+      let (x, codes') := (codeOf ctx s i).run codes
+      let (y, codes') := (codeOf ctx s j).run codes'
+      codes := codes'
+      if x == y then continue
+      if let some pair := (n.args.zip g.nodes[j]!.args).find? fun (a, b) => differ a b then
+        found := pair :: found
   return found.reverse
 
 /-- A term and a domain to split on. The candidate gives the constants values from the
@@ -948,6 +1038,10 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if let some t := separate ctx s then
         guess t (.bool s.phase[t]!)
         return ← loop limit restarts nextRestart
+      let (split, unfolds) := incomplete ctx s
+      if let some (t, d) := split then
+        guess t d
+        return ← loop limit restarts nextRestart
       let pairs := shared ctx s
       modify fun s => { s with work := s.work + ctx.graph.nodes.size }
       let equation (a b : Nat) : Option Nat :=
@@ -958,6 +1052,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         return ← loop limit restarts nextRestart
       let mut requests := pairs.filterMap fun (a, b) =>
         if (equation a b).isNone then some (.equation a b) else none
+      requests := unfolds ++ requests
       if ctx.justify then
         let mut (instances, waiting) ← findInstances true
         -- Try all terms when the patterns find nothing more.
@@ -1014,7 +1109,17 @@ def Context.ofGraph (p : Problem) (g : Graph) (comparisons : Array (Nat × Nat �
   let problem := { p with nodes := g.nodes }
   let n := g.nodes.size
   let equations := Equations.ofGraph g
+  let datatypes := (Array.range n).filterMap fun i => match g.sorts[i]! with
+    | some (.datatype d) => if g.isOpen i then none else some (i, d)
+    | _ => none
+  let enumerations := datatypes.foldl (init := ({} : Std.HashMap Datatype Bool)) fun m (_, d) =>
+    if m.contains d then m
+    else m.insert d ((List.range d.size).all fun c => d.fields c == some [])
   { graph := g, problem, sorts := g.sorts, linears := g.linears, equations, comparisons
+    structural := if datatypes.isEmpty then #[] else (Array.range n).filter fun i =>
+      !g.isOpen i && g.nodes[i]!.op == .eq &&
+        (g.sorts[g.nodes[i]!.args.headD 0]! matches some (.datatype _))
+    enumerated := datatypes.filterMap fun (i, d) => if enumerations.getD d false then some i else none
     added := p.nodes.size
     arithmetic := Arithmetic.ofGraph g problem equations.numbers
     linear := n.all fun i _ => g.isOpen i || !(g.nodes[i]!.op == .mul && g.linears[i]! == .term i)
@@ -1084,6 +1189,10 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
     | .equation a b =>
       let i ← Graph.add ⟨.eq, [a, b]⟩
       modify fun g => { g with shared := g.shared.insert i }
+    | .unfold x c =>
+      let g ← get
+      modify ({ · with current := g.generation[x]! })
+      if let some (.datatype d) := g.sorts[x]! then Graph.unfold d c x
   return covers
 
 /-- Search in larger and larger graphs. The nodes from `start` on and the covers `new` have

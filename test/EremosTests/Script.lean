@@ -64,6 +64,72 @@ def fails (script : String) (before : List String := []) : Bool :=
 #guard fails "(declare-fun f (Int Bool) Int) (assert (= (f true 1) 1))"
 #guard fails "(declare-fun f (Int) Int) (assert (= f 1))"
 
+/-! ## Datatypes -/
+
+/-- A script about trees, lists of them, colors, and constants of these sorts. -/
+def structural (rest : String) : String :=
+  "(declare-datatypes ((Tree 0) (Trees 0)) (((node (label Int) (kids Trees)) (leaf))
+    ((nil) (cons (head Tree) (tail Trees)))))
+  (declare-datatype Color ((red) (green) (blue)))
+  (declare-fun f (Color) Int) (declare-fun g (Tree) Int)
+  (declare-const a Tree) (declare-const b Tree) (declare-const l Trees) (declare-const m Trees)
+  (declare-const u Color) (declare-const v Color)" ++ rest ++ "(check-sat)"
+
+-- Constructors are injective and different, and build all values.
+#guard outputs (structural "(assert (= (cons a l) (cons b m))) (assert (not (= a b)))") ["unsat"]
+#guard outputs (structural "(assert (= a leaf)) (assert (= a (node 1 l)))") ["unsat"]
+#guard outputs (structural "(assert (not ((_ is node) a))) (assert (not (= a leaf)))") ["unsat"]
+#guard outputs (structural "(assert (distinct u v red green))
+  (assert (not (= u v))) (assert (not (= u blue)))") ["unsat"]
+-- Selectors give the fields, also through other terms and arithmetic.
+#guard outputs (structural "(assert (= l (cons a m))) (assert (not (= (head l) a)))") ["unsat"]
+#guard outputs (structural "(assert (= a (node (+ (label a) 1) l)))") ["unsat"]
+-- Values with one constructor and equal fields are equal.
+#guard outputs (structural "(assert ((_ is cons) l)) (assert ((_ is cons) m))
+  (assert (= (head l) (head m))) (assert (= (tail l) (tail m))) (assert (not (= l m)))") ["unsat"]
+#guard outputs (structural "(assert ((_ is node) a)) (assert ((_ is node) b)) (assert (= (label a) 1))
+  (assert (= (label b) (- 2 (label a)))) (assert (= (kids a) (kids b)))
+  (assert (not (= (g a) (g b))))") ["unsat"]
+-- A function of a value that is one of several.
+#guard outputs (structural "(assert (and (= (f red) 1) (= (f green) 1) (= (f blue) 1)))
+  (assert (not (= (f u) 1)))") ["unsat"]
+#guard outputs (structural "(assert (forall ((c Color)) (> (f c) 0))) (assert (< (f u) 0))") ["unsat"]
+-- Nothing is known of a selector of another constructor, but it is a function.
+#guard outputs (structural "(assert (= a leaf)) (assert (= b leaf))
+  (assert (not (= (label a) (label b))))") ["unsat"]
+#guard outputs (structural "(assert (= a leaf)) (assert (= (label a) 7))") ["unknown"]
+#guard outputs (structural "(assert (= (as nil Trees) (cons a l)))") ["unsat"]
+-- A name can stand for another datatype after its scope ends, and a variable can hide it.
+#guard outputs "(push) (declare-datatype D ((c) (d))) (assert (= c d)) (check-sat) (pop)
+  (declare-datatype D ((d) (c (n Int)))) (assert (= (c 1) (c 2))) (check-sat)" ["unsat", "unsat"]
+#guard outputs (structural "(assert (let ((red green)) (= red blue)))") ["unsat"]
+-- A datatype can contain others that are declared before it, but it needs a value.
+#guard outputs "(declare-datatype D ((c (n Int)))) (declare-datatype E ((e (s D) (t D))))
+  (declare-const x E) (assert (= (s x) (c 1))) (assert (= (t x) (c 2))) (assert (= x (e (t x) (s x))))
+  (check-sat)" ["unsat"]
+#guard outputs "(declare-datatypes ((A 0) (B 0)) (((a (x B))) ((b) (c (y A))))) (declare-const z A)
+  (assert (not (= z (a (x z))))) (check-sat)" ["unsat"]
+#guard fails "(declare-datatype D ((c (n D))))"
+#guard fails "(declare-datatypes ((A 0) (B 0)) (((a (x B))) ((b (y A)))))"
+#guard fails "(declare-datatype D ())"
+#guard fails "(declare-datatype D ((c) (c)))"
+#guard fails "(declare-datatype D ((c (c Int))))"
+#guard fails "(declare-datatypes ((A 0) (A 0)) (((a)) ((b))))"
+#guard fails "(declare-datatypes ((A 0) (B 0)) (((a))))"
+#guard fails "(declare-sort D 0) (declare-datatype D ((c)))"
+#guard fails "(declare-const c Int) (declare-datatype D ((c)))"
+#guard fails "(declare-datatype Int ((c)))"
+#guard fails (structural "(assert (= (cons a) l))")
+#guard fails (structural "(assert (= (cons l a) l))")
+#guard fails (structural "(assert (= (head a) a))")
+#guard fails (structural "(assert (= cons l))")
+#guard fails (structural "(assert ((_ is f) u))")
+#guard fails (structural "(assert ((_ is red) a))")
+#guard fails (structural "(assert (= (as nil Color) l))")
+#guard outputs "(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (head T)))))) (check-sat)" ["unknown"]
+-- Logos uses functions with such names for selectors of another constructor.
+#guard outputs "(declare-fun @wrong_apply_sel_0_0 (Int) Int) (check-sat)" ["unknown"]
+
 /-! ## Quantifiers -/
 
 #guard outputs "(declare-sort U 0) (declare-fun P (U) Bool) (declare-fun f (U) U) (declare-const a U)

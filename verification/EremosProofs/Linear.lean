@@ -454,11 +454,11 @@ theorem numOf_mem {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {i : Nat}
     (h : (get i).itv ≠ .top) : numOf v i ∈ (get i).itv := by
   have hvi := hv i
   cases hd : get i with
-  | any => simp [hd, Dom.itv] at h
   | num I =>
     rw [hd] at hvi
     obtain ⟨n, hn, hI, _⟩ := Dom.mem_num.1 hvi
     exact numOf_eq hn ▸ hI
+  | _ => simp [hd, Dom.itv] at h
 
 /-- What is known of a node that combines two bit-vectors. -/
 theorem word_node {i a b w : Nat} {f : WordBinary}

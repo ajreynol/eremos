@@ -32,8 +32,8 @@ variable {d e : Dom} {w x y k : Nat}
 
 theorem eq_of_point? {n m : Int} (h : d.Allows n) (hp : d.point? = some m) : n = m := by
   cases d with
-  | any => simp [point?] at hp
   | num => exact Itv.eq_of_point? h.1 hp
+  | _ => simp [point?] at hp
 
 theorem allows_invert (h : d.Allows x) (hx : x < 2 ^ w) : (d.invert w).Allows (2 ^ w - 1 - x : Nat) := by
   refine allows_natCast.2 ⟨?_, Bits.has_flip hx h.bits'⟩

@@ -1,3 +1,4 @@
+import Eremos.Sort
 import Eremos.Word
 import Std.Data.HashMap
 
@@ -17,23 +18,11 @@ Everything about an operator is a function of the operator and its arguments:
 | `Op.toSmt` | what it means in Logos (`verification/EremosProofs/Meaning.lean`) |
 
 The rest of the solver treats operators, sorts and values it does not know as
-opaque, so that adding one does not mean changing every engine. A sort must
-describe itself completely. The sort of a datatype has to contain its
-constructors, as it does in Logos, and not refer to a table elsewhere.
+opaque, so that adding one does not mean changing every engine. Sorts are in
+`Eremos/Sort.lean`.
 -/
 
 namespace Eremos
-
-/-- The sort of a term. -/
-inductive Srt where
-  | bool
-  | int
-  /-- Bit-vectors of the given width. -/
-  | word (width : Nat)
-  /-- A sort that a script declares, about which nothing is known. The number tells such
-  sorts apart. -/
-  | declared (id : Nat)
-deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-- A value that can be computed with. A sort may have other values too: only some
 real numbers have a finite description. So this is enough to describe a model that
@@ -55,7 +44,7 @@ def Srt.default : Srt → Option Val
   | .bool => some (.bool false)
   | .int => some (.int 0)
   | .word w => some (.word w 0)
-  | .declared _ => none
+  | .declared _ | .datatype _ => none
 
 /-- Values for the constants of a problem. -/
 structure Model where
@@ -117,6 +106,13 @@ inductive Op where
   /-- The number that a bit-vector stands for, without a sign. -/
   | wordToInt
   | intToWord (width : Nat)
+  /-- The constructor with index `c` of a datatype, applied to all of its fields. -/
+  | construct (d : Datatype) (c : Nat)
+  /-- The field with index `field` of a value that the constructor with index `c` builds. Of
+  another value, it is whatever the model gives it. -/
+  | select (d : Datatype) (c field : Nat)
+  /-- Whether the constructor with index `c` builds a value. -/
+  | test (d : Datatype) (c : Nat)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 def Op.sort : Op → List Srt → Option Srt
@@ -147,6 +143,9 @@ def Op.sort : Op → List Srt → Option Srt
   | .signExtend w k, [.word v] => if v = w then some (.word (k + w)) else none
   | .wordToInt, [.word _] => some .int
   | .intToWord w, [.int] => some (.word w)
+  | .construct d c, args => if d.fields c = some args then some (.datatype d) else none
+  | .select d c k, [.datatype e] => if e = d then (d.fields c).bind (·[k]?) else none
+  | .test d c, [.datatype e] => if e = d ∧ (d.fields c).isSome then some .bool else none
   | _, _ => none
 
 /-- The variable that an operator binds in its argument, if any. -/

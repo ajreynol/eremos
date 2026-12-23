@@ -1,5 +1,6 @@
 import Cpc.Proofs.Canonical.TypeDefaultBasic
 import EremosProofs.Meaning
+import EremosProofs.Sort
 import EremosProofs.Value
 
 /-!
@@ -67,15 +68,6 @@ theorem Val.isValueOf (v : Val) : IsValueOf v.srt.toSmt v.toSmt := by
       pow2_natCast, ← Int.natCast_mod, this]
     simp
   | _ => simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical]
-
-theorem Srt.toSmt_inj {s t : Srt} (h : s.toSmt = t.toSmt) : s = t := by
-  cases s <;> cases t <;> simp_all [toSmt]
-
-theorem native_string_lit_inj {s t : String} (h : native_string_lit s = native_string_lit t) :
-    s = t := by
-  have : s.toList = t.toList :=
-    (List.map_inj_right fun _ _ h => Char.toNat_inj.1 h).1 h
-  exact String.toList_inj.1 this
 
 /-- `M` gives a constant the value that `m` does, where `m` gives one. -/
 def Agree (M : SmtModel) (m : Model) : Prop :=

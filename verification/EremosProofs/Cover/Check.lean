@@ -201,6 +201,10 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
           rw [hn]
           exact Dom.mem_num_of (num?_numeral n) (Itv.mem_top n)
         | declared _ => exact Dom.mem_any _
+        | datatype d =>
+          obtain ⟨c, us, ss, hf, _, hv⟩ := d.exists_built ht
+          rw [hv]
+          exact Dom.mem_oneOf.2 ⟨c, d.built?_built c us, by simpa using d.lt_size hf⟩
         | word w =>
           obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
           rw [hn]
