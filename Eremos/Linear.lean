@@ -128,6 +128,8 @@ inductive Source where
   | corner (node : Nat) (k m : Int) (upper₁ upper₂ : Bool)
   /-- A product with one argument, the first if `first`, that has the value `k`. -/
   | multiple (node : Nat) (k : Int) (first upper : Bool)
+  /-- The square of an integer, for which `(x - k) * (x - k - 1) ≥ 0`. -/
+  | square (node : Nat) (k : Int)
 deriving Repr, Inhabited, BEq, DecidableEq, Hashable
 
 /-- Every number in the interval is at most `k` if `upper`, and at least `k` if not. -/
@@ -186,6 +188,13 @@ def inequality (p : Problem) (linears : Array Linear) (get : Nat → Dom) (s : S
       let (x, y) := if first then (a, b) else (b, a)
       if (get x).itv.within k true && (get x).itv.within k false then
         some (.compare upper (linear i) ((linear y).scale k))
+      else none
+    | _ => none
+  | .square i k =>
+    match p.nodes[i]? with
+    | some ⟨.mul, [a, b]⟩ =>
+      if linear a = linear b then
+        some ((linear i).sub (((linear a).scale (2 * k + 1)).add { const := -(k * (k + 1)) }))
       else none
     | _ => none
 

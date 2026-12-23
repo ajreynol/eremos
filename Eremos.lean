@@ -9,6 +9,7 @@ import Eremos.Dom
 import Eremos.Engine
 import Eremos.Itv
 import Eremos.Linear
+import Eremos.Polynomial
 import Eremos.Problem
 import Eremos.Reader
 import Eremos.Repair

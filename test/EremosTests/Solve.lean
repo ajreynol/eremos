@@ -137,6 +137,10 @@ def ofProduct (s : Source) : Option Linear :=
 #guard ofProduct (.corner 2 2 2 false true) == none
 #guard ofProduct (.corner 2 2 3 true true) == none
 #guard ofProduct (.corner 1 2 3 false true) == none
+-- The square of x is at least 5 * x - 6. A product of different terms is not a square.
+#guard inequality ⟨#[x, ⟨.mul, [0, 0]⟩], #[]⟩ #[.term 0, .term 1] (fun _ => .any) (.square 1 2) ==
+  some ⟨6, [(0, -5), (1, 1)]⟩
+#guard ofProduct (.square 2 2) == none
 -- A multiple needs an argument with one value.
 #guard ofProduct (.multiple 2 2 true true) == none
 #guard inequality product product.linears (#[.any, .num (.point 5)].getD · .any)
@@ -154,6 +158,17 @@ def isCovered (nodes : List Node) (asserts : List Nat) : Bool :=
 -- x ≥ 1 ∧ y ≥ 1 ∧ x * y < x + y - 1, where nothing has an upper bound
 #guard isCovered [x, y, int 1, ⟨.le, [2, 0]⟩, ⟨.le, [2, 1]⟩, ⟨.mul, [0, 1]⟩, ⟨.add, [0, 1]⟩,
   ⟨.add, [5, 2]⟩, ⟨.le, [6, 7]⟩, ⟨.not, [8]⟩] [3, 4, 9]
+-- x * x < x, where nothing has a bound
+#guard isCovered [x, ⟨.mul, [0, 0]⟩, ⟨.le, [0, 1]⟩, ⟨.not, [2]⟩] [3]
+-- x * y ≠ y * x
+#guard isCovered [x, y, ⟨.mul, [0, 1]⟩, ⟨.mul, [1, 0]⟩, ⟨.eq, [2, 3]⟩, ⟨.not, [4]⟩] [5]
+-- (x + y) * (x + -y) ≠ x * x + -(y * y)
+def squares (last : List Nat) : List Node := [x, y, int (-1), ⟨.mul, [2, 1]⟩, ⟨.add, [0, 1]⟩,
+  ⟨.add, [0, 3]⟩, ⟨.mul, [4, 5]⟩, ⟨.mul, [0, 0]⟩, ⟨.mul, [1, 1]⟩, ⟨.mul, [2, 8]⟩, ⟨.add, last⟩,
+  ⟨.eq, [6, 10]⟩, ⟨.not, [11]⟩]
+#guard isCovered (squares [7, 9]) [12]
+-- With + (y * y) it holds.
+#guard !isCovered (squares [7, 8]) [12]
 -- x = 0 ∨ x = 1, y ≥ 0 and x * y > y
 #guard isCovered [x, y, int 0, int 1, ⟨.eq, [0, 2]⟩, ⟨.eq, [0, 3]⟩, ⟨.or, [4, 5]⟩, ⟨.le, [2, 1]⟩,
   ⟨.mul, [0, 1]⟩, ⟨.le, [8, 1]⟩, ⟨.not, [9]⟩] [6, 7, 10]
@@ -217,6 +232,10 @@ def axiomsFor (nodes : List Node) : List Cover :=
     [(3, .bool false), (2, .bool false)], [(4, .bool false), (2, .bool false)]]
 -- The remainder equals the added term 5, which is x + -3 * (x div 3).
 #guard axiomsFor [x, ⟨.mod 3, [0]⟩] == [[(6, .bool true)]]
+-- x * (y + 1) is x * y + x, which are the added terms.
+#guard axiomsFor [x, y, int 1, ⟨.add, [1, 2]⟩, ⟨.mul, [0, 3]⟩] == [[(8, .bool true)]]
+-- A product of terms needs no other.
+#guard axiomsFor [x, y, ⟨.mul, [1, 0]⟩] == []
 -- An index that is wrong gives no axioms, rather than wrong ones.
 #guard (axioms ⟨#[x, y, ⟨.eq, [0, 1]⟩, ⟨.le, [0, 1]⟩], #[]⟩
   (.ofList [(⟨.le, [0, 1]⟩, 3), (⟨.le, [1, 0]⟩, 3)])).isEmpty

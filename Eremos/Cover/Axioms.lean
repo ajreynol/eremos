@@ -1,4 +1,5 @@
 import Eremos.Cover.Check
+import Eremos.Polynomial
 
 /-!
 # Terms and covers to start from
@@ -10,6 +11,8 @@ every model, and that relate the new terms to the old ones:
 * `a = b`, `a ≤ b` or `b ≤ a` is false. If `a = b`, then both hold. So a search that
   splits on comparisons also covers `a ≠ b`.
 * `a mod k` is `a - k * (a div k)`.
+* Two integers are equal if they are the same polynomial. This is how a product is
+  expressed by products of single terms in a fixed order.
 * A sum or a product with a constant of bit-vectors is a sum of integers modulo `2 ^ w`.
   This is how linear arithmetic applies to bit-vectors.
 -/
@@ -24,6 +27,8 @@ structure Extension where
   size : Nat
   nodes : Array Node := #[]
   index : Index
+  /-- A node for each product of terms that has one. -/
+  products : Std.HashMap Monomial Nat := {}
 
 def Extension.add (e : Extension) (n : Node) : Nat × Extension :=
   match e.index[n]? with
@@ -37,13 +42,45 @@ def Extension.addLinear (e : Extension) (sorts : Array (Option Srt)) (x : Linear
     Nat × Extension := Id.run do
   let mut (sum, e) := e.add ⟨.int x.const, []⟩
   for (t, c) in x.terms do
-    let (n, e') := if sorts.getD t none == some .int then (t, e) else e.add ⟨.wordToInt, [t]⟩
+    let (n, e') := if sorts.getD t none matches some (.word _) then e.add ⟨.wordToInt, [t]⟩
+      else (t, e)
     let (k, e') := e'.add ⟨.int c, []⟩
     let (m, e') := if c == 1 then (n, e') else e'.add ⟨.mul, [k, n]⟩
     let (s, e') := if x.const == 0 && sum == (e'.index[(⟨.int 0, []⟩ : Node)]?).getD 0 then (m, e')
       else e'.add ⟨.add, [sum, m]⟩
     (sum, e) := (s, e')
   return (sum, e)
+
+/-- Add a product of terms, unless there is one in any order. -/
+def Extension.addMonomial (e : Extension) : Monomial → Nat × Extension
+  | [] => e.add ⟨.int 1, []⟩
+  | t :: ts => Id.run do
+    let mut e := e
+    let mut product := t
+    let mut m := [t]
+    for t in ts do
+      m := m ++ [t]
+      match e.products[m]? with
+      | some i => product := i
+      | none =>
+        let (i, e') := e.add ⟨.mul, [product, t]⟩
+        product := i
+        e := { e' with products := e'.products.insert m i }
+    return (product, e)
+
+/-- Add a polynomial as a sum of products, and say that the node `i` equals it. -/
+def Extension.addPolynomial (e : Extension) (i : Nat) (x : Polynomial) : Extension := Id.run do
+  let mut e := e
+  let mut sum : Linear := {}
+  for (m, c) in x do
+    if m.isEmpty then sum := sum.add { const := c }
+    else
+      let (t, e') := e.addMonomial m
+      e := e'
+      sum := sum.add ((Linear.term t).scale c)
+  if sum == .term i then return e
+  let (s, e') := e.addLinear #[] sum
+  return (e'.add ⟨.eq, [i, s]⟩).2
 
 /-- Whether a node is a sum of its arguments modulo `2 ^ w`. -/
 def isSum : Op → Bool
@@ -64,12 +101,17 @@ def extension (p : Problem) : Extension :=
   let sorts := p.sorts
   let linears := p.linears
   let sums := p.sums linears
+  let polynomials := p.polynomials
   -- Whether a node is used by something that is not a sum.
   let used := p.nodes.foldl (init := Array.replicate p.nodes.size false) fun used n =>
     if isSum n.op then used else n.args.foldl (·.set! · true) used
   let index := Nat.fold p.nodes.size (init := (∅ : Index)) fun i _ index =>
     index.insertIfNew p.nodes[i] i
-  Nat.fold p.nodes.size (init := { size := p.nodes.size, index }) fun i _ e =>
+  let products := Nat.fold p.nodes.size (init := (∅ : Std.HashMap Monomial Nat)) fun i _ m =>
+    match polynomials[i]! with
+    | [(product, 1)] => if p.nodes[i].op == .mul then m.insertIfNew product i else m
+    | _ => m
+  Nat.fold p.nodes.size (init := { size := p.nodes.size, index, products }) fun i _ e =>
     match p.nodes[i] with
     | ⟨.eq, [a, b]⟩ =>
       if sorts.getD a none == some .int then
@@ -78,6 +120,9 @@ def extension (p : Problem) : Extension :=
         ((e.add ⟨.wordLt, [a, b]⟩).2.add ⟨.wordLt, [b, a]⟩).2
       else e
     | ⟨.mod k, [a]⟩ => (e.addMod k a).2
+    | ⟨.mul, _⟩ =>
+      if linears[i]! == .term i && polynomials[i]! != .term i then e.addPolynomial i polynomials[i]!
+      else e
     | ⟨op, _⟩ =>
       match sorts.getD i none, sums[i]! with
       | some (.word w), x =>
@@ -97,7 +142,7 @@ def find (p : Problem) (index : Index) (n : Node) : Option Nat :=
 
 /-- The covers that hold because of what one node means. -/
 def axiomsOf (p : Problem) (sorts : Array (Option Srt)) (linears sums : Array Linear)
-    (index : Index) (i : Nat) (n : Node) : List Cover :=
+    (polynomials : Array Polynomial) (index : Index) (i : Nat) (n : Node) : List Cover :=
   let find := find p index
   match n with
   | ⟨.eq, [a, b]⟩ =>
@@ -119,7 +164,10 @@ def axiomsOf (p : Problem) (sorts : Array (Option Srt)) (linears sums : Array Li
           [[(i, .bool true)]]
         else []
       | _ => []
-    | _, _ => [])
+    | _, _ => []) ++
+    (if sorts.getD a none = some .int ∧ sorts.getD b none = some .int ∧
+        polynomials.getD a (.term a) = polynomials.getD b (.term b) then [[(i, .bool true)]]
+      else [])
   | ⟨.mod k, [a]⟩ =>
     let sum := do
       let t ← find ⟨.mul, [← find ⟨.int (-k), []⟩, ← find ⟨.div k, [a]⟩]⟩
@@ -133,7 +181,8 @@ def axioms (p : Problem) (index : Index) : Array Cover :=
   let sorts := p.sorts
   let linears := p.linears
   let sums := p.sums linears
+  let polynomials := p.polynomials
   Nat.fold p.nodes.size (init := #[]) fun i _ covers =>
-    covers ++ (axiomsOf p sorts linears sums index i p.nodes[i]).toArray
+    covers ++ (axiomsOf p sorts linears sums polynomials index i p.nodes[i]).toArray
 
 end Eremos.Cover

@@ -359,6 +359,7 @@ def cut (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear) (do
         let upper₂ := upper₁ != upper
         if let (some k, some m) := (if upper₁ then I.hi else I.lo, if upper₂ then J.hi else J.lo) then
           sources := (.corner q.node k m upper₁ upper₂, [fact q.a k upper₁, fact q.b m upper₂]) :: sources
+    if !upper && q.first == q.second then sources := (.square q.node x.floor, []) :: sources
     for (source, facts) in sources do
       let some e := inequality p linears get source | continue
       if e.terms.isEmpty || 0 ≤ before.valueOf a e then continue

@@ -9,6 +9,7 @@ import EremosProofs.Linear
 import EremosProofs.Meaning
 import EremosProofs.Model
 import EremosProofs.Problem
+import EremosProofs.Polynomial
 import EremosProofs.Rules
 import EremosProofs.Semantics
 import EremosProofs.Value

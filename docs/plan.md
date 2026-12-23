@@ -179,6 +179,8 @@ false on each. The [covering engine](../Eremos/Cover) does this:
   and `y ≥ m`, then `(x - k) * (y - m) ≥ 0`, which is linear in `x`, `y` and `x * y`. The
   search adds those that the solution of the simplex violates. If there are none, it
   splits the argument with the fewest values.
+- **Integer terms are compared as [polynomials](../Eremos/Polynomial.lean).** An axiom says
+  that terms with the same polynomial are equal, so `(x + 1) * y` and `y * x + y` are.
 - **Bit-vectors are numbers, so they use the same inequalities.** A sum of words is a sum
   of integers modulo `2 ^ w`, and an axiom says so.
 - **New terms can be added.** The search may need a term that the problem does not
@@ -303,9 +305,12 @@ The sample is small and the limit is short, so this shows where Eremos is worth 
 and not that it is the better solver. The six files of QF_BV are all from
 one family, Sage2.
 
-**Still to do:** an algebra of products. Eremos does not know that `x * y` and `y * x` are
-equal, or that `(x + 1) * y` is `x * y + y`. Small random problems that covers cannot refute
-often have such products.
+Comparing polynomials does not solve more files of the sample, whose products are mostly of
+single terms. It helps on small random problems with nested products: of 900, covers fail to
+refute 20 that cvc5 refutes, and 32 without it.
+
+**Still to do:** engines that prove more than covers do. Of the 35 files of QF_NIA that the
+rounds solve, 9 are `unsat`.
 
 ### A trial with datatypes
 

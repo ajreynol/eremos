@@ -692,6 +692,21 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : So
           show x = k by omega]
       · cases h
     · cases h
+  · next i k =>
+    split at h
+    · next a b hn =>
+      obtain ⟨x, y, ha, hb', hr⟩ := mul_node hp hn
+      split at h
+      · next hab =>
+        have hxy : x = y := by
+          rw [← numOf_numeral ha, ← numOf_numeral hb', ← hl a, ← hl b, hab]
+        subst hxy
+        cases h
+        simp only [Linear.eval_sub, Linear.eval_add, Linear.eval_scale, Linear.eval_const, hl,
+          numOf_numeral ha, numOf_numeral hr]
+        rcases lt_or_ge k x with h | h <;> nlinarith
+      · cases h
+    · cases h
 
 theorem combine_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
     (weights : List (Nat × Source)) :

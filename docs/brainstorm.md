@@ -41,7 +41,7 @@ by expanding it.
 **Why:** The search can be numeric and unverified, and the check is short.
 **Open questions:** How to round numeric solutions to exact ones, and how large
 the identities get.
-**Revisit when:** Eremos has normal forms for polynomials.
+**Revisit when:** now that Eremos has normal forms for polynomials.
 
 ## X3 — decision diagrams over theory atoms
 

@@ -1,5 +1,6 @@
 import Eremos.Cover.Axioms
 import EremosProofs.Cover.Check
+import EremosProofs.Polynomial
 
 /-!
 # New terms change nothing, and the axioms hold
@@ -74,8 +75,19 @@ theorem wordToInt_eq_mod {a b x s w : Nat} (ha : p.nodes[a]? = some ⟨.wordToIn
   rw [ha, hb, SmtValue.Numeral.injEq, hsum.eq]
   exact (Int.emod_eq_of_lt (by omega) (by exact_mod_cast hn)).symm
 
+/-- Integers with the same polynomial are equal. -/
+theorem eq_of_polynomial {a b : Nat} (ha : p.sortOf a = some .int) (hb : p.sortOf b = some .int)
+    (h : p.polynomials.getD a (.term a) = p.polynomials.getD b (.term b)) :
+    p.den M a = p.den M b := by
+  have hall := fun i hi => p.spec hp hM (i := i) hi
+  obtain ⟨x, hx⟩ := eq_numeral_of_typeof (Problem.typeof_den hM ha)
+  obtain ⟨y, hy⟩ := eq_numeral_of_typeof (Problem.typeof_den hM hb)
+  have hxy := polynomials_sound hall a
+  rw [h, polynomials_sound hall b, numOf_numeral hx, numOf_numeral hy] at hxy
+  rw [hx, hy, hxy]
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
-    ∀ c ∈ axiomsOf p p.sorts p.linears (p.sums p.linears) index i p.nodes[i],
+    ∀ c ∈ axiomsOf p p.sorts p.linears (p.sums p.linears) p.polynomials index i p.nodes[i],
       Holds c (p.den M) := by
   have hspec := p.spec hp hM hi
   generalize p.nodes[i] = n at hspec
@@ -86,7 +98,7 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
   split
   · next a b =>
     simp only [List.forall_mem_append]
-    refine ⟨⟨?_, ?_⟩, ?_⟩
+    refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
     all_goals split
     · next j k hj hk =>
       obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
@@ -136,6 +148,13 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         · simp
       · simp
     · simp
+    · next h =>
+      obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+        hbool he, hiff, ← hargs.1, ← hargs.2]
+      exact eq_of_polynomial hp hM h.1 h.2.1 h.2.2
+    · simp
   · next k a =>
     split
     · next e he =>
@@ -162,7 +181,7 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
 theorem axioms_sound {index : Index} : ∀ c ∈ axioms p index, Holds c (p.den M) := by
   have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size),
       ∀ c ∈ (Nat.fold n (init := (#[] : Array Cover)) fun i h covers =>
-        covers ++ (axiomsOf p p.sorts p.linears (p.sums p.linears) index i
+        covers ++ (axiomsOf p p.sorts p.linears (p.sums p.linears) p.polynomials index i
           (p.nodes[i]'(Nat.lt_of_lt_of_le h hn))).toArray),
       Holds c (p.den M) := by
     intro n
