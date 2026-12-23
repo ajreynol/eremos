@@ -309,9 +309,9 @@ def tables():
     return "(set-option :incremental true)\n(set-logic ALL)\n" + "".join(f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
 
 
-def answers(command, script):
+def answers(command, script, timeout=60):
     try:
-        run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=60)
+        run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return ["timeout"]
     lines = run.stdout.decode(errors="replace").split("\n")
@@ -322,7 +322,7 @@ def compare(seed, options):
     """Compare on the script for a seed, or on the tables if there is none."""
     script = tables() if seed is None else Generator(seed).script()
     ours = answers([EREMOS, "--steps", str(options.steps)], script)
-    theirs = answers([options.reference, *options.reference_option], script)
+    theirs = answers([options.reference, *options.reference_option], script, options.timeout)
     counts = collections.Counter()
     problem = None
     known = ("sat", "unsat", "unknown")
@@ -360,6 +360,8 @@ def main():
     parser.add_argument("--count", type=int, default=200, help="the number of scripts")
     parser.add_argument("--seed", type=int, default=1, help="the seed of the first script")
     parser.add_argument("--steps", type=int, default=2000, help="the step limit for Eremos")
+    parser.add_argument("--timeout", type=float, default=10,
+                        help="seconds for the other solver on a script")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     options = parser.parse_args()
 

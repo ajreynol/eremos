@@ -51,7 +51,7 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | concat {u w x y} (hx : x < 2 ^ u) (hy : y < 2 ^ w) :
       Spec (.concat w) [wordValue u x, wordValue w y]
         (wordValue (u + w) ((x * 2 ^ w + y) % 2 ^ (u + w)))
-  | extract {w h l x} (hl : l ≤ h) (hx : x < 2 ^ w) :
+  | extract {w h l x} (hl : l ≤ h) (hh : h < w) (hx : x < 2 ^ w) :
       Spec (.extract h l) [wordValue w x]
         (wordValue (h + 1 - l) (x / 2 ^ l % 2 ^ (h + 1 - l)))
   | zeroExtend {w k x} (hx : x < 2 ^ w) :
@@ -196,7 +196,7 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
     split at hs
     · next hv =>
       obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
-      simpa only [Op.toSmt, List.map, eval_extract hv.1 ha, ha] using Spec.extract hv.1 hx
+      simpa only [Op.toSmt, List.map, eval_extract hv.1 ha, ha] using Spec.extract hv.1 hv.2 hx
     · simp at hs
   · obtain _ | ⟨ha, _ | _⟩ := hts
     obtain ⟨x, hx, ha⟩ := eq_wordValue_of_typeof ha
@@ -236,7 +236,7 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
     rw [typeof_wordValue hn]
     unfold Op.sort at hs
     split at hs <;> simp at hs <;> obtain ⟨_, rfl⟩ := hs <;> simp_all [Srt.toSmt]
-  | wordUnary hx | extract _ hx | signExtend hx | zeroExtend hx =>
+  | wordUnary hx | extract _ _ hx | signExtend hx | zeroExtend hx =>
     obtain _ | ⟨ha, _ | _⟩ := hus
     rw [typeof_wordValue hx] at ha
     rw [typeof_wordValue (Nat.mod_lt _ (Nat.two_pow_pos _))]

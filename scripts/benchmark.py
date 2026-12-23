@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--solver", action="append")
     args = parser.parse_args()
-    logics = args.logic or ["QF_LIA", "QF_NIA", "QF_IDL"]
+    logics = args.logic or ["QF_LIA", "QF_NIA", "QF_IDL", "QF_BV"]
     solvers = args.solver or [str(EREMOS)]
 
     tasks = [(solver, logic, path) for logic in logics

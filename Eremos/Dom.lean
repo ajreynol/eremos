@@ -120,6 +120,13 @@ def disjoint : Dom → Dom → Bool
     below I.hi J.lo || below J.hi I.lo || b.ones &&& c.zeros != 0 || b.zeros &&& c.ones != 0
   | _, _ => false
 
+/-- Whether the domain allows a number. -/
+def has (d : Dom) (n : Int) : Bool :=
+  match d with
+  | any => true
+  | num I b => (I.lo.all (· ≤ n)) && (I.hi.all (n ≤ ·)) &&
+      b.ones &&& n.toNat == b.ones && b.zeros &&& n.toNat == 0
+
 /-- Split a domain into facts: domains whose meet is `d`, and whose complement is
 exact. An explanation can then use some of them and not the others. -/
 def facts : Dom → List Dom

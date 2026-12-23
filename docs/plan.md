@@ -171,6 +171,8 @@ false on each. The [covering engine](../Eremos/Cover) does this:
   cannot refute `x < y ∧ y < x`. A cell also implies
   [linear inequalities](../Eremos/Linear.lean), and a weighted sum of them can be a
   contradiction. A simplex finds the weights.
+- **Bit-vectors are numbers, so they use the same inequalities.** A sum of words is a sum
+  of integers modulo `2 ^ w`, and an axiom says so.
 - **New terms can be added.** The search may need a term that the problem does not
   have, such as `a ≤ b` for `a = b`. It adds the node, and an
   [axiom](../Eremos/Cover/Axioms.lean) that says how it relates to the others.
@@ -205,6 +207,31 @@ contradicts the status recorded in a file. A repeated run can differ by a few fi
 | Splits cells and learns nothing | 25 of 70 | 6 of 70 | 14 of 70 | 18, 7, 6 of 50 |
 | Learns covers | 28 | 8 | 14 | 19, 9, 6 |
 | Learns covers and adds inequalities | 45 | 8 | 18 | 28, 9, 10 |
+| Adds terms only if a short search without them fails | 43 | 8 | 22 | 29, 9, 11 |
+
+For bit-vectors, the first 200 files of the sample of QF_BV show what each part gives:
+
+| Engine | QF_BV |
+| --- | --- |
+| Rules for intervals and known bits | 148 of 200 |
+| Adds sums modulo `2 ^ w` and inequalities | 172 |
+
+That is 63 of the first 70 files, and 46 of 50 that were held out.
+
+**Compared with cvc5**, by files that only one of them solves. Both have 2.5 seconds, and
+cvc5 has its default options:
+
+| 70 files of | Both | Only Eremos | Only cvc5 | Neither |
+| --- | --- | --- | --- | --- |
+| QF_LIA | 43 | 1 | 3 | 23 |
+| QF_NIA | 5 | 3 | 25 | 37 |
+| QF_IDL | 19 | 3 | 8 | 40 |
+| QF_BV | 56 | 7 | 2 | 5 |
+
+The seven files of QF_BV are all from one family, Sage2. With eager bit-blasting, cvc5
+solves four that Eremos does not, and Eremos eight that cvc5 does not. The sample is small
+and the limit is short, so this says that covers are worth pursuing for bit-vectors, and
+not that Eremos is the better solver. Nonlinear integers are the clear weakness.
 
 What was learned on the way:
 
@@ -216,9 +243,13 @@ What was learned on the way:
 - **The checker finds bugs in the search.** Three mistakes in the search and the
   simplex showed up as rejected refutations, and none as a wrong answer.
 
-Bit-vectors work, and solve 45 of 60 files of QF_BV on the first try. **Still to do:**
-linear inequalities for bit-vectors, without which `(u & v) > u` takes too long to
-refute, and the time spent in explanations and cover visits.
+- **Added terms can cost more than the search.** In files of several megabytes that need
+  no arithmetic, they made the solver seven times slower. A short search without them
+  comes first.
+- **How the search splits a bit-vector matters less than expected.** Splitting on the bit
+  that makes a candidate model fail solves as many files as splitting on values.
+
+**Still to do:** the time spent in explanations and cover visits.
 
 **A trial with datatypes** added recursive datatypes to a copy of the solver, with
 constructors, testers and selectors. The solver needed only additions, and refuted

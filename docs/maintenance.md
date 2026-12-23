@@ -63,9 +63,16 @@ matters. To reason about it, add a rule to [`Rules.lean`](../Eremos/Rules.lean) 
 its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort that
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
-[`Linear.lean`](../Eremos/Linear.lean). If reasoning about it needs terms that the
+[`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`.
+If reasoning about it needs terms that the
 problem may not have, add them and a cover that relates them in
 [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean).
+
+A rule for bit-vectors goes in [`WordRules.lean`](../Eremos/WordRules.lean). The domain
+of a term of width `w` marks bit `w` as zero, which is how the search knows the width. So
+a rule must not report a zero bit above the width: use `Dom.narrow`. A rule must also be
+monotone: smaller domains for the arguments must not give a larger result, because
+explanations repeat the rule with larger ones.
 
 A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
 which prepares the evaluator's equations once. Otherwise each file that unfolds it

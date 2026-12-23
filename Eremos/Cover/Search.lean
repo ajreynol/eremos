@@ -45,8 +45,6 @@ structure Context where
   users : Array (Array Nat)
   /-- The constants that are integers. -/
   numbers : Array Nat
-  /-- The constants that are bit-vectors, with their widths. -/
-  words : Array (Nat × Nat)
   /-- Bounds further from `0` than this are ignored. Otherwise `x * x < x` would make
   them grow without end. -/
   greatest : Nat
@@ -69,8 +67,9 @@ structure Search where
   /-- The length of the trail at the start of each level above `0`. -/
   levels : Array Nat := #[]
   covers : Array (Array (Nat × Dom)) := #[]
-  /-- The covers to look at when a term's domain shrinks. -/
-  watches : Array (Array Nat)
+  /-- The covers to look at when a term's domain has no value in common with one of
+  their members any more. -/
+  watches : Array (Array (Nat × Dom))
   /-- Terms whose watched covers have to be looked at. -/
   terms : Array Nat := #[]
   /-- Nodes whose rules have to be applied. -/
@@ -285,7 +284,7 @@ def visitCover (j t : Nat) : SearchM Bool := do
     let u := c[other]!.1
     modify fun s => { s with
       covers := s.covers.set! j (c.swapIfInBounds 1 other)
-      watches := s.watches.modify u (·.push j) }
+      watches := s.watches.modify u (·.push (j, c[other]!.2)) }
     return false
   if moved then modify fun s => { s with covers := s.covers.set! j c }
   if excluded first then
@@ -300,9 +299,9 @@ def visitCovers (t : Nat) : SearchM Unit := do
   let watching := (← get).watches[t]!
   modify fun s => { s with watches := s.watches.set! t #[], work := s.work + watching.size }
   let mut kept := #[]
-  for j in watching do
-    if (← get).conflict.isSome then kept := kept.push j
-    else if ← visitCover j t then kept := kept.push j
+  for (j, d) in watching do
+    if (← get).conflict.isSome || !(← dom t).disjoint d then kept := kept.push (j, d)
+    else if ← visitCover j t then kept := kept.push (j, d)
   modify fun s => { s with watches := s.watches.modify t (kept ++ ·) }
 
 /-- Apply every rule and cover until nothing changes or there is a conflict. -/
@@ -349,9 +348,9 @@ def addCover (c : List (Nat × Dom)) (hints : List Reason) : SearchM Nat := do
   let j := (← get).covers.size
   modify fun s => { s with
     covers := s.covers.push c.toArray, steps := s.steps.push (.learn c hints) }
-  if let (t, _) :: (u, _) :: _ := c then
+  if let (t, d) :: (u, e) :: _ := c then
     modify fun s => { s with
-      watches := (s.watches.modify t (·.push j)).modify u (·.push j) }
+      watches := (s.watches.modify t (·.push (j, d))).modify u (·.push (j, e)) }
   return j
 
 /-- Learn from a conflict, and go back to where the learned cover implies something.
@@ -375,7 +374,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
   let size := (← get).trail.size
   let mut found : List Nat := []
   for (t, fact) in conflict.facts do found := (← need t fact size) :: found
-  let top := found.foldl max 0
+  let mut top := found.foldl max 0
   -- Replace the latest needed fact by its explanation, until only one is left at its
   -- level.
   let mut count := found.countP (· == top)
@@ -397,6 +396,13 @@ def learn (conflict : Conflict) : SearchM Bool := do
       count := count - 1
       for (t, fact) in ← explain r entry.term fact i do
         if (← need t fact i) == top then count := count + 1
+      -- A deduction can be made at a later level than its reasons. Then go on with the
+      -- latest level that is left.
+      if count == 0 then
+        let s ← get
+        let left := (List.range i).filter fun j => s.needed[j]! != .any
+        top := left.foldl (fun l j => max l s.trail[j]!.level) 0
+        count := left.countP fun j => s.trail[j]!.level == top
   modify fun s => { s with bump := s.bump * 1.05 }
   if (← get).bump > 1e100 then
     modify fun s => { s with bump := s.bump * 1e-100, heap := s.heap.rescale 1e-100 }
@@ -487,7 +493,9 @@ def candidate (p : Problem) (a : Arithmetic) (s : Search) (suggest : Bool) : Mod
     | .const x .int => m.set x (.int (closest (start i) (s.doms.getD i .any).itv))
     | .const x (.word w) =>
       let d := s.doms.getD i .any
-      m.set x (.word w (.ofNat w ((d.bits.leastFrom w (d.itv.lo.getD 0).toNat).getD 0)))
+      let lo := (d.itv.lo.getD 0).toNat
+      let v := (d.bits.leastFrom w (max lo (start i).toNat)).filter fun (n : Nat) => d.has n
+      m.set x (.word w (.ofNat w ((v <|> d.bits.leastFrom w lo).getD 0)))
     | _ => m
 
 /-- The most pivots for one cell. -/
@@ -529,6 +537,61 @@ def violated (ctx : Context) (s : Search) : Option Nat :=
       if (s.doms.getD i .any).itv.isFalse && values[a]! == values[b]! && undecided j && undecided k
       then some j else none
     | _ => none
+
+/-- A term and a domain to split on. The candidate gives the constants values from the
+cell, but some term then gets one that is not in its domain. The split is about an argument
+of the first such term, and if that is a bit-vector, about the bit that matters most. -/
+def mismatch (ctx : Context) (s : Search) : Option (Nat × Dom) := do
+  let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
+  let number (i : Nat) : Int := match values[i]! with
+    | some (.bool b) => if b then 1 else 0
+    | some (.int n) => n
+    | some (.word _ x) => x.toNat
+    | none => 0
+  let i ← (List.range ctx.problem.nodes.size).find? fun i =>
+    values[i]!.isSome && !(s.doms.getD i .any).has (number i)
+  let n := ctx.problem.nodes[i]!
+  let d := s.doms.getD i .any
+  let unknown (t : Nat) : Nat := match ctx.sorts.getD t none with
+    | some (.word w) =>
+      let b := (s.doms.getD t .any).bits
+      Bits.diff (Bits.mask w) (b.ones ||| b.zeros)
+    | _ => 0
+  let fix (t bit : Nat) (value : Bool) : Nat × Dom :=
+    (t, .num .top (if value then ⟨bit, 0⟩ else ⟨0, bit⟩))
+  let current (t bit : Nat) : Bool := (number t).toNat &&& bit != 0
+  let highest (t : Nat) (flip : Bool) : Option (Nat × Dom) :=
+    let u := unknown t
+    if u = 0 then none
+    else let bit := 2 ^ u.log2; some (fix t bit (current t bit != flip))
+  -- The bits that are not as they have to be.
+  let wrong := Bits.diff d.bits.ones (number i).toNat ||| (d.bits.zeros &&& (number i).toNat)
+  let value : Option (Nat × Dom) := do
+    let t ← n.args.find? fun t => (s.doms.getD t .any).point?.isNone
+    let v := number t
+    return (t, .num (if (s.doms.getD t .any).itv.hi == some v then .atLeast v else .atMost v))
+  let lowest := do
+    -- The lowest bits decide about the lowest wrong bit of a sum or a product.
+    guard (wrong != 0)
+    let places := n.args.filterMap fun t =>
+      let u := unknown t
+      if u = 0 then none else some (Bits.lowestOne u, t)
+    let (k, t) ← places.foldl (init := none) fun (best : Option (Nat × Nat)) p =>
+      if best.all (p.1 < ·.1) then some p else best
+    guard (k ≤ Bits.lowestOne wrong)
+    return fix t (2 ^ k) (current t (2 ^ k))
+  let split : Option (Nat × Dom) := match n.op, n.args with
+  | .wordBinary .add _, _ | .wordBinary .mul _, _ => lowest <|> value
+  | .wordBinary .and _, [a, b] | .wordBinary .or _, [a, b] | .wordBinary .xor _, [a, b] =>
+    let bit := 2 ^ Bits.lowestOne wrong
+    if wrong != 0 && unknown a &&& bit != 0 then some (fix a bit (current a bit))
+    else if wrong != 0 && unknown b &&& bit != 0 then some (fix b bit (current b bit)) else value
+  | .wordLt, [a, b] => highest (if d.itv.isTrue then b else a) true <|> highest a false <|>
+      highest b false <|> value
+  | .eq, [a, b] => highest a d.itv.isFalse <|> highest b d.itv.isFalse <|> value
+  | .ite, _ => value
+  | _, _ => n.args.findSome? (highest · false) <|> value
+  split
 
 /-- Restarts come after 100 times these numbers of conflicts. -/
 partial def luby (i : Nat) : Nat :=
@@ -575,20 +638,12 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
       | _ => if best.isNone then best := some (t, none)
     match best with
     | none =>
-      -- Give a bit of a bit-vector a value: the highest one that is not known, of the
-      -- constant that was in the most conflicts.
-      let mut bit : Option (Nat × Nat) := none
-      for (t, w) in ctx.words do
-        let b := (s.doms.getD t .any).bits
-        let unknown := Bits.diff (Bits.mask w) (b.ones ||| b.zeros)
-        if unknown != 0 && bit.all fun (u, _) => s.heap.score.get! u < s.heap.score.get! t then
-          bit := some (t, 2 ^ unknown.log2)
-      match bit with
+      match mismatch ctx s with
       | none =>
         if ← follow then loop limit restarts nextRestart
         else return .unknown "a cell that cannot be split"
-      | some (t, b) =>
-        guess t (.num .top ⟨0, b⟩)
+      | some (t, d) =>
+        guess t d
         loop limit restarts nextRestart
     | some (t, _) =>
       let I := (s.doms.getD t .any).itv
@@ -616,10 +671,6 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
       p.nodes[i].args.eraseDups.foldl (fun users a => users.modify a (·.push i)) users
     numbers := (Array.range n).filter fun t =>
       p.nodes[t]!.op matches .const _ _ && sorts.getD t none == some .int
-    words := (Array.range n).filterMap fun t =>
-      match p.nodes[t]!.op with
-      | .const _ (.word w) => some (t, w)
-      | _ => none
     greatest := 2 ^ 64 * p.nodes.foldl (init := 1) fun n node =>
       match node.op with
       | .int k | .div k | .mod k => max n k.natAbs
@@ -630,7 +681,7 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
     covers := covers.map (·.toArray)
     watches := Nat.fold covers.size (init := Array.replicate n #[]) fun j _ watches =>
       match covers[j] with
-      | (t, _) :: (u, _) :: _ => (watches.modify t (·.push j)).modify u (·.push j)
+      | (t, d) :: (u, e) :: _ => (watches.modify t (·.push (j, d))).modify u (·.push (j, e))
       | _ => watches
     -- Every cover is looked at once.
     terms := Array.range n
@@ -651,17 +702,28 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
     let (result, s) := (run.run context).run start
     (result, s.steps)
 
+/-- Search with the terms and axioms of an extension, and check a refutation. -/
+def attempt (p : Problem) (e : Extension) (limit : Nat) : Result :=
+  let q := extend p e.nodes
+  if q.wellFormed then
+    let covers := axioms q e.index
+    let (result, steps) := search q p.nodes.size covers limit
+    match result with
+    | .unsat => if check q covers steps then .unsat else .unknown "the refutation was rejected"
+    | result => result
+  else .unknown "the added terms are not well-formed"
+
+/-- The limit for the first attempt, for each node. -/
+def firstLimit : Nat := 30
+
+/-- Try without added terms first. That is enough for many problems, and in a large one
+the terms can cost more than the search. -/
 def engine : Engine where
   name := "cover"
   run p limits :=
-    let e := extension p
-    let q := extend p e.nodes
-    if q.wellFormed then
-      let covers := axioms q e.index
-      let (result, steps) := search q p.nodes.size covers limits.steps
-      match result with
-      | .unsat => if check q covers steps then .unsat else .unknown "the refutation was rejected"
-      | result => result
-    else .unknown "the added terms are not well-formed"
+    let first := min limits.steps (firstLimit * p.nodes.size)
+    match attempt p { size := p.nodes.size, index := {} } first with
+    | .unknown _ => attempt p (extension p) limits.steps
+    | result => result
 
 end Eremos.Cover

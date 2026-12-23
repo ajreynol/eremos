@@ -393,7 +393,7 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
       rw [WordUnary.apply, Nat.mod_eq_of_lt (by have := Nat.two_pow_pos w; omega)] at h1
       exact wordNot_sound hm h2.symm hx h1.symm
     | neg => exact wordNeg_sound hm h2.symm hx h1.symm
-  | extract hl hx =>
+  | extract hl _ hx =>
     obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
     have ha := congrArg num? ha; have hi := congrArg num? hi
     simp only [num?_wordValue hx, num?_wordValue (hmod _ _)] at ha hi

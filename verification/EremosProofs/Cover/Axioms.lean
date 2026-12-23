@@ -52,15 +52,42 @@ theorem spec_find {index : Index} {n : Node} {i : Nat} (h : find p index n = som
   obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 (by simpa using h)
   exact p.spec hp hM hi
 
+/-- A bit-vector is the remainder of an integer that equals it modulo `2 ^ w`. -/
+theorem wordToInt_eq_mod {a b x s w : Nat} (ha : p.nodes[a]? = some ⟨.wordToInt, [x]⟩)
+    (hb : p.nodes[b]? = some ⟨.mod (2 ^ w : Nat), [s]⟩) (hx : p.sortOf x = some (.word w))
+    (h : p.linears.getD s (.term s) = (p.sums p.linears).getD x (.term x)) :
+    p.den M a = p.den M b := by
+  have node : ∀ {i : Nat} {n : Node}, p.nodes[i]? = some n →
+      n.op.Spec (n.args.map (p.den M)) (p.den M i) := by
+    intro i n h
+    obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 h
+    exact p.spec hp hM hi
+  have hall := fun i hi => p.spec hp hM (i := i) hi
+  obtain ⟨n, hn, hxn⟩ := eq_wordValue_of_typeof (Problem.typeof_den hM hx)
+  obtain ⟨w', n', _, hargs, ha⟩ := spec_wordToInt (node ha)
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+  obtain ⟨_, rfl⟩ := wordValue_inj (hxn.symm.trans hargs)
+  obtain ⟨t, _, hs, hb⟩ := spec_mod (node hb)
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hs
+  have hsum := sums_sound hall x w n hxn hn
+  rw [← h, linears_sound hall, numOf_numeral hs] at hsum
+  rw [ha, hb, SmtValue.Numeral.injEq, hsum.eq]
+  exact (Int.emod_eq_of_lt (by omega) (by exact_mod_cast hn)).symm
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
-    ∀ c ∈ axiomsOf p index i p.nodes[i], Holds c (p.den M) := by
+    ∀ c ∈ axiomsOf p p.sorts p.linears (p.sums p.linears) index i p.nodes[i],
+      Holds c (p.den M) := by
   have hspec := p.spec hp hM hi
   generalize p.nodes[i] = n at hspec
+  have hbool : ∀ {i : Nat} {b c : Bool}, p.den M i = .Boolean b →
+      (p.den M i ∈ Dom.bool c ↔ b = c) := fun h => h ▸ Dom.mem_bool
   unfold axiomsOf
   dsimp only
   split
   · next a b =>
-    split
+    simp only [List.forall_mem_append]
+    refine ⟨⟨?_, ?_⟩, ?_⟩
+    all_goals split
     · next j k hj hk =>
       obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
       obtain ⟨x, y, hxy, hj⟩ := spec_le (spec_find hp hM hj)
@@ -72,13 +99,42 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
       obtain ⟨rfl, rfl⟩ := hyx
       obtain ⟨rfl, rfl⟩ := hargs
       simp only [SmtValue.Numeral.injEq] at hiff
-      have hbool : ∀ {i : Nat} {b c : Bool}, p.den M i = .Boolean b → (p.den M i ∈ Dom.bool c ↔ b = c) :=
-        fun h => h ▸ Dom.mem_bool
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
         exists_eq_or_imp, exists_eq_left, hbool he, hbool hj, hbool hk, decide_eq_true_eq,
         decide_eq_false_iff_not]
       rcases lt_trichotomy x y with h | h | h <;> cases e <;>
         simp_all [le_of_lt, not_le_of_gt]
+    · simp
+    · next j k hj hk =>
+      obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+      obtain ⟨_, x, y, _, _, hxy, hj⟩ := spec_wordLt (spec_find hp hM hj)
+      obtain ⟨_, y', x', _, _, hyx, hk⟩ := spec_wordLt (spec_find hp hM hk)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hxy hyx
+      rw [hxy.1, hxy.2] at hargs
+      rw [hxy.1, hxy.2] at hyx
+      obtain ⟨rfl, rfl⟩ := wordValue_inj hyx.1
+      obtain ⟨_, rfl⟩ := wordValue_inj hyx.2
+      rw [← hargs.1, ← hargs.2] at hiff
+      have hiff : e = true ↔ x = y :=
+        hiff.trans ⟨fun h => (wordValue_inj h).2, fun h => by rw [h]⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+        exists_eq_or_imp, exists_eq_left, hbool he, hbool hj, hbool hk, decide_eq_true_eq,
+        decide_eq_false_iff_not]
+      rcases lt_trichotomy x y with h | h | h <;> cases e <;> simp_all [not_lt_of_gt]
+    · simp
+    · next x m s ha hb =>
+      split
+      · next w hx =>
+        split
+        · next h =>
+          obtain ⟨rfl, h⟩ := h
+          obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+            hbool he, hiff, ← hargs.1, ← hargs.2]
+          exact wordToInt_eq_mod hp hM ha hb hx h
+        · simp
+      · simp
     · simp
   · next k a =>
     split
@@ -106,7 +162,8 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
 theorem axioms_sound {index : Index} : ∀ c ∈ axioms p index, Holds c (p.den M) := by
   have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size),
       ∀ c ∈ (Nat.fold n (init := (#[] : Array Cover)) fun i h covers =>
-        covers ++ (axiomsOf p index i (p.nodes[i]'(Nat.lt_of_lt_of_le h hn))).toArray),
+        covers ++ (axiomsOf p p.sorts p.linears (p.sums p.linears) index i
+          (p.nodes[i]'(Nat.lt_of_lt_of_le h hn))).toArray),
       Holds c (p.den M) := by
     intro n
     induction n with

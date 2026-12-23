@@ -94,22 +94,23 @@ def addBound (a : Arithmetic) (p : Problem) (linears : Array Linear) (source : S
 /-- Everything in a problem that is about linear arithmetic. -/
 def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) :
     Arithmetic := Id.run do
-  let isInt (t : Nat) : Bool := sorts.getD t none == some .int
+  let isNumber (t : Nat) : Bool := sorts.getD t none matches some .int | some (.word _)
   let mut a : Arithmetic := {}
   for i in [0:p.nodes.size] do
     let source (upper : Bool) : Source := { node := i, relation := true, upper }
     match p.nodes[i]! with
-    | ⟨.le, _⟩ =>
+    | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
       a := a.addBound p linears (source true) (some (i, true))
       a := a.addBound p linears (source true) (some (i, false))
     | ⟨.eq, [b, _]⟩ =>
-      if isInt b then
+      if isNumber b then
         for upper in [true, false] do a := a.addBound p linears (source upper) (some (i, true))
     | ⟨.ite, [c, _, _]⟩ =>
-      if isInt i then
+      if isNumber i then
         for value in [true, false] do
           for upper in [true, false] do a := a.addBound p linears (source upper) (some (c, value))
-    | ⟨.div _, _⟩ =>
+    | ⟨.div _, _⟩ | ⟨.wordBinary .and _, _⟩ | ⟨.wordBinary .or _, _⟩
+    | ⟨.wordBinary .urem _, _⟩ | ⟨.wordBinary .lshr _, _⟩ =>
       for upper in [true, false] do a := a.addBound p linears (source upper) none
     | _ => pure ()
   -- Domains bound the terms in these inequalities, and the arguments of products.

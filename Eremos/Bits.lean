@@ -85,6 +85,7 @@ def between (w lo hi : Nat) : Nat → Bits → Bits
 
 /-- The least number from `lo` on that has these bits, below `2 ^ w`, if there is one. -/
 def leastFrom (w lo : Nat) (a : Bits) : Option Nat := Id.run do
+  if lo ≤ a.ones then return some a.ones
   -- The least number that agrees with `lo` above some bit and is greater there.
   let mut above : Option Nat := none
   for j in [0:w] do

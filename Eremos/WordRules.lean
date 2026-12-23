@@ -39,6 +39,10 @@ def shiftDown (k : Nat) (d : Dom) : Dom :=
 def unshiftDown (k : Nat) (d : Dom) : Dom :=
   .num ((d.itv.scale (2 ^ k : Nat)).add ⟨some 0, some (2 ^ k - 1 : Nat)⟩) (d.bits.shiftUp k)
 
+/-- Forget the bits above `w`, because `reduce` takes the highest bit that is known to be
+zero for the width. -/
+def narrow (w : Nat) (d : Dom) : Dom := .num d.itv (d.bits.low (w + 1))
+
 /-- `x % 2 ^ k`. -/
 def lowBits (k : Nat) (d : Dom) : Dom :=
   .num (d.itv.wrap (2 ^ k : Nat)) (d.bits.low k)
@@ -90,6 +94,7 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
     -- An odd factor can be undone.
     let byConstant (d : Dom) (c : Nat) := match d.point? with
       | some k =>
+        if r.bits.known = 0 then [] else
         let v := inverse w k.toNat
         given (k.toNat * v % 2 ^ w == 1 % 2 ^ w) [(c, .num .top (r.bits.mul w (.exact w v)))]
       | none => []
@@ -121,7 +126,7 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
       given y.itv.isFalse [(i, .num (.point (2 ^ w - 1 : Nat)))] ++
       given (r.itv.hi.any (· < ((2 ^ w - 1 : Nat) : Int))) [(b, .num (.atLeast 1))] ++
       (match y.itv.point?.bind exponent? with
-        | some k => [(i, x.shiftDown k), (a, r.unshiftDown k)]
+        | some k => [(i, x.shiftDown k), (a, (r.unshiftDown k).narrow w)]
         | none => [])
   | .wordBinary .urem _, [a, b] =>
     let (r, x, y) := (get i, get a, get b)
@@ -154,7 +159,7 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
       [(i, .num ⟨none, x.itv.hi⟩), (a, .num ⟨r.itv.lo, none⟩)] ++
       match y.itv.point? with
       | some k =>
-        if k < w then [(i, x.shiftDown k.toNat), (a, r.unshiftDown k.toNat)]
+        if k < w then [(i, x.shiftDown k.toNat), (a, (r.unshiftDown k.toNat).narrow w)]
         else [(i, .num (.point 0))]
       | none => []
   | .concat w, [a, b] =>

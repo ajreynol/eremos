@@ -1,5 +1,6 @@
 import Eremos.Linear
 import EremosProofs.Rules
+import Mathlib.Data.Int.ModEq
 
 /-!
 # Linear arithmetic is sound
@@ -94,6 +95,44 @@ theorem tighten_nonneg {x : Linear} (h : 0 ≤ x.eval f) : 0 ≤ x.tighten.eval 
       linarith
     · exact h
 
+theorem evalTerms_filter (as : List (Nat × Int)) :
+    evalTerms f (as.filter (·.2 ≠ 0)) = evalTerms f as := by
+  induction as with
+  | nil => rfl
+  | cons a as ih =>
+    rw [List.filter_cons]
+    split
+    · simp only [evalTerms, ih]
+    · next h =>
+      have h0 : a.2 = 0 := by simpa using h
+      rw [ih, evalTerms, h0, Int.zero_mul, Int.zero_add]
+
+/-- Reducing the coefficients changes nothing modulo `2 ^ w`. -/
+theorem eval_wrap (w : Nat) (x : Linear) :
+    (x.wrap w).eval f ≡ x.eval f [ZMOD (2 ^ w : Nat)] := by
+  have small (h a : Int) : (a + h) % ((2 ^ w : Nat) : Int) - h ≡ a [ZMOD (2 ^ w : Nat)] := by
+    have := (Int.mod_modEq (a + h) (2 ^ w : Nat)).sub_right h
+    rwa [Int.add_sub_cancel] at this
+  unfold wrap eval
+  dsimp only
+  rw [evalTerms_filter]
+  refine (small _ _).add ?_
+  generalize x.terms = as
+  induction as with
+  | nil => exact .rfl
+  | cons a as ih =>
+    simp only [List.map_cons, evalTerms]
+    exact ((small _ _).mul_right _).add ih
+
+theorem eval_of_isEmpty {x : Linear} (h : x.terms.isEmpty = true) : x.eval f = x.const := by
+  simp [eval, List.isEmpty_iff.1 h, evalTerms]
+
+theorem eval_orTerm {i : Nat} {x : Linear} (h : x.eval f = f i) : (x.orTerm i).eval f = f i := by
+  unfold orTerm
+  split
+  · exact eval_term f i
+  · exact h
+
 end Linear
 
 /-! ## Nodes -/
@@ -127,6 +166,48 @@ theorem spec_ite {us : List SmtValue} {w : SmtValue} (h : Op.Spec .ite us w) :
     ∃ (c : Bool) (x y : _), us = [.Boolean c, x, y] ∧ w = if c then x else y := by
   cases h; exact ⟨_, _, _, rfl, rfl⟩
 
+theorem numOf_word {i w x : Nat} (h : v i = wordValue w x) (hx : x < 2 ^ w) :
+    numOf v i = x := numOf_eq (h ▸ num?_wordValue hx)
+
+theorem wordValue_inj {w x w' x' : Nat} (h : wordValue w x = wordValue w' x') :
+    w = w' ∧ x = x' := by
+  simpa using h
+
+theorem spec_word {w n : Nat} {us : List SmtValue} {r : SmtValue} (h : Op.Spec (.word w n) us r) :
+    r = wordValue w n ∧ n < 2 ^ w := by cases h with | word h => exact ⟨rfl, h⟩
+
+theorem spec_wordNot {w : Nat} {us : List SmtValue} {r : SmtValue}
+    (h : Op.Spec (.wordUnary .not w) us r) :
+    ∃ x, x < 2 ^ w ∧ us = [wordValue w x] ∧ r = wordValue w (2 ^ w - 1 - x) := by
+  cases h with | wordUnary hx =>
+  refine ⟨_, hx, rfl, ?_⟩
+  rw [WordUnary.apply, Nat.mod_eq_of_lt (by omega)]
+
+theorem spec_zeroExtend {k : Nat} {us : List SmtValue} {r : SmtValue}
+    (h : Op.Spec (.zeroExtend k) us r) :
+    ∃ w x, x < 2 ^ w ∧ x < 2 ^ (k + w) ∧ us = [wordValue w x] ∧ r = wordValue (k + w) x := by
+  cases h with | @zeroExtend w _ x hx =>
+  have hx' : x < 2 ^ (k + w) := Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) (by omega))
+  exact ⟨_, _, hx, hx', rfl, by rw [Nat.mod_eq_of_lt hx']⟩
+
+theorem spec_wordToInt {us : List SmtValue} {r : SmtValue} (h : Op.Spec .wordToInt us r) :
+    ∃ w x : Nat, x < 2 ^ w ∧ us = [wordValue w x] ∧ r = .Numeral x := by
+  cases h with | wordToInt hx => exact ⟨_, _, hx, rfl, rfl⟩
+
+theorem spec_concat {w : Nat} {us : List SmtValue} {r : SmtValue} (h : Op.Spec (.concat w) us r) :
+    ∃ u x y, x < 2 ^ u ∧ y < 2 ^ w ∧ x * 2 ^ w + y < 2 ^ (u + w) ∧
+      us = [wordValue u x, wordValue w y] ∧ r = wordValue (u + w) (x * 2 ^ w + y) := by
+  cases h with | @concat u _ x y hx hy =>
+  have hlt : x * 2 ^ w + y < 2 ^ (u + w) := by
+    have : (x + 1) * 2 ^ w ≤ 2 ^ u * 2 ^ w := Nat.mul_le_mul_right _ hx
+    rw [Nat.pow_add]; rw [Nat.add_mul] at this; omega
+  exact ⟨_, _, _, hx, hy, hlt, rfl, by rw [Nat.mod_eq_of_lt hlt]⟩
+
+theorem spec_wordLt {us : List SmtValue} {r : SmtValue} (h : Op.Spec .wordLt us r) :
+    ∃ w x y, x < 2 ^ w ∧ y < 2 ^ w ∧ us = [wordValue w x, wordValue w y] ∧
+      r = .Boolean (decide (x < y)) := by
+  cases h with | wordLt hx hy => exact ⟨_, _, _, hx, hy, rfl, rfl⟩
+
 theorem spec_div {k : Int} {us : List SmtValue} {w : SmtValue} (h : Op.Spec (.div k) us w) :
     ∃ x : Int, k ≠ 0 ∧ us = [.Numeral x] ∧ w = .Numeral (x / k) := by
   cases h with | div hk => exact ⟨_, hk, rfl, rfl⟩
@@ -145,9 +226,8 @@ theorem linear_node_sound {get : Nat → Linear} (hget : ∀ a, (get a).eval (nu
   · simp [numOf_numeral (spec_int h)]
   · obtain ⟨x, y, hargs, hi⟩ := spec_add h
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
-    split
-    · simp
-    · simp [hget, numOf_numeral hargs.1, numOf_numeral hargs.2, numOf_numeral hi]
+    refine Linear.eval_orTerm _ ?_
+    simp [hget, numOf_numeral hargs.1, numOf_numeral hargs.2, numOf_numeral hi]
   · next a b =>
     obtain ⟨x, y, hargs, hi⟩ := spec_mul h
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
@@ -164,7 +244,148 @@ theorem linear_node_sound {get : Nat → Linear} (hget : ∀ a, (get a).eval (nu
           rw [← hb]; simp [Linear.eval, List.isEmpty_iff.1 hy, Linear.evalTerms]
         simp [this, ha, numOf_numeral hi, mul_comm]
       · simp
+  · obtain ⟨hi, hk⟩ := spec_word h
+    simp [numOf_word hi hk]
+  · obtain ⟨x, hx, hargs, hi⟩ := spec_wordNot h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    rw [Linear.eval_sub, Linear.eval_const, hget, numOf_word hargs hx, numOf_word hi (by omega)]
+    omega
+  · obtain ⟨w, x, hx, hx', hargs, hi⟩ := spec_zeroExtend h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    rw [hget, numOf_word hargs hx, numOf_word hi hx']
+  · obtain ⟨w, x, hx, hargs, hi⟩ := spec_wordToInt h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    rw [hget, numOf_word hargs hx, numOf_numeral hi]
+  · obtain ⟨u, x, y, hx, hy, hlt, hargs, hi⟩ := spec_concat h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    refine Linear.eval_orTerm _ ?_
+    rw [Linear.eval_add, Linear.eval_scale, hget, hget, numOf_word hargs.1 hx,
+      numOf_word hargs.2 hy, numOf_word hi hlt]
+    push_cast
+    ring
   · simp
+
+/-! ### Modulo `2 ^ w` -/
+
+/-- If the term is a bit-vector of width `w`, then the expression equals it modulo
+`2 ^ w`. -/
+def IsSum (v : Nat → SmtValue) (i : Nat) (x : Linear) : Prop :=
+  ∀ w n : Nat, v i = wordValue w n → n < 2 ^ w → x.eval (numOf v) ≡ n [ZMOD (2 ^ w : Nat)]
+
+theorem isSum_of {i w n : Nat} {x : Linear} (hi : v i = wordValue w n)
+    (h : x.eval (numOf v) ≡ n [ZMOD (2 ^ w : Nat)]) : IsSum v i x := by
+  intro w' n' hi' _
+  obtain ⟨rfl, rfl⟩ := wordValue_inj (hi.symm.trans hi')
+  exact h
+
+theorem isSum_exact {i : Nat} {x : Linear} (h : x.eval (numOf v) = numOf v i) : IsSum v i x := by
+  intro w n hi hn
+  rw [h, numOf_word hi hn]
+
+theorem isSum_orTerm {i : Nat} {x : Linear} (h : IsSum v i x) : IsSum v i (x.orTerm i) := by
+  unfold Linear.orTerm
+  split
+  · exact isSum_exact (Linear.eval_term _ i)
+  · exact h
+
+theorem natMod_modEq (n w : Nat) : ((n % 2 ^ w : Nat) : Int) ≡ n [ZMOD (2 ^ w : Nat)] := by
+  rw [Int.natCast_mod]
+  exact Int.mod_modEq _ _
+
+theorem sum_node_sound {exact get : Nat → Linear}
+    (hexact : ∀ a, (exact a).eval (numOf v) = numOf v a) (hget : ∀ a, IsSum v a (get a))
+    {i : Nat} {n : Node} (h : n.op.Spec (n.args.map v) (v i)) : IsSum v i (n.sum exact get i) := by
+  obtain ⟨op, args⟩ := n
+  unfold Node.sum
+  dsimp only at h ⊢
+  generalize hus : args.map v = us at h
+  generalize hr : v i = r at h
+  split
+  · obtain ⟨x, hx, rfl, rfl⟩ := spec_wordNot h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    refine isSum_of hr ((Linear.eval_wrap ..).trans ?_)
+    rw [Linear.eval_sub, Linear.eval_const]
+    refine ((hget _ _ _ hus hx).sub_left (-1)).trans ?_
+    refine (Int.modEq_iff_dvd.2 ⟨1, ?_⟩)
+    omega
+  · cases h with | @wordUnary _ w x hx =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    refine isSum_of hr ((Linear.eval_wrap ..).trans ?_)
+    rw [Linear.eval_scale]
+    refine ((hget _ _ _ hus hx).mul_left (-1)).trans (.trans ?_ (natMod_modEq _ _).symm)
+    refine (Int.modEq_iff_dvd.2 ⟨1, ?_⟩)
+    rw [WordUnary.apply]
+    omega
+  · cases h with | @wordBinary _ w x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    refine isSum_orTerm (isSum_of hr ((Linear.eval_wrap ..).trans ?_))
+    rw [Linear.eval_add]
+    refine ((hget _ _ _ hus.1 hx).add (hget _ _ _ hus.2 hy)).trans
+      (.trans ?_ (natMod_modEq _ _).symm)
+    rw [WordBinary.apply, Nat.cast_add]
+  · next a b =>
+    cases h with | @wordBinary _ w x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    have ha := hget _ _ _ hus.1 hx
+    have hb := hget _ _ _ hus.2 hy
+    split
+    · next h0 =>
+      rw [Linear.eval_of_isEmpty _ h0] at ha
+      refine isSum_of hr ((Linear.eval_wrap ..).trans ?_)
+      rw [Linear.eval_scale]
+      refine (ha.mul hb).trans (.trans ?_ (natMod_modEq _ _).symm)
+      rw [WordBinary.apply, Nat.cast_mul]
+    · split
+      · next h0 =>
+        rw [Linear.eval_of_isEmpty _ h0] at hb
+        refine isSum_of hr ((Linear.eval_wrap ..).trans ?_)
+        rw [Linear.eval_scale]
+        refine (hb.mul ha).trans (.trans ?_ (natMod_modEq _ _).symm)
+        rw [WordBinary.apply, Nat.cast_mul, mul_comm]
+      · exact isSum_exact (Linear.eval_term _ i)
+  · next a b =>
+    cases h with | @wordBinary _ w x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    have ha := hget _ _ _ hus.1 hx
+    have hb := (hexact b).trans (numOf_word hus.2 hy)
+    split
+    · exact isSum_exact (Linear.eval_term _ i)
+    · next h0 =>
+      rw [Linear.eval_of_isEmpty _ (by simpa using h0)] at hb
+      rw [hb]
+      split
+      · next hy' =>
+        refine isSum_of hr ((Linear.eval_wrap ..).trans ?_)
+        rw [Linear.eval_scale]
+        refine (ha.mul_left _).trans (.trans ?_ (natMod_modEq _ _).symm)
+        rw [WordBinary.apply, ite_eq_left (Int.ofNat_lt.1 hy'), Int.toNat_natCast, Nat.cast_mul,
+          mul_comm]
+      · next hy' =>
+        refine isSum_of hr ?_
+        rw [WordBinary.apply, ite_eq_right (fun h => hy' (Int.ofNat_lt.2 h))]
+        simp [Linear.eval, Linear.evalTerms]
+  · next w _ _ =>
+    obtain ⟨u, x, y, hx, hy, hlt, rfl, rfl⟩ := spec_concat h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    refine isSum_orTerm (isSum_of hr ?_)
+    rw [Linear.eval_add, Linear.eval_scale, hexact, numOf_word hus.2 hy, Nat.cast_add]
+    refine Int.ModEq.add_right _ ?_
+    have := (hget _ _ _ hus.1 hx).mul_left' (c := ((2 ^ w : Nat) : Int))
+    rwa [← Nat.cast_mul, ← Nat.pow_add, Nat.add_comm w u, ← Nat.cast_mul,
+      Nat.mul_comm _ x] at this
+  · cases h with | @extract w h _ x hl hh hx =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    refine isSum_of hr ((Linear.eval_wrap ..).trans (.trans ?_ (natMod_modEq _ _).symm))
+    refine .trans ((hget _ _ _ hus hx).of_dvd ?_) (by simp)
+    exact_mod_cast Nat.pow_dvd_pow 2 (by omega)
+  · next w _ =>
+    cases h with | @intToWord _ x =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    refine isSum_of hr ((Linear.eval_wrap ..).trans ?_)
+    rw [hexact, numOf_numeral hus, Int.toNat_of_nonneg
+      (Int.emod_nonneg _ (two_pow_pos' w).ne')]
+    exact (Int.mod_modEq _ _).symm
+  · exact isSum_exact (hexact i)
 
 section
 
@@ -198,6 +419,34 @@ theorem linears_sound (i : Nat) :
       · rw [← Array.getD_eq_getD_getElem?]; exact hget i
   exact (key p.nodes.size le_rfl i).1
 
+theorem sums_sound (i : Nat) : IsSum v i ((p.sums p.linears).getD i (.term i)) := by
+  have hexact := linears_sound hp
+  have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size) (d : Nat → Linear), (∀ i, IsSum v i (d i)) →
+      ∀ (i : Nat),
+      IsSum v i ((Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array Linear)) fun i h done =>
+        done.push ((p.nodes[i]'(by omega)).sum (fun a => p.linears.getD a (.term a))
+          (fun a => done.getD a (p.linears.getD a (.term a))) i)).getD i (d i)) ∧
+      (Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array Linear)) fun i h done =>
+        done.push ((p.nodes[i]'(by omega)).sum (fun a => p.linears.getD a (.term a))
+          (fun a => done.getD a (p.linears.getD a (.term a))) i)).size = n := by
+    intro n
+    induction n with
+    | zero => intro _ d hd i; simpa using hd i
+    | succ n ih =>
+      intro hn d hd i
+      have hsize := (ih (by omega) d hd i).2
+      rw [Nat.fold_succ]
+      refine ⟨?_, by rw [Array.size_push, hsize]⟩
+      rw [Array.getD_eq_getD_getElem?, Array.getElem?_push]
+      split
+      · next hi =>
+        rw [hsize] at hi
+        subst hi
+        exact sum_node_sound hexact
+          (fun a => (ih (by omega) _ (fun i => isSum_exact (hexact i)) a).1) (hp i (by omega))
+      · rw [← Array.getD_eq_getD_getElem?]; exact (ih (by omega) d hd i).1
+  exact (key p.nodes.size le_rfl _ (fun i => isSum_exact (Linear.eval_term _ i)) i).1
+
 omit hp in
 theorem compare_sound {f : Nat → Int} {upper : Bool} {x y : Linear} (h : x.eval f = y.eval f) :
     0 ≤ (Linear.compare upper x y).eval f := by
@@ -214,6 +463,21 @@ theorem numOf_mem {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {i : Nat}
     rw [hd] at hvi
     obtain ⟨n, hn, hI, _⟩ := Dom.mem_num.1 hvi
     exact numOf_eq hn ▸ hI
+
+/-- What is known of a node that combines two bit-vectors. -/
+theorem word_node {i a b w : Nat} {f : WordBinary}
+    (h : p.nodes[i]? = some ⟨.wordBinary f w, [a, b]⟩) :
+    ∃ x y, x < 2 ^ w ∧ y < 2 ^ w ∧ v a = wordValue w x ∧ v b = wordValue w y ∧
+      v i = wordValue w (f.apply w x y % 2 ^ w) := by
+  obtain ⟨hi, hn⟩ := Array.getElem?_eq_some_iff.1 h
+  have hspec := hp _ hi
+  rw [hn] at hspec
+  dsimp only at hspec
+  generalize hr : v i = r at hspec
+  generalize hus : [a, b].map v = us at hspec
+  cases hspec with | wordBinary hx hy =>
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+  exact ⟨_, _, hx, hy, hus.1, hus.2, rfl⟩
 
 theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : Source}
     {x : Linear} (h : inequality p p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
@@ -249,6 +513,26 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : So
           cases h
           simp only [Linear.eval_sub, Linear.eval_add, Linear.eval_const, hl,
             numOf_numeral hargs.1, numOf_numeral hargs.2]
+          omega
+        · cases h
+    · next a b hn =>
+      obtain ⟨hi, hn⟩ := Array.getElem?_eq_some_iff.1 hn
+      have hspec := hp _ hi
+      rw [hn] at hspec
+      obtain ⟨w, x, y, hx, hy, hargs, hr⟩ := spec_wordLt hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      split at h
+      · next ht =>
+        have hxy : x < y := of_decide_eq_true ((hbool hr).1 ht)
+        cases h
+        simp only [Linear.eval_sub, Linear.eval_add, Linear.eval_const, hl,
+          numOf_word hargs.1 hx, numOf_word hargs.2 hy]
+        omega
+      · split at h
+        · next hf =>
+          have hxy : ¬ x < y := of_decide_eq_false ((hbool hr).2 hf)
+          cases h
+          simp only [Linear.eval_sub, hl, numOf_word hargs.1 hx, numOf_word hargs.2 hy]
           omega
         · cases h
     · next a b hn =>
@@ -293,6 +577,47 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : So
       cases h
       split <;> simp only [Linear.eval_sub, Linear.eval_scale, Linear.eval_const, hl,
         numOf_numeral hargs, numOf_numeral hr] <;> omega
+    · next w a b hn =>
+      obtain ⟨x, y, hx, hy, ha, hb, hr⟩ := word_node hp hn
+      rw [WordBinary.apply, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left hx)] at hr
+      have h1 : x &&& y ≤ x := Nat.and_le_left
+      have h2 : x &&& y ≤ y := Nat.and_le_right
+      cases h
+      split <;> simp only [Linear.eval_sub, hl, numOf_word ha hx, numOf_word hb hy,
+        numOf_word hr (Nat.lt_of_le_of_lt h1 hx)] <;> omega
+    · next w a b hn =>
+      obtain ⟨x, y, hx, hy, ha, hb, hr⟩ := word_node hp hn
+      have hlt := Nat.or_lt_two_pow hx hy
+      rw [WordBinary.apply, Nat.mod_eq_of_lt hlt] at hr
+      have h1 : x ≤ x ||| y := Nat.left_le_or
+      have h2 : y ≤ x ||| y := Nat.right_le_or
+      cases h
+      split <;> simp only [Linear.eval_sub, hl, numOf_word ha hx, numOf_word hb hy,
+        numOf_word hr hlt] <;> omega
+    · next w a b hn =>
+      split at h
+      · obtain ⟨x, y, hx, hy, ha, hb, hr⟩ := word_node hp hn
+        have h1 : x % y ≤ x := Nat.mod_le x y
+        rw [WordBinary.apply, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt h1 hx)] at hr
+        cases h
+        simp only [Linear.eval_sub, hl, numOf_word ha hx,
+          numOf_word hr (Nat.lt_of_le_of_lt h1 hx)]
+        omega
+      · cases h
+    · next w a b hn =>
+      split at h
+      · obtain ⟨x, y, hx, hy, ha, hb, hr⟩ := word_node hp hn
+        have h1 : WordBinary.lshr.apply w x y ≤ x := by
+          rw [WordBinary.apply]
+          split
+          · exact Nat.div_le_self ..
+          · exact Nat.zero_le _
+        rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt h1 hx)] at hr
+        cases h
+        simp only [Linear.eval_sub, hl, numOf_word ha hx,
+          numOf_word hr (Nat.lt_of_le_of_lt h1 hx)]
+        omega
+      · cases h
     · cases h
   · split at h
     · next hhi =>

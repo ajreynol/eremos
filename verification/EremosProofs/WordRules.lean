@@ -81,6 +81,9 @@ theorem allows_unshiftDown (h : d.Allows (x / 2 ^ k : Nat)) : (d.unshiftDown k).
   rwa [show ((2 ^ k : Nat) : Int) * (x / 2 ^ k : Nat) + (x % 2 ^ k : Nat) = x by
     exact_mod_cast Nat.div_add_mod x (2 ^ k)] at this
 
+theorem allows_narrow (h : d.Allows x) (w : Nat) : (d.narrow w).Allows x :=
+  allows_natCast.2 ⟨h.itv, Bits.has_low h.bits'⟩
+
 theorem allows_lowBits (h : d.Allows x) (k : Nat) : (d.lowBits k).Allows (x % 2 ^ k : Nat) := by
   refine allows_natCast.2 ⟨?_, Bits.has_low_of_mod h.bits' (Nat.mod_mod _ _)⟩
   rw [Int.natCast_mod]
@@ -262,6 +265,8 @@ theorem wordMul_sound (ha : f a = x) (hb : f b = y) (hx : x < 2 ^ w) (hy : y < 2
     exact mem_wrap (two_pow_pos' w) (mem_mul ha'.itv hb'.itv)
   · split
     · next k h =>
+      split
+      · simp
       simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq,
         beq_iff_eq, hb]
       intro hv
@@ -274,6 +279,8 @@ theorem wordMul_sound (ha : f a = x) (hb : f b = y) (hx : x < 2 ^ w) (hy : y < 2
     · simp
   · split
     · next k h =>
+      split
+      · simp
       simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq,
         beq_iff_eq, ha]
       intro hv
@@ -393,7 +400,7 @@ theorem wordUdiv_sound (ha : f a = x) (hb : f b = y)
       have hpos := Nat.two_pow_pos k
       rw [ite_eq_right hpos.ne'] at hr hi
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha]
-      exact ⟨Dom.allows_shiftDown ha' k, Dom.allows_unshiftDown hr⟩
+      exact ⟨Dom.allows_shiftDown ha' k, Dom.allows_narrow (Dom.allows_unshiftDown hr) w⟩
     · simp
 
 theorem wordUrem_sound (ha : f a = x) (hb : f b = y) (hi : f i = (x % y : Nat)) :
@@ -526,7 +533,7 @@ theorem wordLshr_sound (ha : f a = x) (hb : f b = y)
         rw [ite_eq_left (show y < w by omega)] at hr hi
         simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, ha,
           Int.toNat_natCast]
-        exact ⟨Dom.allows_shiftDown ha' y, Dom.allows_unshiftDown hr⟩
+        exact ⟨Dom.allows_shiftDown ha' y, Dom.allows_narrow (Dom.allows_unshiftDown hr) w⟩
       · next hk =>
         simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hi]
         exact Dom.allows_itv.2 (mem_point.2 (by simp [show ¬ y < w by omega]))

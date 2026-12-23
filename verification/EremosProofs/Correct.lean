@@ -24,20 +24,27 @@ def Engine.Sound (e : Engine) : Prop :=
   ∀ (p : Problem) (limits : Limits), p.wellFormed = true → e.run p limits = .unsat →
     ∀ M, model_wf M → ¬ p.True M
 
-theorem Cover.engine_sound : Cover.engine.Sound := by
-  intro p limits hp h M hM
-  unfold Cover.engine at h
+/-- An extension can be any nodes at all: what follows from them is checked. -/
+theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {e : Extension}
+    {limit : Nat} (h : attempt p e limit = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+  intro M hM
+  unfold attempt at h
   dsimp only at h
   split at h
   · next hq =>
     split at h
     · split at h
       · next hc =>
-        exact fun htrue => Cover.check_sound hq hM (Cover.axioms_sound hq hM) hc
-          (Cover.true_extend hp _ htrue)
+        exact fun htrue => check_sound hq hM (axioms_sound hq hM) hc (true_extend hp _ htrue)
       · simp at h
     · next hs => exact absurd h hs
   · simp at h
+
+theorem Cover.engine_sound : Cover.engine.Sound := by
+  intro p limits hp h
+  unfold Cover.engine at h
+  dsimp only at h
+  split at h <;> exact attempt_unsat hp h
 
 /-- Every engine is sound. This is where a new engine's proof goes. -/
 theorem engines_sound : ∀ e ∈ engines, e.Sound := by

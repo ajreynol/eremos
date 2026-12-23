@@ -132,6 +132,8 @@ def satisfiable : Problem :=
 
 /-! ## Added terms -/
 
+def v : Node := ⟨.const "v" (.word 64), []⟩
+
 /-- The axioms of a problem with the terms that they need. -/
 def axiomsFor (nodes : List Node) : List Cover :=
   let p : Problem := { nodes := nodes.toArray }
@@ -143,10 +145,39 @@ def axiomsFor (nodes : List Node) : List Cover :=
     [(3, .bool true), (2, .bool false)], [(4, .bool true), (2, .bool false)]]
 -- Equality of Booleans has no comparisons to add.
 #guard axiomsFor [p, ⟨.eq, [0, 0]⟩] == []
+-- An added comparison for each order of two bit-vectors.
+#guard axiomsFor [u, v, ⟨.eq, [0, 1]⟩] ==
+  [[(2, .bool true), (3, .bool true), (4, .bool true)],
+    [(3, .bool false), (2, .bool false)], [(4, .bool false), (2, .bool false)]]
 -- The remainder equals the added term 5, which is x + -3 * (x div 3).
 #guard axiomsFor [x, ⟨.mod 3, [0]⟩] == [[(6, .bool true)]]
 -- An index that is wrong gives no axioms, rather than wrong ones.
 #guard (axioms ⟨#[x, y, ⟨.eq, [0, 1]⟩, ⟨.le, [0, 1]⟩], #[]⟩
   (.ofList [(⟨.le, [0, 1]⟩, 3), (⟨.le, [1, 0]⟩, 3)])).isEmpty
+
+/-- A sum of words `x + y` of width 64, and a claim that it is a remainder by `2 ^ k`. -/
+def sumOfWords (k : Nat) : Problem := { nodes := #[u, v, ⟨.wordBinary .add 64, [0, 1]⟩,
+  ⟨.wordToInt, [2]⟩, ⟨.wordToInt, [0]⟩, ⟨.wordToInt, [1]⟩, ⟨.add, [4, 5]⟩,
+  ⟨.mod (2 ^ k : Nat), [6]⟩, ⟨.eq, [3, 7]⟩] }
+
+#guard (axioms (sumOfWords 64) {}).contains [(8, .bool true)]
+#guard !(axioms (sumOfWords 63) {}).contains [(8, .bool true)]
+#guard !(axioms (sumOfWords 65) {}).contains [(8, .bool true)]
+
+/-! ## Bit-vectors, which are too wide to try all values -/
+
+-- (u & v) > u, u > (u | v), (u mod v) > u and (u >> v) > u
+#guard isUnsat [u, v, ⟨.wordBinary .and 64, [0, 1]⟩, ⟨.wordLt, [0, 2]⟩] [3]
+#guard isUnsat [u, v, ⟨.wordBinary .or 64, [0, 1]⟩, ⟨.wordLt, [2, 0]⟩] [3]
+#guard isUnsat [u, v, ⟨.wordBinary .urem 64, [0, 1]⟩, ⟨.wordLt, [0, 2]⟩] [3]
+#guard isUnsat [u, v, ⟨.wordBinary .lshr 64, [0, 1]⟩, ⟨.wordLt, [0, 2]⟩] [3]
+-- (u & v) < u
+#guard isSat [u, v, ⟨.wordBinary .and 64, [0, 1]⟩, ⟨.wordLt, [2, 0]⟩] [3]
+-- u < v ∧ v < u
+#guard isUnsat [u, v, ⟨.wordLt, [0, 1]⟩, ⟨.wordLt, [1, 0]⟩] [2, 3]
+-- (u + 4) - u ≠ 4, and u + 4 < u, which holds if the sum wraps
+#guard isUnsat [u, ⟨.word 64 4, []⟩, ⟨.wordBinary .add 64, [0, 1]⟩, ⟨.wordUnary .neg 64, [0]⟩,
+  ⟨.wordBinary .add 64, [2, 3]⟩, ⟨.eq, [4, 1]⟩, ⟨.not, [5]⟩] [6]
+#guard isSat [u, ⟨.word 64 4, []⟩, ⟨.wordBinary .add 64, [0, 1]⟩, ⟨.wordLt, [2, 0]⟩] [3]
 
 end EremosTests.Solve
