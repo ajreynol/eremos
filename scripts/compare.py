@@ -6,8 +6,8 @@ reader needs testing. This generates scripts that use every construct the reader
 accepts, runs both solvers, and compares the answers one by one. Constants have
 few values, and many have one, so that Eremos can decide most of them.
 
-Before that, it compares the operators on bit-vectors for all values of width 3, because
-random terms seldom reach every case of the signed divisions.
+Before that, it compares the operators on bit-vectors for all values of width 3, and integer
+division for small numbers, because random terms seldom reach every case.
 
     scripts/compare.py --reference cvc5 --count 200 --seed 1
 
@@ -127,6 +127,8 @@ class Generator:
         x = rng.choice(self.names[sort] + [f"some{list(self.datatypes).index(sort)}"])
 
         def test(name, t):
+            if "|" not in name and rng.random() < 0.2:
+                return f"(is-{name} {t})"
             return f"((_ is {self.use(name)}) {t})"
 
         def selected():
@@ -343,6 +345,8 @@ class Generator:
             lambda: f"(div {terms('Int', 1, 1)} {self.divisor()})",
             lambda: f"(div {terms('Int', 1, 1)} {self.divisor()} {self.divisor()})",
             lambda: f"(mod {terms('Int', 1, 1)} {self.divisor()})",
+            lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 2, 2)})",
+            lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 1, 1)} 0)",
             lambda: f"(abs {terms('Int', 1, 1)})",
         ])()
 
@@ -494,7 +498,8 @@ class Generator:
 
 
 def tables():
-    """Every bit of the result of each operator, for all bit-vectors of width 3."""
+    """Every bit of the result of each operator, for all bit-vectors of width 3, and results of
+    integer division."""
     unary = ["bvnot", "bvneg"] + [f"(_ rotate_{side} {k})" for side in ("left", "right") for k in range(5)]
     binary = ["bvadd", "bvsub", "bvmul", "bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod", "bvand", "bvor",
               "bvxor", "bvnand", "bvnor", "bvxnor", "bvshl", "bvlshr", "bvashr"]
@@ -505,7 +510,12 @@ def tables():
     questions = [f"(= ((_ extract {k} {k}) {t}) #b1)" for t in results for k in range(3)]
     questions += [f"({op} {xy})" for op in relations for xy in pairs]
     questions += [f"(= (sbv_to_int {x}) {n})" for x in values for n in ["0", "1", "3", "(- 1)", "(- 4)"]]
-    return "(set-option :incremental true)\n(set-logic ALL)\n" + "".join(f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
+    # Division of terms whose values only the assertions say.
+    numbers = [f"(- {-n})" if n < 0 else str(n) for n in range(-8, 9)]
+    questions += [f"(and (= a {x}) (= b {y}) (= ({op} a b) {k}))" for op in ("div", "mod")
+                  for x in numbers[::3] + ["7"] for y in ("(- 3)", "(- 2)", "1", "2", "3") for k in numbers[3:14]]
+    declared = "(declare-const a Int)(declare-const b Int)\n"
+    return "(set-option :incremental true)\n(set-logic ALL)\n" + declared + "".join(f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
 
 
 def answers(command, script, timeout=60):

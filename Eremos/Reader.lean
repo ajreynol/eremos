@@ -102,12 +102,11 @@ def mkSub (a b : Nat) : ReadM Nat := do mk .add [a, ← mkNeg b] "-"
 
 def mkLt (a b : Nat) (name : String) : ReadM Nat := do mkNot (← mk .le [b, a] name) name
 
-/-- `div` and `mod` by a literal other than `0`. Division by `0` has whatever
-value the model gives it, and there is no operator for that yet. -/
-def mkDivMod (op : Int → Op) (name : String) (a b : Nat) : ReadM Nat := do
+/-- `div` and `mod`, which have operators of their own for a literal other than `0`. -/
+def mkDivMod (byLiteral : Int → Op) (byTerm : Op) (name : String) (a b : Nat) : ReadM Nat := do
   match ← literal? b with
-  | some k => if k = 0 then unsupported s!"{name} by 0" else mk (op k) [a] name
-  | none => unsupported s!"{name} by a term that is not a literal"
+  | some k => if k = 0 then mk byTerm [a, b] name else mk (byLiteral k) [a] name
+  | none => mk byTerm [a, b] name
 
 /-! ### Bit-vectors
 
@@ -302,8 +301,8 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
   | "-", [a] => mkNeg a
   | "-", as => leftAssoc mkSub as
   | "*", as => leftAssoc (fun a b => mk .mul [a, b] op) as
-  | "div", as => leftAssoc (mkDivMod .div op) as
-  | "mod", [a, b] => mkDivMod .mod op a b
+  | "div", as => leftAssoc (mkDivMod .div .quotient op) as
+  | "mod", [a, b] => mkDivMod .mod .remainder op a b
   | "abs", [a] => do
     let positive ← mk .le [← mkInt 0, a] op
     mk .ite [positive, a, ← mkNeg a] op
@@ -385,8 +384,10 @@ inductive Task where
 
 /-- Whether a name can be declared, defined or used for a `:named` term. -/
 def checkFresh (s : String) : ReadM Unit := do
-  -- Logos gives a selector of the wrong constructor the value of a function with such a name.
-  if s.startsWith "@wrong_apply_sel_" then unsupported s!"the reserved name {Sexp.quote s}"
+  -- Logos uses functions with such names for selectors of the wrong constructor and for
+  -- division by `0`.
+  if s.startsWith "@wrong_apply_sel_" || s == "@div_by_zero" || s == "@mod_by_zero" then
+    unsupported s!"the reserved name {Sexp.quote s}"
   if isTheorySymbol s then malformed s!"{Sexp.quote s} is a symbol of the theory"
   if (← get).globals.contains s then malformed s!"{Sexp.quote s} is already declared"
 
@@ -550,6 +551,11 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       apply args (.node (.select d c k) (Sexp.quote f) 1)
     | some _ => malformed s!"{Sexp.quote f} is not a function"
     | none =>
+      -- An older way to write `(_ is C)`.
+      if f.startsWith "is-" then
+        if let some (.constructor d c _) := (← get).globals[(f.drop 3).toString]? then
+          if args.length ≠ 1 then malformed s!"wrong number of arguments for {Sexp.quote f}"
+          return ← apply args (.node (.test d c) (Sexp.quote f) 1)
       match (operators ++ wordOperators).find? (·.1 == f) with
       | none => unsupported s!"{Sexp.quote f} is not declared, or not known to Eremos"
       | some (_, least, greatest) =>

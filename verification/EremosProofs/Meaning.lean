@@ -87,6 +87,8 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .le, [a, b] => .leq a b
   | .div k, [a] => .div a (.Numeral k)
   | .mod k, [a] => .mod a (.Numeral k)
+  | .quotient, [a, b] => .div a b
+  | .remainder, [a, b] => .mod a b
   | .word w n, [] => .Binary w n
   | .wordUnary f _, [a] => f.toSmt a
   | .wordBinary f _, [a, b] => f.toSmt a b

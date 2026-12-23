@@ -212,6 +212,14 @@ theorem spec_mod {k : Int} {us : List SmtValue} {w : SmtValue} (h : Op.Spec (.mo
     ∃ x : Int, k ≠ 0 ∧ us = [.Numeral x] ∧ w = .Numeral (x % k) := by
   cases h with | mod hk => exact ⟨_, hk, rfl, rfl⟩
 
+theorem spec_quotient {us : List SmtValue} {w : SmtValue} (h : Op.Spec .quotient us w) :
+    ∃ x y z : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral z ∧ (y ≠ 0 → z = x / y) := by
+  cases h with | quotient h => exact ⟨_, _, _, rfl, rfl, h⟩
+
+theorem spec_remainder {us : List SmtValue} {w : SmtValue} (h : Op.Spec .remainder us w) :
+    ∃ x y z : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral z ∧ (y ≠ 0 → z = x % y) := by
+  cases h with | remainder h => exact ⟨_, _, _, rfl, rfl, h⟩
+
 theorem linear_node_sound {get : Nat → Linear} (hget : ∀ a, (get a).eval (numOf v) = numOf v a)
     {i : Nat} {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
     (n.linear get i).eval (numOf v) = numOf v i := by

@@ -15,6 +15,18 @@ that then says less makes it lose an answer, though never give a wrong one.
 
 namespace Eremos
 
+/-- What it implies that node `i` is `a / k`. -/
+def impliedDiv (get : Nat → Itv) (i a : Nat) (k : Int) : List (Nat × Itv) :=
+  given (k != 0)
+    [(i, (get a).div k), (a, ((get i).scale k).add ⟨some 0, some (k.natAbs - 1)⟩)]
+
+/-- What it implies that node `i` is `a % k`. -/
+def impliedMod (get : Nat → Itv) (i a : Nat) (k : Int) : List (Nat × Itv) :=
+  given (k != 0) ([(i, ⟨some 0, some (k.natAbs - 1)⟩)] ++
+    match (get a).point? with
+    | some n => [(i, .point (n % k))]
+    | none => [])
+
 /-- What an operator on Booleans and integers implies, in terms of intervals. -/
 def impliedNum (get : Nat → Itv) (i : Nat) : Op → List Nat → List (Nat × Itv)
   | .bool b, [] => [(i, .point (if b then 1 else 0))]
@@ -44,14 +56,21 @@ def impliedNum (get : Nat → Itv) (i : Nat) : Op → List Nat → List (Nat × 
     given r.isTrue [(a, ⟨none, y.hi⟩), (b, ⟨x.lo, none⟩)] ++
       given r.isFalse [(a, ⟨y.lo.map (· + 1), none⟩), (b, ⟨none, x.hi.map (· - 1)⟩)] ++
       given (x.sub y).isFalse [(i, .point 1)] ++ given (x.sub y).isTrue [(i, .point 0)]
-  | .div k, [a] =>
-    given (k != 0)
-      [(i, (get a).div k), (a, ((get i).scale k).add ⟨some 0, some (k.natAbs - 1)⟩)]
-  | .mod k, [a] =>
-    given (k != 0) ([(i, ⟨some 0, some (k.natAbs - 1)⟩)] ++
-      match (get a).point? with
-      | some n => [(i, .point (n % k))]
-      | none => [])
+  | .div k, [a] => impliedDiv get i a k
+  | .mod k, [a] => impliedMod get i a k
+  | .quotient, [a, b] =>
+    let (x, y) := (get a, get b)
+    (match y.point? with
+      | some k => impliedDiv get i a k
+      | none => []) ++
+      given (y.isTrue && x.lo.any (0 ≤ ·)) [(i, ⟨some 0, x.hi⟩)]
+  | .remainder, [a, b] =>
+    let (x, y) := (get a, get b)
+    (match y.point? with
+      | some k => impliedMod get i a k
+      | none => []) ++
+      given y.isTrue [(i, ⟨some 0, y.hi.map (· - 1)⟩)] ++
+      given (y.isTrue && x.lo.any (0 ≤ ·)) [(i, ⟨none, x.hi⟩)]
   | .wordLt, [a, b] =>
     let (r, x, y) := (get i, get a, get b)
     given r.isTrue [(a, ⟨none, y.hi.map (· - 1)⟩), (b, ⟨x.lo.map (· + 1), none⟩)] ++

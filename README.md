@@ -42,15 +42,16 @@ theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt t
 
 **Today:** constants and functions over `Bool`, `Int`, `(_ BitVec w)`, declared sorts and
 datatypes without parameters, the Boolean operators, quantifiers with or without patterns,
-constructors, selectors and testers, the operators on bit-vectors, integer arithmetic including multiplication, `div` and
-`mod` by a literal other than `0`, `let`, `define-fun`, and incremental commands such as
-`push` and `check-sat-assuming`.
+constructors, selectors and testers, the operators on bit-vectors, integer arithmetic
+including multiplication, `div` and `mod`, `let`, `define-fun`, and incremental commands
+such as `push` and `check-sat-assuming`.
 
 A problem with quantifiers, datatypes, or declared functions or sorts gets the answer
-`unsat` or `unknown`, but not `sat` yet, unless the assertions do not use them.
+`unsat` or `unknown`, but not `sat` yet, unless the assertions do not use them. So does one
+whose models have to divide by `0`.
 
-**Next:** `div` and `mod` by any term, then reals and arrays. **Strings, sequences and
-regular expressions are out of scope to start.**
+**Next:** reals and arrays. **Strings, sequences and regular expressions are out of scope
+to start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on
 standard error.

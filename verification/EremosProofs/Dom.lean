@@ -152,6 +152,12 @@ theorem mem_itv {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom} (h : v
 theorem mem_bool {b c : Bool} : SmtValue.Boolean b ∈ bool c ↔ b = c := by
   cases b <;> cases c <;> simp [bool, mem_num, Itv.mem_point, Bits.has_default]
 
+theorem mem_atLeast {x m : Int} : (.Numeral x : SmtValue) ∈ num (.atLeast m) ↔ m ≤ x := by
+  simp [mem_num, Bits.has_default, Itv.mem_atLeast]
+
+theorem mem_atMost {x m : Int} : (.Numeral x : SmtValue) ∈ num (.atMost m) ↔ x ≤ m := by
+  simp [mem_num, Bits.has_default, Itv.mem_atMost]
+
 theorem mem_meet {v : SmtValue} {d e : Dom} (hd : v ∈ d) (he : v ∈ e) : v ∈ d.meet e := by
   cases d with
   | any => exact he

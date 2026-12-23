@@ -125,6 +125,49 @@ theorem unfold_sound {i a b c : Nat} {d : Datatype} {args : List Nat}
     refine Dom.mem_oneOf.2 ⟨c', d.built?_built _ _, ?_⟩
     simp [d.lt_size hf', Ne.symm hc]
 
+omit hp hM in
+theorem literalAt_eq {i : Nat} {k : Int} (h : literalAt p i = some k) :
+    k ≠ 0 ∧ p.nodes[i]? = some ⟨.int k, []⟩ := by
+  unfold literalAt at h
+  split at h
+  · split at h <;> simp_all
+  · simp at h
+
+theorem equation_sound {index : Index} {i : Nat} {other : Option Nat}
+    (h : ∀ j, other = some j → p.den M i = p.den M j) :
+    ∀ c ∈ axiomsOf.equation p index i other, Holds c (p.den M) := by
+  unfold axiomsOf.equation
+  split
+  · next e he =>
+    obtain ⟨j, hj, he⟩ := Option.bind_eq_some_iff.1 he
+    obtain ⟨u, w, b, huw, he, hiff⟩ := spec_eq (spec_find hp hM he)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at huw
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left, he,
+      Dom.mem_bool]
+    rw [hiff, ← huw.1, ← huw.2]
+    exact h j hj
+  · simp
+
+/-- `a = b * q + r`, unless `b` is `0`. -/
+theorem division_sound {index : Index} {a b q t r e : Nat} {x y z : Int}
+    (ha : p.den M a = .Numeral x) (hb : p.den M b = .Numeral y) (hq : p.den M q = .Numeral z)
+    (hz : y ≠ 0 → z = x / y) {m : Nat} (hm : find p index ⟨.mul, [b, q]⟩ = some m)
+    (hr : find p index ⟨.remainder, [a, b]⟩ = some r)
+    (ht : find p index ⟨.add, [m, r]⟩ = some t) (he : find p index ⟨.eq, [a, t]⟩ = some e)
+    (hy : y ≠ 0) : p.den M e = .Boolean true := by
+  obtain ⟨y', z', hyz, hm⟩ := spec_mul (spec_find hp hM hm)
+  obtain ⟨x', y'', w, hxy, hr, hw⟩ := spec_remainder (spec_find hp hM hr)
+  obtain ⟨m', w', hmw, ht⟩ := spec_add (spec_find hp hM ht)
+  obtain ⟨u, v, c, huv, he, hiff⟩ := spec_eq (spec_find hp hM he)
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, ha, hb, hq, hm, hr,
+    SmtValue.Numeral.injEq] at hyz hxy hmw huv
+  obtain ⟨rfl, rfl⟩ := hyz
+  obtain ⟨rfl, rfl⟩ := hxy
+  obtain ⟨rfl, rfl⟩ := hmw
+  obtain ⟨rfl, rfl⟩ := huv
+  rw [he, SmtValue.Boolean.injEq, hiff, ht, hz hy, hw hy, SmtValue.Numeral.injEq]
+  exact (Int.mul_ediv_add_emod _ _).symm
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
@@ -222,6 +265,83 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
       rw [← hat.1, ← hat.2, ← hmq.1, ← hmq.2, ← hx', Int.emod_def]
       ring_nf
     · simp
+  · next a b =>
+    obtain ⟨x, y, z, hxy, hi, hz⟩ := spec_quotient hspec
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+    split
+    · next k hk =>
+      obtain ⟨hk, hb⟩ := literalAt_eq hk
+      have hb := spec_int (spec_node hp hM hb)
+      refine equation_sound hp hM fun j hj => ?_
+      obtain ⟨x', _, hx', hj⟩ := spec_div (spec_find hp hM hj)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hx'
+      obtain rfl := SmtValue.Numeral.inj (hb.symm.trans hxy.2)
+      obtain rfl := SmtValue.Numeral.inj (hx'.symm.trans hxy.1)
+      rw [hi, hj, hz hk]
+    · split
+      · next e he =>
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+        obtain ⟨m, hm, r, hr, t, ht, he⟩ := he
+        have he := division_sound hp hM hxy.1 hxy.2 hi hz hm hr ht he
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+          exists_eq_or_imp, exists_eq_left, hxy.2, Dom.mem_atMost, Dom.mem_atLeast]
+        by_cases hy : y = 0
+        · simp [hy]
+        · simp [he hy, Dom.mem_bool]
+      · simp
+  · next a b =>
+    obtain ⟨x, y, z, hxy, hi, hz⟩ := spec_remainder hspec
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+    split
+    · next k hk =>
+      obtain ⟨hk, hb⟩ := literalAt_eq hk
+      have hb := spec_int (spec_node hp hM hb)
+      refine equation_sound hp hM fun j hj => ?_
+      obtain ⟨x', _, hx', hj⟩ := spec_mod (spec_find hp hM hj)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hx'
+      obtain rfl := SmtValue.Numeral.inj (hb.symm.trans hxy.2)
+      obtain rfl := SmtValue.Numeral.inj (hx'.symm.trans hxy.1)
+      rw [hi, hj, hz hk]
+    · have h0 : y ≠ 0 → 0 ≤ z := fun hy => hz hy ▸ Int.emod_nonneg _ hy
+      have hlt : y ≠ 0 → z < |y| := fun hy => hz hy ▸ Int.emod_lt_abs _ hy
+      simp only [List.forall_mem_append]
+      refine ⟨⟨?_, ?_⟩, ?_⟩
+      · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+          exists_eq_or_imp, exists_eq_left, hxy.2, hi, Dom.mem_atMost, Dom.mem_atLeast]
+        constructor <;> by_contra! h <;> have := h0 (by omega) <;> omega
+      · split
+        · next j hj =>
+          obtain ⟨y', z', hyz, hj⟩ := spec_le (spec_find hp hM hj)
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, hxy.2, hi,
+            SmtValue.Numeral.injEq] at hyz
+          obtain ⟨rfl, rfl⟩ := hyz
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds,
+            exists_eq_or_imp, exists_eq_left, hxy.2, hj, Dom.mem_atMost, Dom.mem_bool,
+            decide_eq_false_iff_not]
+          by_contra! h
+          have := hlt (by omega)
+          rw [abs_of_pos (by omega)] at this
+          omega
+        · simp
+      · split
+        · next j hj =>
+          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hj
+          obtain ⟨o, ho, t, ht, hj⟩ := hj
+          have ho := spec_int (spec_find hp hM ho)
+          obtain ⟨y', z', hyz, ht⟩ := spec_add (spec_find hp hM ht)
+          obtain ⟨o', t', hot, hj⟩ := spec_le (spec_find hp hM hj)
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, hxy.2, hi, ho, ht,
+            SmtValue.Numeral.injEq] at hyz hot
+          obtain ⟨rfl, rfl⟩ := hyz
+          obtain ⟨rfl, rfl⟩ := hot
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds,
+            exists_eq_or_imp, exists_eq_left, hxy.2, hj, Dom.mem_atLeast, Dom.mem_bool,
+            decide_eq_false_iff_not]
+          by_contra! h
+          have := hlt (by omega)
+          rw [abs_of_neg (by omega)] at this
+          omega
+        · simp
   · simp
 
 theorem Axiom.covers_sound {index : Index} (a : Axiom) :

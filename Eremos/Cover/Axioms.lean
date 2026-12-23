@@ -52,6 +52,12 @@ abbrev Index := Std.HashMap Node Nat
 def find (p : Problem) (index : Index) (n : Node) : Option Nat :=
   index[n]?.filter fun i => p.nodes[i]? == some n
 
+/-- The number that a node is, if it is a literal other than `0`. -/
+def literalAt (p : Problem) (i : Nat) : Option Int :=
+  match p.nodes[i]? with
+  | some ⟨.int k, []⟩ => if k = 0 then none else some k
+  | _ => none
+
 /-- The covers that hold because of what one node means. -/
 def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : List Cover :=
   let find := find p index
@@ -92,7 +98,37 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     match sum with
     | some e => [[(e, .bool true)]]
     | none => []
+  -- Below, `b` is `0`, or `a = b * q + r` with `0 ≤ r < |b|`. Each fact about `b` is about one
+  -- side of `0`, so that its opposite is a domain too.
+  | ⟨.quotient, [a, b]⟩ =>
+    match literalAt p b with
+    | some k => equation (find ⟨.div k, [a]⟩)
+    | none =>
+      let sum := do
+        let t ← find ⟨.add, [← find ⟨.mul, [b, i]⟩, ← find ⟨.remainder, [a, b]⟩]⟩
+        find ⟨.eq, [a, t]⟩
+      match sum with
+      | some e => [[(b, .num (.atMost 0)), (e, .bool true)], [(b, .num (.atLeast 0)), (e, .bool true)]]
+      | none => []
+  | ⟨.remainder, [a, b]⟩ =>
+    match literalAt p b with
+    | some k => equation (find ⟨.mod k, [a]⟩)
+    | none =>
+      [[(b, .num (.atMost 0)), (i, .num (.atLeast 0))],
+        [(b, .num (.atLeast 0)), (i, .num (.atLeast 0))]] ++
+      (match find ⟨.le, [b, i]⟩ with
+      | some j => [[(b, .num (.atMost 0)), (j, .bool false)]]
+      | none => []) ++
+      (match do find ⟨.le, [← find ⟨.int 0, []⟩, ← find ⟨.add, [b, i]⟩]⟩ with
+      | some j => [[(b, .num (.atLeast 0)), (j, .bool false)]]
+      | none => [])
   | _ => []
+where
+  /-- The node equals another one, if there is a node that says so. -/
+  equation (other : Option Nat) : List Cover :=
+    match other.bind fun j => find p index ⟨.eq, [i, j]⟩ with
+    | some e => [[(e, .bool true)]]
+    | none => []
 
 /-- Why a cover holds. -/
 inductive Axiom where

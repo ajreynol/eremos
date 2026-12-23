@@ -115,6 +115,20 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
       cases h
       simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at h
+    · simp at h
+    · next hk =>
+      cases h
+      simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, __smtx_model_eval_div_total, native_div_total]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at h
+    · simp at h
+    · next hk =>
+      cases h
+      simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
   · cases hts
     split at h
     · next hn => cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt, Nat.mod_eq_of_lt hn]

@@ -224,7 +224,7 @@ Each has a result that would change the plan.
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
-| **4. Verification conditions** (current) | functions, quantifiers and datatypes (done), then division by terms, and speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
+| **4. Verification conditions** (current) | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
 | **5. Combination and breadth** | sharing facts between engines, then reals and arrays | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
@@ -364,7 +364,7 @@ Of random files from SMT-LIB that are marked `unsat`, in 4 seconds:
 | UF | 40 | 34 | 32 | 3 |
 | UFLIA | 40 | 35 | 32 | 0 |
 | UFIDL | 12 | 12 | 12 | 0 |
-| UFNIA | 20 | 14 | 7 | 0 |
+| UFNIA | 20 | 14 | 10 | 0 |
 
 **Datatypes (done).** Constructors, selectors and testers are functions for the closure, with
 two more kinds of links: a selector of what its constructor builds is an argument, and
@@ -386,22 +386,26 @@ Of random files from SMT-LIB, with and without a known answer, in 3 seconds:
 | QF_UFDT | 25 | 0 | 0 | 4 |
 | UFDT | 40 | 18 | 20 | 0 |
 | UFDTLIA | 40 | 28 | 23 | 0 |
-| UFDTNIA | 20 | 7 | 0 | 0 |
+| UFDTNIA | 20 | 7 | 4 | 0 |
 
 **A deduction must rest on one entry for each fact.** The search finds out which entry
 of its trail made a fact true. That failed for sets of constructors at first, because one entry can
 exclude a constructor and a later one another. So an explanation now speaks of each
 excluded constructor on its own, and of each bound and each bit of a number.
 
-**The sample of the target.** In 5 seconds, Eremos refutes 46 of the 96 files, and cvc5 82.
-Eremos cannot read 29 of the others, all because they divide by a term that is not a literal.
+**Division by a term (done).** `a div b` and `a mod b` are operators whose value for `b = 0` is
+up to the model, as in Logos. Covers say that `a = b * q + r` with `0 ≤ r < |b|` on each side
+of `b = 0`, and the search splits on the sign of a divisor that matters. In an instance
+whose divisor is a literal, they equal the operators for literals, which are linear.
+
+**The sample of the target.** In 5 seconds, Eremos refutes 63 of the 96 files, and cvc5 82.
+Eremos refutes none that cvc5 does not.
 
 **Still to do:**
 
-1. **Division by a term that is not a literal.**
-2. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
-3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
-4. **Models with datatypes,** which `sat` needs.
+1. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
+2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
+3. **Models with datatypes,** which `sat` needs.
 
 ## Measuring success
 

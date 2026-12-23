@@ -152,22 +152,64 @@ theorem mod_mem (n : Int) {k : Int} (hk : k ≠ 0) :
   simp only [mem_mk, Option.some.injEq, forall_eq']
   omega
 
-theorem div_sound {k : Int} (hk : k ≠ 0) (hi : f i = f a / k) :
-    ∀ z ∈ impliedNum get i (.div k) [a], f z.1 ∈ z.2 := by
-  simp only [impliedNum, forall_mem_given, List.mem_cons, List.not_mem_nil, or_false,
-    forall_eq_or_imp, forall_eq]
-  refine fun _ => ⟨hi ▸ mem_div hk (hf a), ?_⟩
+theorem impliedDiv_sound {k : Int} (hi : k ≠ 0 → f i = f a / k) :
+    ∀ z ∈ impliedDiv get i a k, f z.1 ∈ z.2 := by
+  simp only [impliedDiv, forall_mem_given, List.mem_cons, List.not_mem_nil, or_false,
+    forall_eq_or_imp, forall_eq, bne_iff_ne]
+  intro hk
+  refine ⟨hi hk ▸ mem_div hk (hf a), ?_⟩
   have h := mem_add (mem_scale (k := k) (hf i)) (mod_mem (f a) hk)
-  rwa [hi, Int.mul_ediv_add_emod] at h
+  rwa [hi hk, Int.mul_ediv_add_emod] at h
 
-theorem mod_sound {k : Int} (hk : k ≠ 0) (hi : f i = f a % k) :
-    ∀ z ∈ impliedNum get i (.mod k) [a], f z.1 ∈ z.2 := by
-  simp only [impliedNum, forall_mem_given, List.forall_mem_append, List.mem_cons,
-    List.not_mem_nil, or_false, forall_eq]
-  refine fun _ => ⟨hi ▸ mod_mem _ hk, ?_⟩
+theorem impliedMod_sound {k : Int} (hi : k ≠ 0 → f i = f a % k) :
+    ∀ z ∈ impliedMod get i a k, f z.1 ∈ z.2 := by
+  simp only [impliedMod, forall_mem_given, List.forall_mem_append, List.mem_cons,
+    List.not_mem_nil, or_false, forall_eq, bne_iff_ne]
+  intro hk
+  refine ⟨hi hk ▸ mod_mem _ hk, ?_⟩
   split
-  · next n h => simp [hi, eq_of_point? (hf a) h, mem_point]
+  · next n h => simp [hi hk, eq_of_point? (hf a) h, mem_point]
   · simp
+
+theorem quotient_sound (hi : f b ≠ 0 → f i = f a / f b) :
+    ∀ z ∈ impliedNum get i .quotient [a, b], f z.1 ∈ z.2 := by
+  simp only [impliedNum, List.forall_mem_append, forall_mem_given, List.mem_cons,
+    List.not_mem_nil, or_false, forall_eq, Bool.and_eq_true, Option.any_eq_true, decide_eq_true_eq]
+  constructor
+  · split
+    · next k h => exact impliedDiv_sound hf (eq_of_point? (hf b) h ▸ hi)
+    · simp
+  · rintro ⟨hb, l, hl, h0⟩
+    have hb := one_le_of_isTrue (hf b) hb
+    have ha : 0 ≤ f a := h0.trans ((hf a).1 l hl)
+    rw [hi (by omega)]
+    exact mem_mk.2 ⟨by simpa using Int.ediv_nonneg ha (by omega),
+      fun h hh => (Int.ediv_le_self _ ha).trans ((hf a).2 h hh)⟩
+
+theorem remainder_sound (hi : f b ≠ 0 → f i = f a % f b) :
+    ∀ z ∈ impliedNum get i .remainder [a, b], f z.1 ∈ z.2 := by
+  simp only [impliedNum, List.forall_mem_append, forall_mem_given, List.mem_cons,
+    List.not_mem_nil, or_false, forall_eq, Bool.and_eq_true, Option.any_eq_true, decide_eq_true_eq]
+  refine ⟨⟨?_, fun hb => ?_⟩, ?_⟩
+  · split
+    · next k h => exact impliedMod_sound hf (eq_of_point? (hf b) h ▸ hi)
+    · simp
+  · have hb := one_le_of_isTrue (hf b) hb
+    rw [hi (by omega)]
+    refine mem_mk.2 ⟨by simpa using Int.emod_nonneg _ (by omega), fun h hh => ?_⟩
+    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hh
+    have := Int.emod_lt_of_pos (f a) (by omega : 0 < f b)
+    have := (hf b).2 m hm
+    omega
+  · rintro ⟨hb, l, hl, h0⟩
+    have hb := one_le_of_isTrue (hf b) hb
+    have ha : 0 ≤ f a := h0.trans ((hf a).1 l hl)
+    rw [hi (by omega)]
+    refine mem_mk.2 ⟨by simp, fun h hh => ?_⟩
+    have := mul_nonneg (by omega : 0 ≤ f b) (Int.ediv_nonneg ha (by omega : 0 ≤ f b))
+    have := Int.mul_ediv_add_emod (f a) (f b)
+    have := (hf a).2 h hh
+    omega
 
 end num
 
@@ -176,12 +218,12 @@ theorem impliedNum_term {get : Nat → Itv} {i : Nat} {op : Op} {args : List Nat
     ∀ z ∈ impliedNum get i op args, z.1 = i ∨ z.1 ∈ args := by
   intro z hz
   unfold impliedNum at hz
-  split at hz <;> grind [given]
+  split at hz <;> grind [given, impliedDiv, impliedMod]
 
 /-- The rules use only the domains of the node and its arguments. -/
 theorem impliedNum_congr {get get' : Nat → Itv} {i : Nat} {op : Op} {args : List Nat}
     (h : ∀ j ∈ i :: args, get j = get' j) : impliedNum get i op args = impliedNum get' i op args := by
-  unfold impliedNum
+  unfold impliedNum impliedDiv impliedMod
   split <;> simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h <;>
     simp only [h]
 
@@ -387,9 +429,9 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
       num?_boolean, num?_numeral, Option.some.injEq] at hf
     first
       | exact not_sound hm hf.2.symm hf.1.symm
-      | exact div_sound hm hk (by rw [← hf.1, ← hf.2])
-      | exact mod_sound hm hk (by rw [← hf.1, ← hf.2])
-  | and | or | add | mul | le =>
+      | exact impliedDiv_sound hm fun _ => by rw [← hf.1, ← hf.2]
+      | exact impliedMod_sound hm fun _ => by rw [← hf.1, ← hf.2]
+  | and | or | add | mul | le | quotient h | remainder h =>
     obtain ⟨a, b, rfl, ha, hb⟩ := map_eq_two hargs
     refine implied_of_num hv rfl (by simp [hi, ha, hb]) fun _ f hf hm => ⟨?_, by simp [impliedWord]⟩
     have hm := fun j => (hm j).itv
@@ -402,6 +444,8 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
       | exact add_sound hm (by rw [← h1, ← h2, ← h3])
       | exact mul_sound hm (by rw [← h1, ← h2, ← h3])
       | exact le_sound hm (by rw [← h1, ← h2, ← h3])
+      | exact quotient_sound hm fun hb => by rw [← h1, ← h2, ← h3]; exact h (h3 ▸ hb)
+      | exact remainder_sound hm fun hb => by rw [← h1, ← h2, ← h3]; exact h (h3 ▸ hb)
   | wordLt hx hy =>
     obtain ⟨a, b, rfl, ha, hb⟩ := map_eq_two hargs
     have ha := congrArg num? ha; have hb := congrArg num? hb; have hi := congrArg num? hi

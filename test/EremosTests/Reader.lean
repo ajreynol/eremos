@@ -202,6 +202,8 @@ def patterns (text : String) : Option (Array (Nat × List Nat)) :=
 #guard isMalformed "(! p)"
 #guard isMalformed "(! p :named p)"
 #guard isMalformed "((_ divisible 0) x)"
+#guard isMalformed "(div x p)"
+#guard isMalformed "(mod x y x)"
 
 #guard isMalformed "(bvadd u x)"
 #guard isMalformed "(bvult u #b01)"
@@ -215,9 +217,6 @@ def patterns (text : String) : Option (Array (Nat × List Nat)) :=
 
 #guard isUnsupported "z"
 #guard isUnsupported "(g x)"
-#guard isUnsupported "(div x 0)"
-#guard isUnsupported "(mod x 0)"
-#guard isUnsupported "(div x y)"
 #guard isUnsupported "1.5"
 #guard isUnsupported "\"s\""
 #guard isUnsupported "(/ x 2)"

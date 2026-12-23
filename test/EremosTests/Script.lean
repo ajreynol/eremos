@@ -129,6 +129,40 @@ def structural (rest : String) : String :=
 #guard outputs "(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (head T)))))) (check-sat)" ["unknown"]
 -- Logos uses functions with such names for selectors of another constructor.
 #guard outputs "(declare-fun @wrong_apply_sel_0_0 (Int) Int) (check-sat)" ["unknown"]
+-- An older way to write a tester, unless the name is declared.
+#guard outputs (structural "(assert (is-leaf a)) (assert (is-node a))") ["unsat"]
+#guard fails (structural "(assert (is-leaf u))")
+#guard outputs "(declare-fun is-c (Int) Bool) (declare-datatype D ((c) (d)))
+  (assert (not (= (is-c 1) (is-c (+ 0 1))))) (check-sat)" ["unsat"]
+
+/-! ## Division -/
+
+/-- What the solver answers in few steps to a script about integers. -/
+def dividing (rest : String) (lines : List String) : Bool :=
+  Script.output ("(declare-const x Int) (declare-const y Int) (declare-const z Int)" ++ rest ++
+    "(check-sat)") { steps := 100000 } == lines
+
+#guard dividing "(assert (not (= y 0)))
+  (assert (not (= x (+ (* (div x y) y) (mod x y)))))" ["unsat"]
+#guard dividing "(assert (not (= y 0))) (assert (< (mod x y) 0))" ["unsat"]
+#guard dividing "(assert (> y 0)) (assert (>= (mod x y) y))" ["unsat"]
+#guard dividing "(assert (< y 0)) (assert (>= (mod x y) (- y)))" ["unsat"]
+#guard dividing "(assert (<= 0 x)) (assert (< x y)) (assert (not (= (div x y) 0)))" ["unsat"]
+#guard dividing "(assert (= x (- 40))) (assert (= y (- 7)))
+  (assert (not (and (= (div x y) 6) (= (mod x y) 2))))" ["unsat"]
+#guard dividing "(assert (= x 40)) (assert (= y 7)) (assert (= (div x y) 5))
+  (assert (= (mod x y) z))" ["sat"]
+-- Division by `0` is an unknown function of the other argument, and not the same for both.
+#guard dividing "(assert (= x z)) (assert (not (= (div x 0) (div z 0))))" ["unsat"]
+#guard dividing "(assert (= x z)) (assert (= y 0)) (assert (not (= (mod x y) (mod z 0))))"
+  ["unsat"]
+#guard dividing "(assert (= (div 1 0) 5))" ["unknown"]
+#guard dividing "(assert (not (= (div 1 0) (mod 1 0))))" ["unknown"]
+-- An instance can divide by a literal.
+#guard outputs "(declare-fun E (Int Int) Int) (declare-const x Int)
+  (assert (forall ((x Int) (y Int)) (! (= (E x y) (div x y)) :pattern ((E x y)))))
+  (assert (not (= (E (* 8 x) 8) x))) (check-sat)" ["unsat"]
+#guard outputs "(declare-fun @div_by_zero (Int) Int) (check-sat)" ["unknown"]
 
 /-! ## Quantifiers -/
 
@@ -158,7 +192,7 @@ def structural (rest : String) : String :=
 
 #guard outputs "(declare-const x Real) (check-sat)" ["unknown"]
 #guard outputs "(declare-sort U 1) (check-sat)" ["unknown"]
-#guard outputs "(declare-const x Int) (assert (= (div x 0) 1)) (check-sat)" ["unknown"]
+#guard outputs "(declare-const x Int) (assert (= (/ x 2) 1)) (check-sat)" ["unknown"]
 #guard outputs "(frobnicate) (check-sat)" ["unknown"]
 #guard outputs "(set-option :global-declarations true) (check-sat)" ["unknown"]
 -- It affects every later answer, also those after `pop`, until `reset`.

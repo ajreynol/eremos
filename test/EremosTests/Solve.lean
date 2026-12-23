@@ -284,6 +284,13 @@ def coversOf (p : Problem) (index : Index) (a : Axiom) : List Cover := a.covers 
 #guard axiomsFor [x, y, int 1, ⟨.add, [1, 2]⟩, ⟨.mul, [0, 3]⟩] == [[(8, .bool true)]]
 -- A product of terms needs no other.
 #guard axiomsFor [x, y, ⟨.mul, [1, 0]⟩] == []
+-- `0 ≤ x mod y` unless `y = 0`, and the quotient by a literal is that of the other operator.
+#guard axiomsFor [x, y, ⟨.remainder, [0, 1]⟩] ⊇ [
+  [(1, .num (.atMost 0)), (2, .num (.atLeast 0))], [(1, .num (.atLeast 0)), (2, .num (.atLeast 0))]]
+#guard (coversOf { nodes := #[x, int 8, ⟨.quotient, [0, 1]⟩, ⟨.div 8, [0]⟩, ⟨.eq, [2, 3]⟩] }
+  (.ofList [(⟨.div 8, [0]⟩, 3), (⟨.eq, [2, 3]⟩, 4)]) (.node 2)) == [[(4, .bool true)]]
+#guard (coversOf { nodes := #[x, int 0, ⟨.quotient, [0, 1]⟩, ⟨.div 8, [0]⟩, ⟨.eq, [2, 3]⟩] }
+  (.ofList [(⟨.div 8, [0]⟩, 3), (⟨.eq, [2, 3]⟩, 4)]) (.node 2)).isEmpty
 -- An index that is wrong gives no axioms, rather than wrong ones.
 #guard (coversOf { nodes := #[x, y, ⟨.eq, [0, 1]⟩, ⟨.le, [0, 1]⟩] }
   (.ofList [(⟨.le, [0, 1]⟩, 3), (⟨.le, [1, 0]⟩, 3)]) (.node 2)).isEmpty

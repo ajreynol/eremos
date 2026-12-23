@@ -44,6 +44,9 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | le {x y} : Spec .le [.Numeral x, .Numeral y] (.Boolean (decide (x ≤ y)))
   | div {x k} (hk : k ≠ 0) : Spec (.div k) [.Numeral x] (.Numeral (x / k))
   | mod {x k} (hk : k ≠ 0) : Spec (.mod k) [.Numeral x] (.Numeral (x % k))
+  | quotient {x y z} (h : y ≠ 0 → z = x / y) : Spec .quotient [.Numeral x, .Numeral y] (.Numeral z)
+  | remainder {x y z} (h : y ≠ 0 → z = x % y) :
+      Spec .remainder [.Numeral x, .Numeral y] (.Numeral z)
   | word {w n} (h : n < 2 ^ w) : Spec (.word w n) [] (wordValue w n)
   | wordUnary {f w x} (hx : x < 2 ^ w) :
       Spec (.wordUnary f w) [wordValue w x] (wordValue w (f.apply w x % 2 ^ w))
@@ -109,6 +112,14 @@ theorem apply_ranges {M : SmtModel} (hM : model_wf M) {A B : SmtType}
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact this
   · simp_all
+
+/-- What a model gives for the division of a number by `0` is a number. -/
+theorem byZero_numeral {M : SmtModel} (hM : model_wf M) (f : native_String) (x : Int) :
+    ∃ z, __smtx_model_eval_apply M (native_model_lookup M f (.FunType .Int .Int)) (.Numeral x) =
+      .Numeral z := by
+  have hT : __smtx_type_wf (.FunType .Int .Int) = true := functionType_wf [.int] .int
+  exact eq_numeral_of_typeof
+    (apply_ranges hM hT (hM.1 false f _ hT) (by simp [__smtx_typeof_value])).1
 
 /-- A function applied to arguments of the right sorts has a value of its result's sort. -/
 theorem application_ranges {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps : List Srt}
@@ -315,6 +326,22 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
       obtain ⟨x, hx⟩ := eq_numeral_of_typeof ha
       simpa [Op.toSmt, __smtx_model_eval, hx, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total] using Spec.mod hk
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨x, hx⟩ := eq_numeral_of_typeof ha
+    obtain ⟨y, hy⟩ := eq_numeral_of_typeof hb
+    obtain ⟨z, hz⟩ := byZero_numeral hM native_div_by_zero_id x
+    simp only [Op.toSmt, List.map_cons, List.map_nil, __smtx_model_eval, hx, hy, hz,
+      __smtx_model_eval_eq, native_veq, SmtValue.Numeral.injEq]
+    by_cases h : y = 0 <;> simp only [h, decide_true, decide_false, __smtx_model_eval_ite,
+      __smtx_model_eval_div_total, native_div_total] <;> exact .quotient (by simp [h])
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨x, hx⟩ := eq_numeral_of_typeof ha
+    obtain ⟨y, hy⟩ := eq_numeral_of_typeof hb
+    obtain ⟨z, hz⟩ := byZero_numeral hM native_mod_by_zero_id x
+    simp only [Op.toSmt, List.map_cons, List.map_nil, __smtx_model_eval, hx, hy, hz,
+      __smtx_model_eval_eq, native_veq, SmtValue.Numeral.injEq]
+    by_cases h : y = 0 <;> simp only [h, decide_true, decide_false, __smtx_model_eval_ite,
+      __smtx_model_eval_mod_total, native_mod_total] <;> exact .remainder (by simp [h])
   -- Bit-vectors.
   · cases hts
     split at hs

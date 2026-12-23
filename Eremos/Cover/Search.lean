@@ -67,6 +67,8 @@ structure Context where
   structural : Array Nat
   /-- The terms of datatypes whose constructors have no fields. -/
   enumerated : Array Nat
+  /-- The divisions by terms. -/
+  divisions : Array Nat
   /-- Whether there are no products of terms. -/
   linear : Bool
   /-- Whether to split only on terms that decide whether an assertion holds. In a problem
@@ -835,6 +837,17 @@ def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Reques
     | _, none => pure ()
   return (none, found.reverse)
 
+/-- A divisor that can still be on both sides of `0`, or `0` and something else, with a side to
+split on. The axioms about a division say nothing before that is known. -/
+def undecidedDivisor (ctx : Context) (s : Search) : Option (Nat × Dom) :=
+  ctx.divisions.findSome? fun i =>
+    if ctx.justify && !s.relevant[i]! then none
+    else do
+      let b ← ctx.graph.nodes[i]!.args[1]?
+      let I := s.doms[b]!.itv
+      if I.lo.any (1 ≤ ·) || I.hi.any (· ≤ -1) || I.point? == some 0 then none
+      else some (b, .num (if I.hi.all (1 ≤ ·) then .atLeast 1 else .atMost (-1)))
+
 /-- What stands for the values of terms in a cell. -/
 structure Codes where
   /-- By the root of a class. -/
@@ -1030,6 +1043,9 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if ← learn conflict then return .done .unsat
       return ← loop limit restarts nextRestart
     let s ← get
+    if let some (t, d) := undecidedDivisor ctx s then
+      guess t d
+      return ← loop limit restarts nextRestart
     if ctx.grows then
       if ctx.linear then
         if let some (t, x) := fractional a s then
@@ -1120,6 +1136,8 @@ def Context.ofGraph (p : Problem) (g : Graph) (comparisons : Array (Nat × Nat �
       !g.isOpen i && g.nodes[i]!.op == .eq &&
         (g.sorts[g.nodes[i]!.args.headD 0]! matches some (.datatype _))
     enumerated := datatypes.filterMap fun (i, d) => if enumerations.getD d false then some i else none
+    divisions := (Array.range n).filter fun i =>
+      !g.isOpen i && (g.nodes[i]!.op == .quotient || g.nodes[i]!.op == .remainder)
     added := p.nodes.size
     arithmetic := Arithmetic.ofGraph g problem equations.numbers
     linear := n.all fun i _ => g.isOpen i || !(g.nodes[i]!.op == .mul && g.linears[i]! == .term i)

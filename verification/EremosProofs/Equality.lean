@@ -52,6 +52,8 @@ theorem Similar.select {M N : SmtModel} (h : Similar M N) (s : native_String)
   unfold __smtx_model_eval_dt_sel
   rw [h.values, h.apply]
 
+-- There is a case for each operator and number of arguments.
+set_option maxHeartbeats 400000 in
 /-- The value of a term without binders depends only on the values of its arguments. -/
 theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : op.binds = none)
     (hvar : M = N ∨ ∀ l s, op ≠ .var l s) {ts us : List SmtTerm}

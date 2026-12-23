@@ -16,7 +16,7 @@ namespace Eremos.Cover
 /-- Whether an operator is a function whose values the search compares: a declared function,
 or one of a datatype. -/
 def _root_.Eremos.Op.isFunction : Op → Bool
-  | .apply .. | .construct .. | .select .. | .test .. => true
+  | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder => true
   | _ => false
 
 /-- An instance, which is true if the quantifier is, or false if `witness`. -/
@@ -124,6 +124,13 @@ def addPolynomial (i : Nat) (x : Polynomial) : GraphM Unit := do
   if sum != .term i then
     let _ ← add ⟨.eq, [i, ← addLinear sum]⟩
 
+/-- Relate a product to products of the same terms in another order, and to those of the
+summands if it has sums as factors. -/
+def relateProduct (i : Nat) : GraphM Unit := do
+  let g ← get
+  if g.linears[i]! == .term i && g.polynomials[i]! != .term i then
+    addPolynomial i g.polynomials[i]!
+
 /-- Whether a node is a sum of its arguments modulo `2 ^ w`. -/
 def isSum : Op → Bool
   | .wordUnary _ _ | .wordBinary .add _ | .wordBinary .mul _ | .wordBinary .shl _ => true
@@ -136,6 +143,22 @@ def addMod (k : Int) (a : Nat) : GraphM Nat := do
   let t ← add ⟨.mul, [← add ⟨.int (-k), []⟩, q]⟩
   let _ ← add ⟨.eq, [r, ← add ⟨.add, [a, t]⟩]⟩
   return r
+
+/-- Add the terms that the axioms about `a` divided by `b` need. -/
+def addDivision (a b : Nat) : GraphM Unit := do
+  match (← get).nodes[b]! with
+  | ⟨.int k, _⟩ =>
+    if k = 0 then return
+    let r ← addMod k a
+    let _ ← add ⟨.eq, [← add ⟨.quotient, [a, b]⟩, ← add ⟨.div k, [a]⟩]⟩
+    let _ ← add ⟨.eq, [← add ⟨.remainder, [a, b]⟩, r]⟩
+  | _ =>
+    let r ← add ⟨.remainder, [a, b]⟩
+    let t ← add ⟨.mul, [b, ← add ⟨.quotient, [a, b]⟩]⟩
+    relateProduct t
+    let _ ← add ⟨.eq, [a, ← add ⟨.add, [t, r]⟩]⟩
+    let _ ← add ⟨.le, [b, r]⟩
+    let _ ← add ⟨.le, [← add ⟨.int 0, []⟩, ← add ⟨.add, [b, r]⟩]⟩
 
 /-- Add what the constructor with index `c` builds from the fields of a term, and the
 equation that says that it is the term. -/
@@ -160,9 +183,8 @@ def addTerms (start : Nat) : GraphM Unit := do
       | some (.word _) => let _ ← add ⟨.wordLt, [a, b]⟩; let _ ← add ⟨.wordLt, [b, a]⟩
       | _ => pure ()
     | ⟨.mod k, [a]⟩ => let _ ← addMod k a
-    | ⟨.mul, _⟩ =>
-      if g.linears[i]! == .term i && g.polynomials[i]! != .term i then
-        addPolynomial i g.polynomials[i]!
+    | ⟨.quotient, [a, b]⟩ | ⟨.remainder, [a, b]⟩ => addDivision a b
+    | ⟨.mul, _⟩ => relateProduct i
     | ⟨op, _⟩ =>
       if let some (.word w) := g.sorts[i]! then
         let x := g.sums[i]!
