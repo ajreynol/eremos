@@ -417,20 +417,22 @@ equations. Three things deal with that:
 - **It splits on the order of two factors** that have to be different, if a product of one of them
   is wrong in the solution. An order is an inequality, and `a ≠ b` is none.
 
-Without functions the closure stays off. Turning it on for all products lost 4 of the 38 files of
-QF_NIA that are solved in 4 seconds.
+Without functions the closure stays off. Turning it on for all products lost 2 of the 26 files of
+QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.
 
 **The sample of the target.** In 5 seconds, Eremos and cvc5 refute the same 82 of the 96 files.
-Of 120 other random files, which nobody has looked at, Eremos refutes 96 and cvc5 101. One of
-the 96 is out of reach for cvc5.
+Of 120 other random files, drawn after all of these changes, Eremos refutes 96 and cvc5 101. One
+of the 96 is not refuted by cvc5.
 
 **Still to do:**
 
 1. **Cheaper rounds.** The large files need few conflicts, but up to 90 rounds of instances. Each
    round propagates everything from the start and matches all patterns again. That takes about
-   0.05 seconds for 80,000 nodes.
+   0.05 seconds for 80,000 nodes. Of the six new files that only cvc5 refutes, five are large.
 2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 3. **Models with datatypes,** which `sat` needs.
+4. **Shifts by terms.** The sixth of those files is about `((1 << n) - 1) << o` at width 64. No
+   cover says anything about such a shift until `n` and `o` have values.
 
 ## Measuring success
 
