@@ -3,7 +3,7 @@
 # Run the checks that CI runs. With no arguments, run all of them. Otherwise run
 # the groups named:
 #
-#   pins    both Lake projects pin the same Logos and the same Lean
+#   pins    the Lake files agree on the revision of Logos and the version of Lean
 #   solver  the solver and its tests build
 #   proofs  the soundness proofs and their audit build (run
 #           scripts/cache-mathlib.sh once first)
@@ -19,12 +19,11 @@ logos_revs() {
 
 pins() {
   local revs file
-  revs="$(for file in lakefile.toml lake-manifest.json \
-                      verification/lakefile.toml verification/lake-manifest.json; do
+  revs="$(for file in verification/lakefile.toml verification/lake-manifest.json; do
     logos_revs "${file}" || echo "none:${file}"
   done | sort -u)"
   if [ "$(wc -l <<< "${revs}")" -ne 1 ] || [[ "${revs}" == none:* ]]; then
-    echo "error: the Lake projects do not pin one Logos revision:" >&2
+    echo "error: verification/ does not pin one Logos revision:" >&2
     echo "${revs}" >&2
     return 1
   fi

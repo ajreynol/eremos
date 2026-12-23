@@ -7,8 +7,7 @@ name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
 rev = "v4.36.0"
 
-# Logos: the model semantics and the lemmas about it. The same revision as the
-# `Cpc` requirement in ../lakefile.toml.
+# Logos: the model semantics and the lemmas about it.
 [[require]]
 name = "LogosVerification"
 git = "https://github.com/cvc5/logos"
@@ -23,6 +22,9 @@ path = ".."
 [[lean_lib]]
 name = "EremosProofs"
 moreLeanArgs = ["-DwarningAsError=true"]
+# Mathlib uses Lean's module system and warns importers that do not. Eremos's
+# proofs import runtime code that is not in modules, so they cannot.
+allowNonModules = true
 
 # Checks on the proofs that fail the build: axioms, imports and compiled code.
 [[lean_lib]]

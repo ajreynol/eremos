@@ -1,1 +1,3 @@
-import EremosTests.TruthTable
+import EremosTests.Reader
+import EremosTests.Script
+import EremosTests.Solve

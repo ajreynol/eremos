@@ -7,8 +7,9 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# The first three are imported by Logos's model semantics, the rest by its
-# lemmas about real arithmetic (Cpc/Proofs/RealBridge.lean).
+# The first three are imported by Logos's model semantics, and the last by
+# Eremos's proofs about intervals. The rest are imported by Logos's lemmas about
+# real arithmetic (Cpc/Proofs/RealBridge.lean).
 modules=(
   Mathlib.Algebra.Order.Archimedean.Real.Basic
   Mathlib.Data.Rat.Floor
@@ -18,6 +19,7 @@ modules=(
   Mathlib.Tactic.FieldSimp
   Mathlib.Tactic.NormNum
   Mathlib.Tactic.Positivity
+  Mathlib.Algebra.Order.Ring.Int
 )
 lake -d verification exe cache get "${modules[@]}"
 # The cache omits some modules of the packages that Mathlib depends on.

@@ -96,35 +96,59 @@ theorem finalType_of_typeof_app : ∀ (v : SmtValue) {A B : SmtType},
   | .Fun _ _ _, _, _, h | .UValue _ _, _, _, h | .RegLan _, _, _, h => by
     simp [__smtx_typeof_value] at h
 
-/-- The values of type `Bool` are `true` and `false`. -/
-theorem eq_boolean_of_typeof {v : SmtValue} (h : __smtx_typeof_value v = .Bool) :
-    ∃ b, v = .Boolean b := by
+/-- The values of a type that no other construction can have: it is not the type
+of a map, set, sequence, bit-vector, character or constructor application. -/
+theorem typeof_ne_of_basic {v : SmtValue} {T : SmtType} (hT : T = .Bool ∨ T = .Int)
+    (hb : ∀ b, v ≠ .Boolean b) (hn : ∀ n, v ≠ .Numeral n) : __smtx_typeof_value v ≠ T := by
+  intro h
+  have hNone : T ≠ .None := by rcases hT with rfl | rfl <;> simp
+  have hFinal : ¬ IsDatatypeOrNone (finalType T) := by
+    rcases hT with rfl | rfl <;> simp [finalType, IsDatatypeOrNone]
   cases v with
-  | Boolean b => exact ⟨b, rfl⟩
+  | Boolean b => exact hb b rfl
+  | Numeral n => exact hn n rfl
   | DtCons s dd n =>
     have := finalType_typeof_dt_cons s dd (__smtx_dt_resolve (__smtx_dd_lookup s dd) dd) n
     rw [__smtx_typeof_value] at h
-    simp [h, finalType, IsDatatypeOrNone] at this
+    exact hFinal (h ▸ this)
   | Apply f x =>
     rw [__smtx_typeof_value] at h
-    obtain ⟨A, hf⟩ := typeof_apply_value_eq h (by simp)
-    simpa [finalType, IsDatatypeOrNone] using finalType_of_typeof_app f hf
+    obtain ⟨A, hf⟩ := typeof_apply_value_eq h hNone
+    exact hFinal (finalType_of_typeof_app f hf)
   | Map m =>
     rw [__smtx_typeof_value] at h
-    rcases typeof_map_value_cases m with ⟨_, _, hm⟩ | hm <;> simp [hm] at h
+    rcases typeof_map_value_cases m with ⟨_, _, hm⟩ | hm <;>
+      rcases hT with rfl | rfl <;> simp [hm] at h
   | Set m =>
     rw [__smtx_typeof_value] at h
     unfold __smtx_map_to_set_type at h
-    split at h <;> simp at h
+    split at h <;> rcases hT with rfl | rfl <;> simp at h
   | Seq q =>
     rw [__smtx_typeof_value] at h
-    rcases typeof_seq_value_cases q with ⟨_, hq⟩ | hq <;> simp [hq] at h
+    rcases typeof_seq_value_cases q with ⟨_, hq⟩ | hq <;>
+      rcases hT with rfl | rfl <;> simp [hq] at h
   | Binary w n =>
     simp only [__smtx_typeof_value, native_ite] at h
-    split at h <;> simp at h
+    split at h <;> rcases hT with rfl | rfl <;> simp at h
   | Char c =>
     simp only [__smtx_typeof_value, native_ite] at h
-    split at h <;> simp at h
-  | _ => simp [__smtx_typeof_value] at h
+    split at h <;> rcases hT with rfl | rfl <;> simp at h
+  | _ => rcases hT with rfl | rfl <;> simp [__smtx_typeof_value] at h
+
+/-- The values of type `Bool` are `true` and `false`. -/
+theorem eq_boolean_of_typeof {v : SmtValue} (h : __smtx_typeof_value v = .Bool) :
+    ∃ b, v = .Boolean b := by
+  by_cases hb : ∃ b, v = .Boolean b
+  · exact hb
+  · refine absurd h (typeof_ne_of_basic (.inl rfl) (fun b hv => hb ⟨b, hv⟩) fun n hv => ?_)
+    simp [hv, __smtx_typeof_value] at h
+
+/-- The values of type `Int` are the integers. -/
+theorem eq_numeral_of_typeof {v : SmtValue} (h : __smtx_typeof_value v = .Int) :
+    ∃ n, v = .Numeral n := by
+  by_cases hn : ∃ n, v = .Numeral n
+  · exact hn
+  · refine absurd h (typeof_ne_of_basic (.inr rfl) (fun b hv => ?_) fun n hv => hn ⟨n, hv⟩)
+    simp [hv, __smtx_typeof_value] at h
 
 end Eremos

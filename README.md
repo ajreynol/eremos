@@ -1,8 +1,8 @@
 # Eremos
 
-Eremos is a new SMT solver, written in Lean, that is meant to prove its own
-answers. When it says `sat` or `unsat`, a theorem checked by Lean should say
-that the answer is correct under the semantics of SMT-LIB defined by
+Eremos is a new SMT solver, written in Lean and proven correct in Lean. A theorem
+says that whenever it answers `sat` or `unsat`, the answer is right for the problem
+it read, under the semantics of SMT-LIB defined by
 [Logos](https://github.com/cvc5/logos).
 
 That semantics is the only thing fixed. Eremos is not a port of an existing
@@ -10,24 +10,46 @@ solver, and its proofs need not follow an existing proof calculus. AI agents are
 encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
-**Status: the foundation is in place, and there is no solver yet.** Nothing here
-reads SMT-LIB files. The one procedure decides small Boolean formulas by truth
-table, and exists to show that an algorithm can be proven sound directly against
-Logos's semantics:
+**Status: Eremos works end to end, on a small language and at low strength.** It
+reads SMT-LIB files with Booleans and integers, and gives up on many problems that
+other solvers find easy. The [plan](docs/plan.md) describes what comes next.
 
-```lean
-theorem Eremos.TruthTable.refute_sound (h : refute t = true) : smt_satisfiability t false
+```console
+$ cat squares.smt2
+(declare-const x Int)
+(declare-const y Int)
+(assert (and (< 0 x y) (= (+ (* x x) (* y y)) 1000)))
+(check-sat)
+(get-model)
+$ .lake/build/bin/eremos squares.smt2
+sat
+(
+  (define-fun x () Int 10)
+  (define-fun y () Int 30)
+)
 ```
 
-In words, a formula that `refute` accepts is false in every model. The
-[plan](docs/plan.md) describes what comes next.
+These are the [two theorems](verification/EremosProofs/Correct.lean), where
+`p.toSmt` is the meaning of the problem `p` in Logos:
+
+```lean
+theorem solve_unsat (h : solve p limits = .unsat) : smt_satisfiability p.toSmt false
+theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt true
+```
 
 ## Scope
 
-Eremos aims first at Booleans, uninterpreted functions, integers, reals,
-bit-vectors, arrays, datatypes and quantifiers. **Strings, sequences and regular
-expressions are out of scope to start.** On input outside its scope, Eremos will
-answer `unknown`.
+**Today:** constants of sort `Bool` and `Int`, the Boolean operators, integer
+arithmetic including multiplication, `div` and `mod` by a literal other than `0`,
+`let`, `define-fun`, and incremental commands such as `push` and
+`check-sat-assuming`.
+
+**Next:** uninterpreted functions, reals, bit-vectors, arrays, datatypes and
+quantifiers. **Strings, sequences and regular expressions are out of scope to
+start.**
+
+On input outside its scope, Eremos answers `unknown` and prints the reason on
+standard error.
 
 ## Build
 
@@ -35,7 +57,7 @@ You need [elan](https://github.com/leanprover/elan), which installs the Lean
 version that [`lean-toolchain`](lean-toolchain) names.
 
 ```sh
-lake build                       # the solver and its tests
+lake build                       # the solver, in .lake/build/bin/eremos, and its tests
 bash scripts/cache-mathlib.sh    # once: download Mathlib for the proofs
 lake -d verification build       # the soundness proofs and their audit
 ```
@@ -44,8 +66,15 @@ lake -d verification build       # the soundness proofs and their audit
 
 ## What is trusted
 
-A theorem here is as good as:
+An answer is as good as:
 
+- **The reader and the command loop** ([`Sexp`](Eremos/Sexp.lean),
+  [`Reader`](Eremos/Reader.lean), [`Script`](Eremos/Script.lean)). The theorems
+  start from the problem they produce. They are not proven, but
+  [compared with another solver](docs/maintenance.md#testing-the-reader) on random
+  scripts.
+- **The meaning of a problem**, [`Problem.toSmt`](verification/EremosProofs/Meaning.lean),
+  which translates it to a Logos term in about 40 lines.
 - **Lean's kernel**, which checks the proofs. They use only Lean's three standard
   axioms.
 - **Logos's semantics**, which says what the theorems mean. It differs from the
@@ -61,17 +90,17 @@ code that the compiler would replace.
 
 | Path | What it holds |
 | --- | --- |
-| [`Eremos/`](Eremos) | the solver, which builds without Mathlib |
+| [`Eremos/`](Eremos) | the solver, which depends only on Lean |
 | [`verification/`](verification) | the soundness proofs and their audit, a separate Lake project that uses Mathlib |
 | [`test/`](test) | tests that run while they compile |
-| [`scripts/`](scripts) | the Mathlib download and the CI checks |
+| [`scripts/`](scripts) | the Mathlib download, the CI checks and the comparison with another solver |
 
 | Document | What it is for |
 | --- | --- |
 | [`docs/plan.md`](docs/plan.md) | the design, the milestones and the decisions behind them |
 | [`docs/brainstorm.md`](docs/brainstorm.md) | ideas for engines that nobody has committed to |
 | [`docs/maintenance.md`](docs/maintenance.md) | the rules for changing this repository, and how to add an engine |
-| [`logos-cpc-free-lemmas.md`](logos-cpc-free-lemmas.md) | a change to Logos that Eremos is waiting for, with the patch |
+| [`logos-cpc-free-lemmas.md`](logos-cpc-free-lemmas.md) | a change to Logos that would let Eremos use more of its lemmas, with the patch |
 
 ## The name
 

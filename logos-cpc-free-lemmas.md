@@ -9,8 +9,9 @@ without importing CPC. It takes one import change, plus small repairs. The
 ## Why
 
 Eremos uses Logos's lemmas about its semantics, but only those that do not import
-CPC. Two that it needs for its first solver are out of reach today, though
-neither proof mentions CPC:
+CPC. Two general results are out of reach today, though neither proof mentions
+CPC. Eremos proves the cases it needs for Booleans and integers itself, so nothing
+is blocked. The general results would save repeating that for each new sort:
 
 - `Smtm.type_preservation`: evaluating a well-typed term gives a value of its
   type.

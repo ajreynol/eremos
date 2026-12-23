@@ -24,30 +24,59 @@ not mention is free to change**, including the architecture.
 
 ## Adding an engine
 
-1. Write the algorithm under `Eremos/`. It may use mutable state, `partial`
-   functions and any search strategy. Only what decides the answer needs a proof,
-   and that part must be a total function.
-2. Add tests under `test/EremosTests/`, and import them in
+1. Write the algorithm under `Eremos/` as an `Engine`. It may use mutable state,
+   `partial` functions and any search strategy. Only what decides an `unsat`
+   answer needs a proof, and that part must be a total function.
+2. Add it to `engines` in [`Eremos/Solve.lean`](../Eremos/Solve.lean).
+3. Prove `Engine.Sound` for it under `verification/EremosProofs/`, and use the
+   proof in `engines_sound` in
+   [`Correct.lean`](../verification/EremosProofs/Correct.lean).
+   [`Problem.lean`](../verification/EremosProofs/Problem.lean) there has the facts
+   to start from, such as the value of a node in terms of its children's. No proof
+   about an engine needs Logos.
+4. Add tests under `test/EremosTests/`, and import them in
    `test/EremosTests.lean`. Include inputs the engine must *not* answer.
-3. Prove it sound under `verification/EremosProofs/`, and import the proof in
-   `verification/EremosProofs.lean`. The audit covers only what is imported
-   there.
-   A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
-   which prepares the evaluator's equations once. Otherwise each file that
-   unfolds it takes about 15 seconds longer to build.
 
-[`Eremos/TruthTable.lean`](../Eremos/TruthTable.lean) and
-[its proof](../verification/EremosProofs/TruthTable.lean) are the smallest
-example.
+[`Eremos/Cells.lean`](../Eremos/Cells.lean) and
+[its proof](../verification/EremosProofs/Cells.lean) are the example. Its
+heuristics, such as `chooseSplit`, are arguments of the proven search, so they can
+change without touching the proof.
+
+## Adding an operator or a sort
+
+Prefer to express an operator through existing ones in
+[`Reader.applyOperator`](../Eremos/Reader.lean), because every engine must handle
+each constructor of `Node`. A new constructor needs a case in `Node.children`,
+`sort` and `value`, in `Node.toSmt`, in `Reader.problem`, and in the proof of
+`eval_term` in [`Bridge.lean`](../verification/EremosProofs/Bridge.lean).
+
+A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
+which prepares the evaluator's equations once. Otherwise each file that unfolds it
+takes about 15 seconds longer to build.
 
 ## Checks
 
 `bash scripts/run-ci.sh` runs what CI runs, and accepts the names of the groups
-to run. `lake -d verification build EremosProofs.TruthTable` checks one proof.
+to run. `lake -d verification build EremosProofs.Cells` checks one proof.
 
-Both Lake projects pin Logos, and the pins must agree. To move them, change `rev`
-in `lakefile.toml` and `verification/lakefile.toml`, then run `lake update Cpc`
-and `lake -d verification update LogosVerification`.
+The audit covers every module that `Eremos.lean` and
+`verification/EremosProofs.lean` import, so list new files there.
+
+To move the Logos pin, change `rev` in `verification/lakefile.toml` and run
+`lake -d verification update LogosVerification`.
+
+### Testing the reader
+
+No theorem covers the reader or the command loop. After changing them, compare
+Eremos with another solver on random scripts:
+
+```sh
+scripts/compare.py --reference cvc5 --reference-option=--tlimit-per=2000 --count 2000
+```
+
+CI does not run this, because it needs the other solver. **When the reader accepts
+something new, add it to the generator in that script**, and check that the
+comparison fails when the new code is wrong.
 
 ## Writing
 

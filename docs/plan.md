@@ -5,12 +5,12 @@ theorems in the semantics of [Logos](https://github.com/cvc5/logos). That
 semantics is the only fixed point. Algorithms, architecture and proof methods are
 open, and work that differs from existing solvers is preferred.
 
-**Current milestone: [1, a thin end-to-end solver](#milestones).** The
-foundation is built.
+**Current milestone: [2, the covering experiment](#milestones).** The solver works
+end to end for Booleans and integers.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
-- [Architecture](#architecture-engines-that-return-evidence)
+- [Architecture](#architecture-independent-engines)
 - [Milestones](#milestones)
 - [Measuring success](#measuring-success)
 - [Known hazards](#known-hazards)
@@ -63,14 +63,15 @@ expected to diverge from it, and uses none today.
 
 **What is available.** At the pinned revision, 18 Logos modules are CPC-free:
 the semantics, and lemmas about evaluation, typing, default values and real
-arithmetic.
+arithmetic. That is enough for the current solver.
 
-**What is missing is two results that milestone 1 needs:** that evaluating a
-well-typed term gives a value of its type, and that a well-formed model exists.
-Neither proof mentions CPC, but both import it. A
-[small change to Logos](../logos-cpc-free-lemmas.md) makes 25 more modules
-CPC-free, 43 in all, including these two results. The maintainer is making that
-change. Eremos then moves its pin.
+**What would help later.** Two results do not mention CPC but import it: that
+evaluating any well-typed term gives a value of its type, and that a well-formed
+model exists. Eremos proves the cases it needs itself: values have the right sort
+because `Problem` has its own sorts, and
+[a model exists](../verification/EremosProofs/Model.lean) for any values of the
+Boolean and integer constants. A [small change to Logos](../logos-cpc-free-lemmas.md)
+would make both available in general, which matters more as sorts are added.
 
 ### Follow the Eunoia ecosystem's conventions, not its goals
 
@@ -81,50 +82,61 @@ so that joining later stays easy. It is not a member, and sets its own goals.
 ## The contract
 
 ```lean
-theorem solve_unsat : solve p = .unsat → smt_satisfiability p.toSmt false
-theorem solve_sat   : solve p = .sat   → smt_satisfiability p.toSmt true
+theorem solve_unsat (h : solve p limits = .unsat) : smt_satisfiability p.toSmt false
+theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt true
 ```
 
-`unknown` is always allowed. `p` is Eremos's own shared-term representation, and
+Both are [proven](../verification/EremosProofs/Correct.lean). `unknown` is always
+allowed. `p` is a `Problem`, an array of nodes that refer to earlier ones, and
 `toSmt` is its trusted meaning, so `toSmt` must stay small and readable. The
-reader is outside the theorems, so it is tested against an independent one.
+reader is outside the theorems, so it is tested against another solver.
+
+**One bridge serves every engine.** `Problem` has a semantics of its own, a
+Boolean function `holds` of the values of the constants. The
+[bridge](../verification/EremosProofs/Bridge.lean) proves once that a problem is
+satisfiable in Logos exactly when `holds` is true for some values. Proofs about
+engines use `holds` and need nothing from Logos.
 
 The [maintenance guide](maintenance.md#rules) has the rules that protect this
 contract.
 
-## Architecture: engines that return evidence
+## Architecture: independent engines
 
-The solver is a set of engines, with no privileged core. An engine is any search
-paired with a form of evidence. For refutations:
+The solver is a [list of engines](../Eremos/Solve.lean), with no privileged core.
+Each takes a problem and answers it or gives up:
 
 ```lean
-structure Refuter where
-  Evidence : Type
-  search   : Problem → Budget → Option Evidence   -- untrusted
-  check    : Problem → Evidence → Bool            -- total
+structure Engine where
+  name : String
+  run : Problem → Limits → Result
 
-def Refuter.Sound (r : Refuter) : Prop :=
-  ∀ p e, r.check p e = true → smt_satisfiability p.toSmt false
+def Engine.Sound (e : Engine) : Prop :=
+  ∀ p limits, p.wellFormed → e.run p limits = .unsat → ∀ ρ, p.holds ρ = false
 ```
 
-`Sound` is stated and proven in `verification/`, so that the solver compiles
-without Mathlib. A second interface covers models, and a third covers
-transformations that preserve satisfiability. An engine whose algorithm is proven
-outright can use trivial evidence. **Adding an engine needs no change to a shared
-calculus**, which is the main structural difference from Telos.
+- **An engine owes a proof of its `unsat` answers only.** The solver evaluates the
+  problem under any model an engine returns, and does not believe one that fails.
+- **How an engine meets `Sound` is up to it.** It can prove its algorithm, or
+  search without proof and check the evidence that the search returns.
+- **Adding an engine needs no change to a shared calculus**, which is the main
+  structural difference from Telos.
+
+`Sound` is stated and proven in `verification/`, so the solver compiles without
+Mathlib.
 
 ### First hypothesis: refutation by covering
 
 Split the space of models into finitely many cells, and show by abstract
 evaluation that the formula is false on each cell. The
-[truth-table procedure](../Eremos/TruthTable.lean) is the simplest case, with
-Boolean assignments as cells. Intervals, congruence classes, bit patterns,
-automata and algebraic cells could fit the same theorem.
+[first engine](../Eremos/Cells.lean) does this with an interval for each term.
+Congruence classes, bit patterns, automata and algebraic cells could fit the same
+theorem.
 
 This could give one soundness argument for many theories, and combine theories by
 intersecting cells rather than exchanging equalities. **The main risk** is that
-covers become too large without learned relational facts. Milestone 2 tests that
-before anything else depends on it.
+covers become too large without learned relational facts. The first engine already
+shows it: it cannot refute `x < y ∧ y < x` for unbounded `x` and `y`. Milestone 2
+tests how far this goes before anything else depends on it.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -135,10 +147,15 @@ Each has a result that would change the plan.
 | | Build | Done when | Reconsider if |
 | --- | --- | --- | --- |
 | **0. Foundation** (done) | two Lake projects, the Logos pin, the audit, one proven procedure | the proofs build from a clean checkout | the build is too slow for agents to iterate |
-| **1. Thin end-to-end solver** | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
+| **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Combination and breadth** | sharing facts between engines, then arrays, datatypes and quantifiers | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
+
+**The baseline for milestone 2** is the first engine as it stands. On 90 random
+files from each logic of the 2026 SMT-LIB release, with 2.5 seconds for each file,
+it decides 35 in QF_LIA, 10 in QF_NIA and 13 in QF_IDL. No answer contradicts the
+status recorded in the file. The sample was not used for tuning.
 
 ## Measuring success
 
@@ -153,7 +170,8 @@ not see.
 ## Known hazards
 
 - **`unsat` means exactly `false` in every model.** An ill-typed term can be
-  neither satisfiable nor unsatisfiable, so the solver must establish typing.
+  neither satisfiable nor unsatisfiable, so the solver checks sorts
+  (`Problem.wellFormed`) before it answers.
 - **Division by zero varies by model.** Do not assume a fixed value.
 - **Arrays are constant except at finitely many indices,** which is visible with
   quantifiers. Logos lists this and other differences in its

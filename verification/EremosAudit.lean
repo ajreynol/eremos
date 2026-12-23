@@ -1,4 +1,5 @@
 import Lean
+import Eremos
 import EremosProofs
 
 /-!
@@ -12,9 +13,10 @@ It checks every declaration of the modules named `Eremos` or `EremosProofs`:
 - **Imports.** Nothing from CPC, Logos's proof calculus. Eremos uses Logos's
   semantics and the lemmas about it that do not import the calculus.
 - **Compiled code.** No `@[implemented_by]` or `@[extern]`, which make the
-  executable run code that the theorems are not about. The exception is
-  `partial`, whose definitions are opaque, so no theorem can depend on what they
-  compute.
+  executable run code that the theorems are not about. There are two exceptions.
+  The definitions of `partial` functions are opaque, so no theorem can depend on
+  what they compute. And Lean itself gives every inductive type `T` a function
+  `T.ctorIdx`, which is compiled to read the constructor's tag.
 -/
 
 open Lean
@@ -30,6 +32,11 @@ def forbiddenImports : List Name := [`Cpc.LogosTerm, `Cpc.Logos]
 /-- Whether the audit covers the declarations of a module. -/
 def isAudited (module : Name) : Bool :=
   module.getRoot == `Eremos || module.getRoot == `EremosProofs
+
+/-- Whether `impl` is the code that Lean generates for `name`, the function that
+returns the index of a value's constructor. -/
+def isGeneratedCtorIdx (env : Environment) (name impl : Name) : Bool :=
+  (isCtorIdxCore? env name).isSome && impl == name.str "_impl"
 
 run_cmd do
   let env ← getEnv
@@ -49,8 +56,9 @@ run_cmd do
           errors := errors.push m!"{name} depends on the axiom {ax}"
       if isExtern env name then
         errors := errors.push m!"{name} is @[extern]"
-      if (Compiler.getImplementedBy? env name).isSome && !(info matches .opaqueInfo _) then
-        errors := errors.push m!"{name} is @[implemented_by]"
+      if let some impl := Compiler.getImplementedBy? env name then
+        unless info matches .opaqueInfo _ || isGeneratedCtorIdx env name impl do
+          errors := errors.push m!"{name} is @[implemented_by {impl}]"
   if audited == 0 then
     errors := errors.push m!"no declarations were found to audit"
   unless errors.isEmpty do
