@@ -31,47 +31,13 @@ structure Equations where
   /-- The members that are numbers. -/
   numbers : Array Nat := #[]
 
-def Equations.ofGraph (g : Graph) : Equations := Id.run do
-  let size := g.nodes.size
-  let sorts := g.sorts
-  let mut member := Array.replicate size false
-  for i in [0:size] do
-    if sorts[i]! matches some (.declared _) | some (.datatype _) then member := member.set! i true
-    -- This includes the terms without variables in patterns.
-    let n := g.nodes[i]!
-    if n.op.isFunction then member := (i :: n.args).foldl (·.set! · true) member
-  if !member.any id then return {}
-  -- What a member is compared with is one too, and so are the branches of an `ite`.
-  let mut changed := true
-  while changed do
-    changed := false
-    for i in (List.range size).reverse do
-      let link := match g.nodes[i]! with
-        | ⟨.eq, [a, b]⟩ => if member[a]! != member[b]! then [a, b] else []
-        | ⟨.ite, [_, a, b]⟩ =>
-          if (member[i]! || member[a]! || member[b]!) && !(member[i]! && member[a]! && member[b]!)
-          then [i, a, b] else []
-        | _ => []
-      unless link.isEmpty do
-        member := link.foldl (·.set! · true) member
-        changed := true
-  for i in [0:size] do if g.isOpen i then member := member.set! i false
-  let mut users := Array.replicate size #[]
-  let mut equations := users
-  let mut branches := users
-  for i in [0:size] do
-    if g.isOpen i then continue
-    let n := g.nodes[i]!
-    if n.op.isFunction then
-      users := n.args.eraseDups.foldl (fun us a => us.modify a (·.push i)) users
-    match n with
-    | ⟨.eq, [a, b]⟩ =>
-      if member[a]! then equations := (equations.modify a (·.push i)).modify b (·.push i)
-    | ⟨.ite, [c, _, _]⟩ => if member[i]! then branches := branches.modify c (·.push i)
-    | _ => pure ()
-  let numbers := (Array.range size).filter fun i =>
-    member[i]! && sorts[i]! matches some .int | some (.word _)
-  return { enabled := true, member, users, equations, branches, numbers }
+def Equations.ofGraph (g : Graph) : Equations :=
+  if g.ground.all (!g.member[·]!) then {}
+  else {
+    enabled := true, member := g.member
+    users := g.uses.functions, equations := g.uses.equations, branches := g.uses.branches
+    numbers := g.ground.filter fun i =>
+      g.member[i]! && g.sorts[i]! matches some .int | some (.word _) }
 
 /-- How to undo a change. -/
 inductive Undo where
@@ -112,12 +78,14 @@ deriving Inhabited
 
 namespace Classes
 
-def ofSize (n : Nat) : Classes where
-  root := Array.range n
-  terms := (Array.range n).map (#[·])
-  edge := Array.replicate n none
-  known := Array.replicate n none
-  built := Array.replicate n none
+/-- One class for each node of a graph. -/
+def ofGraph (g : Graph) : Classes :=
+  let n := g.nodes.size
+  { root := Array.range n
+    terms := g.ground.foldl (fun terms i => terms.set! i #[i]) (Array.replicate n #[])
+    edge := Array.replicate n none
+    known := Array.replicate n none
+    built := Array.replicate n none }
 
 /-- Make a term the root of its tree in the forest. -/
 def reroot (c : Classes) (a : Nat) : Classes := Id.run do
@@ -277,6 +245,7 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
       if q.member[a]! then new := (a, b, .equation t) :: new
   if d.itv.isTrue || d.itv.isFalse then
     for i in q.branches[t]! do
+      if !q.member[i]! then continue
       if let ⟨.ite, [_, a, b]⟩ := g.nodes[i]! then
         new := (i, if d.itv.isTrue then a else b, .branch i) :: new
   if q.member[t]! then
@@ -308,19 +277,19 @@ def update (g : Graph) (q : Equations) (doms : Array Dom)
   let mut c := c
   if !c.started then
     c := { c with started := true }
-    for i in [0:g.nodes.size] do
-      if g.nodes[i]!.op matches .construct .. && !g.isOpen i then
+    for i in g.ground do
+      if g.nodes[i]!.op matches .construct .. then
         c := { c with built := c.built.set! i (some i) }
-    for i in [0:g.nodes.size] do
+    for i in g.ground do
       if let ⟨.eq, [a, b]⟩ := g.nodes[i]! then
         if a == b && q.member[a]! then c := { c with found := c.found.push (.equation i, i) }
-      if g.nodes[i]!.op.isFunction && !g.isOpen i then
+      if g.nodes[i]!.op.isFunction then
         let (other, c') := c.enter g i 0
         c := c'
         if other != i then c := c.merge g q doms 0 [(i, other, .congruence i other)]
-      if g.nodes[i]!.op matches .construct .. && !g.isOpen i then
+      if g.nodes[i]!.op matches .construct .. then
         c := c.merge g q doms 0 (fields g q i #[i])
-    for t in [0:g.nodes.size] do unless g.isOpen t do c := c.visit g q doms 0 t
+    for t in g.ground do c := c.visit g q doms 0 t
   let first := size - changed.size
   for k in [0:changed.size] do c := c.visit g q doms (first + k + 1) changed[k]!
   return { c with seen := size }

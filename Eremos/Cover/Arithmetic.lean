@@ -125,8 +125,7 @@ def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.ru
   let linears := g.linears
   let isNumber (t : Nat) : Bool := sorts.getD t none matches some .int | some (.word _)
   let mut a : Arithmetic := {}
-  for i in [0:p.nodes.size] do
-    if g.isOpen i then continue
+  for i in g.ground do
     let source (upper : Bool) : Source := .relation i upper
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
@@ -144,8 +143,7 @@ def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.ru
       for upper in [true, false] do a := a.addBound p sorts linears (source upper) none
     | _ => pure ()
   -- Domains bound the terms in these inequalities, and the arguments of products.
-  for i in [0:p.nodes.size] do
-    if g.isOpen i then continue
+  for i in g.ground do
     if let ⟨.mul, [b, c]⟩ := p.nodes[i]! then
       if linears[i]! == .term i then
         let (first, second) := (linears[b]!, linears[c]!)

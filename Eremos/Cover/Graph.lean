@@ -19,6 +19,52 @@ def _root_.Eremos.Op.isFunction : Op → Bool
   | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder => true
   | _ => false
 
+/-- Ground nodes that the search looks up by what they are, in order. -/
+structure Uses where
+  /-- The nodes that each node is an argument of. -/
+  all : Array (Array Nat) := #[]
+  /-- The functions among these. -/
+  functions : Array (Array Nat) := #[]
+  /-- The equations that a node is a side of. -/
+  equations : Array (Array Nat) := #[]
+  /-- The nodes `ite` that have a node as their condition. -/
+  branches : Array (Array Nat) := #[]
+  /-- The constants that are integers. -/
+  constants : Array Nat := #[]
+  /-- The bit-vectors, and the terms with arguments that are bit-vectors. -/
+  words : Array Nat := #[]
+  /-- The terms of datatypes. -/
+  datatypes : Array (Nat × Datatype) := #[]
+  /-- The equations between terms of datatypes. -/
+  structural : Array Nat := #[]
+  /-- The divisions by terms. -/
+  divisions : Array Nat := #[]
+  /-- Whether there are no products of terms. -/
+  linear : Bool := true
+deriving Inhabited
+
+/-- Take note of a ground node. `sorts` has the sort of every node up to it. -/
+def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (product : Bool) : Uses :=
+  let args := n.args.eraseDups
+  let use (a : Array (Array Nat)) (l : List Nat) := l.foldl (fun a t => a.modify t (·.push i)) a
+  let isWord (t : Nat) : Bool := sorts[t]! matches some (.word _)
+  let u := { u with
+    all := use u.all args
+    functions := if n.op.isFunction then use u.functions args else u.functions
+    words := if isWord i || args.any isWord then u.words.push i else u.words
+    datatypes := match sorts[i]! with
+      | some (.datatype d) => u.datatypes.push (i, d)
+      | _ => u.datatypes
+    linear := u.linear && !product }
+  match n with
+  | ⟨.const .., _⟩ => if sorts[i]! matches some .int then { u with constants := u.constants.push i } else u
+  | ⟨.quotient, _⟩ | ⟨.remainder, _⟩ => { u with divisions := u.divisions.push i }
+  | ⟨.eq, [a, _]⟩ =>
+    let u := { u with equations := use u.equations args }
+    if sorts[a]! matches some (.datatype _) then { u with structural := u.structural.push i } else u
+  | ⟨.ite, [c, _, _]⟩ => { u with branches := use u.branches [c] }
+  | _ => u
+
 /-- An instance, which is true if the quantifier is, or false if `witness`. -/
 structure Made where
   terms : List Nat
@@ -33,6 +79,18 @@ structure Graph where
   sums : Array Linear := #[]
   polynomials : Array Polynomial := #[]
   free : Array (List (Nat × Srt)) := #[]
+  /-- The nodes without variables, in order. In a large problem, most nodes have some, so
+  that whatever is done in every round only looks at these. -/
+  ground : Array Nat := #[]
+  uses : Uses := {}
+  /-- Whether the search has to know which terms are equal to a node: those of declared sorts
+  and datatypes, the arguments of functions, and what is compared with these. -/
+  member : Array Bool := #[]
+  /-- The nodes that are members if this one is: the other side of an equation, and the
+  branches of an `ite`. -/
+  linked : Array (List Nat) := #[]
+  /-- The greatest number that occurs. -/
+  greatest : Nat := 1
   /-- The first node with the same operator. -/
   head : Array Nat := #[]
   /-- How many instances led to a node, one after the other. -/
@@ -57,6 +115,27 @@ namespace Graph
 
 @[inline] def isOpen (g : Graph) (i : Nat) : Bool := !g.free[i]!.isEmpty
 
+/-- Make nodes members, with all that are linked to them. -/
+partial def addMembers : List Nat → Graph → Graph
+  | [], g => g
+  | i :: rest, g =>
+    if g.member[i]! then addMembers rest g
+    else addMembers (g.linked[i]! ++ rest) { g with member := g.member.set! i true }
+
+/-- Take note of what makes a new node or its arguments members. -/
+def enroll (g : Graph) (i : Nat) (n : Node) : Graph :=
+  let g := { g with member := g.member.push false, linked := g.linked.push [] }
+  let link (g : Graph) (all : List Nat) : Graph :=
+    let g := { g with linked := all.foldl (fun l a => l.modify a (all ++ ·)) g.linked }
+    if all.any (g.member[·]!) then g.addMembers all else g
+  let g := match n with
+    | ⟨.eq, [a, b]⟩ => link g [a, b]
+    | ⟨.ite, [_, a, b]⟩ => link g [i, a, b]
+    | _ => g
+  if n.op.isFunction then g.addMembers (i :: n.args)
+  else if g.sorts[i]! matches some (.declared _) | some (.datatype _) then g.addMembers [i]
+  else g
+
 def push (g : Graph) (n : Node) : Graph :=
   let i := g.nodes.size
   let linear := n.linear (fun a => g.linears.getD a (.term a)) i
@@ -69,12 +148,24 @@ def push (g : Graph) (n : Node) : Graph :=
   let products := match n.op, polynomial with
     | .mul, [(product, 1)] => g.products.insertIfNew product i
     | _, _ => g.products
-  { g with
+  let greatest := match n.op with
+    | .int k | .div k | .mod k => max g.greatest k.natAbs
+    | _ => g.greatest
+  let ground := if free.isEmpty then g.ground.push i else g.ground
+  let g := { g with
     nodes := g.nodes.push n, sorts := g.sorts.push srt, linears := g.linears.push linear
     sums := g.sums.push sum, polynomials := g.polynomials.push polynomial
-    free := g.free.push free, head := g.head.push head
+    free := g.free.push free, ground, greatest, head := g.head.push head
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
+  let g := g.enroll i n
+  -- Take this out of the graph, so that it is updated in place.
+  let u := g.uses
+  let g := { g with uses := {} }
+  let u := { u with
+    all := u.all.push #[], functions := u.functions.push #[]
+    equations := u.equations.push #[], branches := u.branches.push #[] }
+  { g with uses := if free.isEmpty then u.add g.sorts i n (n.op matches .mul && linear == .term i) else u }
 
 /-- The index of a node, which is added if it is not there. -/
 def add (n : Node) : GraphM Nat := modifyGet fun g =>

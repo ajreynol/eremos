@@ -442,21 +442,23 @@ def backtrack (target : Nat) : SearchM Unit := do
   if (← level) ≤ target then return
   let ctx ← read
   modify fun s => Id.run do
-    let mut s := s
     let start := s.levels[target]!
-    while s.trail.size > start do
-      let entry := s.trail.back!
+    -- Take the arrays out of the state, so that they are updated in place.
+    let mut (doms, trail, last) := (s.doms, s.trail, s.last)
+    let mut s := { s with doms := #[], trail := #[], last := #[] }
+    while trail.size > start do
+      let entry := trail.back!
       let t := entry.term
       if ctx.sorts.getD t none == some .bool then
-        s := { s with phase := s.phase.set! t ((s.doms.getD t .any).itv.isTrue) }
+        s := { s with phase := s.phase.set! t ((doms.getD t .any).itv.isTrue) }
         if !ctx.justify && t < ctx.added then s := { s with heap := s.heap.insert t }
-      s := { s with
-        trail := s.trail.pop
-        doms := s.doms.set! t entry.old
-        last := s.last.set! t entry.previous }
+      trail := trail.pop
+      doms := doms.set! t entry.old
+      last := last.set! t entry.previous
     while s.marks.back?.any (·.1 > start) do
       s := { s with relevant := s.relevant.set! s.marks.back!.2 false, marks := s.marks.pop }
     return { s with
+      doms, trail, last
       levels := s.levels.take target, bounds := s.bounds.backtrack start
       classes := s.classes.backtrack start }
 
@@ -807,12 +809,13 @@ def violated (ctx : Context) (s : Search) : Option Nat :=
       then some j else none
     | _ => none
 
-/-- A comparison to split on, because two numbers are equal in the solution of the simplex
+/-- A comparison to split on, because two integers are equal in the solution of the simplex
 that have to be different. -/
 def separate (ctx : Context) (s : Search) : Option Nat :=
   let undecided (t : Nat) : Bool := s.doms[t]!.point?.isNone
   ctx.comparisons.findSome? fun (i, j, k) =>
     if !s.doms[i]!.itv.isFalse || !undecided j || !undecided k then none
+    else if ctx.sorts[ctx.graph.nodes[i]!.args.headD 0]! != some .int then none
     else if ctx.justify && !s.relevant[i]! && !ctx.graph.shared.contains i then none
     else match ctx.graph.nodes[i]!.args with
       | [a, b] =>
@@ -918,10 +921,10 @@ def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
           if let some pair := (g.nodes[j]!.args.zip g.nodes[k]!.args).find? fun (a, b) => differ a b then
             found := pair :: found
   let mut first : Std.HashMap (Nat × List (Nat × Int × Nat)) Nat := {}
-  for i in [0:g.nodes.size] do
+  for i in g.ground do
     let n := g.nodes[i]!
     unless n.op matches .apply .. do continue
-    if g.isOpen i || ctx.justify && !s.relevant[i]! then continue
+    if ctx.justify && !s.relevant[i]! then continue
     let (args, codes') := (n.args.mapM (codeOf ctx s)).run codes
     codes := codes'
     let key := (g.head[i]!, args)
@@ -1170,35 +1173,19 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
 def Context.ofGraph (p : Problem) (g : Graph) (comparisons : Array (Nat × Nat × Nat))
     (grows : Bool) : Context :=
   let problem := { p with nodes := g.nodes }
-  let n := g.nodes.size
   let equations := Equations.ofGraph g
-  let datatypes := (Array.range n).filterMap fun i => match g.sorts[i]! with
-    | some (.datatype d) => if g.isOpen i then none else some (i, d)
-    | _ => none
-  let enumerations := datatypes.foldl (init := ({} : Std.HashMap Datatype Bool)) fun m (_, d) =>
+  let u := g.uses
+  let enumerations := u.datatypes.foldl (init := ({} : Std.HashMap Datatype Bool)) fun m (_, d) =>
     if m.contains d then m
     else m.insert d ((List.range d.size).all fun c => d.fields c == some [])
   { graph := g, problem, sorts := g.sorts, linears := g.linears, equations, comparisons
-    structural := if datatypes.isEmpty then #[] else (Array.range n).filter fun i =>
-      !g.isOpen i && g.nodes[i]!.op == .eq &&
-        (g.sorts[g.nodes[i]!.args.headD 0]! matches some (.datatype _))
-    enumerated := datatypes.filterMap fun (i, d) => if enumerations.getD d false then some i else none
-    divisions := (Array.range n).filter fun i =>
-      !g.isOpen i && (g.nodes[i]!.op == .quotient || g.nodes[i]!.op == .remainder)
-    words := (Array.range n).filter fun i =>
-      !g.isOpen i && (i :: g.nodes[i]!.args).any fun t => g.sorts[t]! matches some (.word _)
+    structural := u.structural, divisions := u.divisions, words := u.words, users := u.all
+    numbers := u.constants, linear := u.linear
+    enumerated := u.datatypes.filterMap fun (i, d) =>
+      if enumerations.getD d false then some i else none
     added := p.nodes.size
     arithmetic := Arithmetic.ofGraph g problem equations.numbers
-    linear := n.all fun i _ => g.isOpen i || !(g.nodes[i]!.op == .mul && g.linears[i]! == .term i)
-    users := Nat.fold n (init := Array.replicate n #[]) fun i _ users =>
-      if g.isOpen i then users
-      else g.nodes[i]!.args.eraseDups.foldl (fun users a => users.modify a (·.push i)) users
-    numbers := (Array.range n).filter fun t =>
-      g.nodes[t]!.op matches .const _ _ && g.sorts[t]! == some .int
-    greatest := 2 ^ 64 * g.nodes.foldl (init := 1) fun n node =>
-      match node.op with
-      | .int k | .div k | .mod k => max n k.natAbs
-      | _ => n
+    greatest := 2 ^ 64 * g.greatest
     justify := g.nodes.any (·.op matches .forall ..)
     grows := grows && (equations.enabled || g.nodes.any (·.op matches .forall ..)) }
 
@@ -1219,11 +1206,11 @@ def Search.enlarge (s : Search) (ctx : Context) (start : Nat) : Search :=
     watches := grow s.watches #[]
     -- Every node is looked at once.
     terms := new, nodes := new.filter (!g.isOpen ·)
-    waiting := (Array.range n).map fun i => g.isOpen i || start ≤ i
+    waiting := g.ground.foldl (init := Array.replicate n true) fun w i => if i < start then w.set! i false else w
     changes := Array.replicate n 0, changed := #[]
     heap := splits.foldr (fun t h => h.insert t) heap
     phase := grow s.phase false
-    classes := if ctx.equations.enabled then .ofSize n else {}
+    classes := if ctx.equations.enabled then .ofGraph g else {}
     relevant := Array.replicate n false, marks := #[]
     bounds := (ctx.arithmetic.bounds.size + ctx.arithmetic.bounded.size).fold
       (init := .ofArithmetic ctx.arithmetic) fun k _ b => b.visit ctx.arithmetic doms k 0 }

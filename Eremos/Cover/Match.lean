@@ -22,8 +22,9 @@ structure View where
   /-- The terms that matter in the cell, by their operators. -/
   terms : Std.HashMap Nat (Array Nat) := {}
   relevant : Array Bool
-  /-- One relevant term of each class, by sorts, those of early instances first. -/
-  ofSort : Std.HashMap Srt (Array Nat) := {}
+  /-- One relevant term of each class, by sorts, those of early instances first. Few
+  quantifiers need this. -/
+  ofSort : Thunk (Std.HashMap Srt (Array Nat)) := .pure {}
   /-- Classes that cannot be equal. -/
   distinct : Std.HashSet (Nat × Nat) := {}
 
@@ -46,17 +47,21 @@ def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (relevant : Ar
       seen := seen.insert key
     unless n.args.isEmpty do
       terms := terms.alter graph.head[t]! fun ts => some ((ts.getD #[]).push t)
-  let mut ofSort := v.ofSort
-  let mut classes : Std.HashSet Nat := {}
-  let early := marked.toList.mergeSort fun a b =>
-    graph.generation[a]! < graph.generation[b]! || graph.generation[a]! == graph.generation[b]! && a ≤ b
-  for t in early do
-    if classes.contains (v.root t) then continue
-    let some s := graph.sorts[t]! | continue
-    if s == .bool then continue
-    classes := classes.insert (v.root t)
-    ofSort := ofSort.alter s fun ts => some ((ts.getD #[]).push t)
-  for i in [0:graph.nodes.size] do
+  let ofSort := Thunk.mk fun _ => Id.run do
+    let mut ofSort := {}
+    let mut seen : Std.HashSet Nat := {}
+    let early := marked.toList.mergeSort fun a b =>
+      graph.generation[a]! < graph.generation[b]! ||
+        graph.generation[a]! == graph.generation[b]! && a ≤ b
+    for t in early do
+      let root := classes.root.getD t t
+      if seen.contains root then continue
+      let some s := graph.sorts[t]! | continue
+      if s == .bool then continue
+      seen := seen.insert root
+      ofSort := ofSort.alter s fun ts => some ((ts.getD #[]).push t)
+    return ofSort
+  for i in graph.ground do
     if let ⟨.eq, [a, b]⟩ := graph.nodes[i]! then
       if doms[i]!.itv.isFalse then distinct := distinct.insert (v.root a, v.root b)
   return { v with terms, distinct, ofSort }
@@ -135,7 +140,7 @@ def complete (v : View) (vars : List (Nat × Srt)) (occurs : Nat × Srt → Bool
   let mut all := [found]
   for (x, k) in vars.zipIdx do
     if found.getD k 0 != 0 then continue
-    let terms := v.ofSort.getD x.2 #[]
+    let terms := v.ofSort.get.getD x.2 #[]
     let terms := if occurs x then terms.take maxTried else terms.take 1
     modify (· + all.length * terms.size)
     all := all.flatMap fun f =>
