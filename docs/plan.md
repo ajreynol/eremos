@@ -433,7 +433,3 @@ look at the totals for those.
   the solver nor its checkers should build it at run time.
 - **Compiled code can differ from the definition a theorem is about.**
   `@[implemented_by]` and `@[extern]` cause this, so the audit rejects them.
-
-## Open decisions
-
-- **The licence.** None is set. Logos and Telos use BSD 3-clause.

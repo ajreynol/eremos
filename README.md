@@ -113,6 +113,10 @@ code that the compiler would replace.
 goes to work things out alone. The solver starts away from the established ones,
 and its answers are meant to stand without a second tool to vouch for them.
 
+## Licence
+
+Eremos is distributed under the [BSD 3-clause license](COPYING), as are Logos and Telos.
+
 ## How this repository is maintained
 
 **AI agents write the code, the proofs and the documentation, and a person
