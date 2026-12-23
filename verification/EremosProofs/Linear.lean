@@ -204,6 +204,14 @@ theorem spec_wordLt {us : List SmtValue} {r : SmtValue} (h : Op.Spec .wordLt us 
       r = .Boolean (decide (x < y)) := by
   cases h with | wordLt hx hy => exact ⟨_, _, _, hx, hy, rfl, rfl⟩
 
+theorem spec_xor {w : Nat} {us : List SmtValue} {r : SmtValue}
+    (h : Op.Spec (.wordBinary .xor w) us r) :
+    ∃ x y, x < 2 ^ w ∧ y < 2 ^ w ∧ x ^^^ y < 2 ^ w ∧ us = [wordValue w x, wordValue w y] ∧
+      r = wordValue w (x ^^^ y) := by
+  cases h with | @wordBinary _ _ x y hx hy =>
+  have h := Nat.xor_lt_two_pow hx hy
+  exact ⟨x, y, hx, hy, h, rfl, congrArg _ (Nat.mod_eq_of_lt h)⟩
+
 theorem spec_div {k : Int} {us : List SmtValue} {w : SmtValue} (h : Op.Spec (.div k) us w) :
     ∃ x : Int, k ≠ 0 ∧ us = [.Numeral x] ∧ w = .Numeral (x / k) := by
   cases h with | div hk => exact ⟨_, hk, rfl, rfl⟩

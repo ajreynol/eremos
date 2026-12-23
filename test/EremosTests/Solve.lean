@@ -277,7 +277,8 @@ def coversOf (p : Problem) (index : Index) (a : Axiom) : List Cover := a.covers 
 -- An added comparison for each order of two bit-vectors.
 #guard axiomsFor [u, v, ⟨.eq, [0, 1]⟩] ==
   [[(2, .bool true), (3, .bool true), (4, .bool true)],
-    [(3, .bool false), (2, .bool false)], [(4, .bool false), (2, .bool false)]]
+    [(3, .bool false), (2, .bool false)], [(4, .bool false), (2, .bool false)],
+   [(2, .bool true), (5, .num (.atLeast 1))], [(2, .bool false), (5, .num (.point 0))]]
 -- The remainder equals the added term 5, which is x + -3 * (x div 3).
 #guard axiomsFor [x, ⟨.mod 3, [0]⟩] == [[(6, .bool true)]]
 -- x * (y + 1) is x * y + x, which are the added terms.
@@ -404,5 +405,30 @@ def unfolded (first second : Nat) : Problem := { nodes := #[⟨.const "a" (.data
 #guard isUnsat [u, ⟨.word 64 4, []⟩, ⟨.wordBinary .add 64, [0, 1]⟩, ⟨.wordUnary .neg 64, [0]⟩,
   ⟨.wordBinary .add 64, [2, 3]⟩, ⟨.eq, [4, 1]⟩, ⟨.not, [5]⟩] [6]
 #guard isSat [u, ⟨.word 64 4, []⟩, ⟨.wordBinary .add 64, [0, 1]⟩, ⟨.wordLt, [2, 0]⟩] [3]
+
+/-! ## Bit-vectors that are equal bit by bit -/
+
+-- u & (2 ^ 31 - 1) ≠ u mod 2 ^ 31
+#guard isUnsat [u, word (2 ^ 31 - 1), word (2 ^ 31), ⟨.wordBinary .and 64, [0, 1]⟩,
+  ⟨.wordBinary .urem 64, [0, 2]⟩, ⟨.eq, [3, 4]⟩, ⟨.not, [5]⟩] [6]
+#guard isSat [u, word (2 ^ 31 - 1), word (2 ^ 32), ⟨.wordBinary .and 64, [0, 1]⟩,
+  ⟨.wordBinary .urem 64, [0, 2]⟩, ⟨.eq, [3, 4]⟩, ⟨.not, [5]⟩] [6]
+-- u & 255 = 0 and u & ~255 ≠ u
+#guard isUnsat [u, word 255, ⟨.wordBinary .and 64, [0, 1]⟩, word 0, ⟨.eq, [2, 3]⟩,
+  ⟨.wordUnary .not 64, [1]⟩, ⟨.wordBinary .and 64, [0, 5]⟩, ⟨.eq, [6, 0]⟩, ⟨.not, [7]⟩] [4, 8]
+
+/-- `u << k`, `u * n` and `u xor v`, with equations between them. -/
+def shifted (k n : Nat) : Problem := { nodes := #[u, v, word k, word n,
+  ⟨.wordBinary .shl 64, [0, 2]⟩, ⟨.wordBinary .mul 64, [0, 3]⟩, ⟨.eq, [4, 5]⟩,
+  ⟨.wordBinary .xor 64, [0, 1]⟩, ⟨.eq, [0, 1]⟩, ⟨.eq, [1, 0]⟩] }
+
+-- Sums that are the same modulo `2 ^ 64`.
+#guard coversOf (shifted 24 (2 ^ 24)) {} (.node 6) == [[(6, .bool true)]]
+#guard coversOf (shifted 24 (2 ^ 25)) {} (.node 6) == []
+-- The difference has to be there, with the arguments in the same order.
+#guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 7)]) (.node 8) ==
+  [[(8, .bool true), (7, .num (.atLeast 1))], [(8, .bool false), (7, .num (.point 0))]]
+#guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 7)]) (.node 9) == []
+#guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 6)]) (.node 8) == []
 
 end EremosTests.Solve

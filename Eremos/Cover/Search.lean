@@ -69,6 +69,8 @@ structure Context where
   enumerated : Array Nat
   /-- The divisions by terms. -/
   divisions : Array Nat
+  /-- The bit-vectors, and the terms with arguments that are bit-vectors. -/
+  words : Array Nat
   /-- Whether there are no products of terms. -/
   linear : Bool
   /-- Whether to split only on terms that decide whether an assertion holds. In a problem
@@ -660,6 +662,12 @@ def suggestion (a : Arithmetic) (s : Search) (t : Nat) : Rat :=
   | some v => s.bounds.simplex.value.getD v 0
   | none => 0
 
+/-- A number for a bit-vector that is in its domain, and close to `start` if possible. -/
+def wordFrom (w : Nat) (d : Dom) (start : Int) : BitVec w :=
+  let lo := (d.itv.lo.getD 0).toNat
+  let v := (d.bits.leastFrom w (max lo start.toNat)).filter fun (n : Nat) => d.has n
+  .ofNat w ((v <|> d.bits.leastFrom w lo).getD 0)
+
 /-- A model whose constants have values from the cell: those closest to what the simplex
 suggests if `suggest`, and else those closest to `0`. Constants of a sort that the
 search does not know keep their default. -/
@@ -669,11 +677,7 @@ def candidate (p : Problem) (a : Arithmetic) (s : Search) (suggest : Bool) : Mod
     match p.nodes[i].op with
     | .const x .bool => m.set x (.bool (s.doms.getD i .any).itv.isTrue)
     | .const x .int => m.set x (.int (closest (start i) (s.doms.getD i .any).itv))
-    | .const x (.word w) =>
-      let d := s.doms.getD i .any
-      let lo := (d.itv.lo.getD 0).toNat
-      let v := (d.bits.leastFrom w (max lo (start i).toNat)).filter fun (n : Nat) => d.has n
-      m.set x (.word w (.ofNat w ((v <|> d.bits.leastFrom w lo).getD 0)))
+    | .const x (.word w) => m.set x (.word w (wordFrom w (s.doms.getD i .any) (start i)))
     | _ => m
 
 /-- The value of an expression in the solution of the simplex, if it has one. -/
@@ -932,18 +936,17 @@ def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
         found := pair :: found
   return found.reverse
 
-/-- A term and a domain to split on. The candidate gives the constants values from the
-cell, but some term then gets one that is not in its domain. The split is about an argument
-of the first such term, and if that is a bit-vector, about the bit that matters most. -/
-def mismatch (ctx : Context) (s : Search) : Option (Nat × Dom) := do
-  let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
-  let number (i : Nat) : Int := match values[i]! with
-    | some (.bool b) => if b then 1 else 0
-    | some (.int n) => n
-    | some (.word _ x) => x.toNat
-    | none => 0
-  let i ← (List.range ctx.problem.nodes.size).find? fun i =>
-    values[i]!.isSome && !(s.doms.getD i .any).has (number i)
+/-- The number that a value stands for. -/
+def numberOf : Option Val → Int
+  | some (.bool b) => if b then 1 else 0
+  | some (.int n) => n
+  | some (.word _ x) => x.toNat
+  | none => 0
+
+/-- A term and a domain to split on, because node `i` has a value that is not in its domain.
+The split is about an argument, and if that is a bit-vector, about the bit that matters
+most. -/
+def splitFor (ctx : Context) (s : Search) (number : Nat → Int) (i : Nat) : Option (Nat × Dom) := do
   let n := ctx.problem.nodes[i]!
   let d := s.doms.getD i .any
   let unknown (t : Nat) : Nat := match ctx.sorts.getD t none with
@@ -974,6 +977,17 @@ def mismatch (ctx : Context) (s : Search) : Option (Nat × Dom) := do
       if best.all (p.1 < ·.1) then some p else best
     guard (k ≤ Bits.lowestOne wrong)
     return fix t (2 ^ k) (current t (2 ^ k))
+  -- A bit in which two bit-vectors differ that have to, or else its value.
+  let difference (a b : Nat) : Option (Nat × Dom) := do
+    let some (.word w) := ctx.sorts.getD a none | none
+    let z ← ctx.graph.index[(⟨.wordBinary .xor w, [a, b]⟩ : Node)]?
+    let ones := (s.doms.getD z .any).bits.ones
+    if ones = 0 then
+      guard (unknown z != 0)
+      return fix z (2 ^ (unknown z).log2) true
+    let bit := 2 ^ ones.log2
+    let t ← [a, b].find? (unknown · &&& bit != 0)
+    return fix t bit (current t bit)
   let split : Option (Nat × Dom) := match n.op, n.args with
   | .wordBinary .add _, _ | .wordBinary .mul _, _ => lowest <|> value
   | .wordBinary .and _, [a, b] | .wordBinary .or _, [a, b] | .wordBinary .xor _, [a, b] =>
@@ -982,10 +996,38 @@ def mismatch (ctx : Context) (s : Search) : Option (Nat × Dom) := do
     else if wrong != 0 && unknown b &&& bit != 0 then some (fix b bit (current b bit)) else value
   | .wordLt, [a, b] => highest (if d.itv.isTrue then b else a) true <|> highest a false <|>
       highest b false <|> value
-  | .eq, [a, b] => highest a d.itv.isFalse <|> highest b d.itv.isFalse <|> value
+  | .eq, [a, b] => (if d.itv.isFalse then difference a b else none) <|> highest a d.itv.isFalse <|> highest b d.itv.isFalse <|> value
   | .ite, _ => value
   | _, _ => n.args.findSome? (highest · false) <|> value
   split
+
+/-- A split for the first term that the candidate gives a value outside of its domain. -/
+def mismatch (ctx : Context) (s : Search) : Option (Nat × Dom) := do
+  let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
+  let number (i : Nat) : Int := numberOf values[i]!
+  let i ← (List.range ctx.problem.nodes.size).find? fun i =>
+    values[i]!.isSome && !(s.doms.getD i .any).has (number i)
+  splitFor ctx s number i
+
+/-- The same for the operators on bit-vectors alone. Every other bit-vector gets a value from
+its domain, so this also applies when functions or quantifiers rule out a model. -/
+def mismatchedWord (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run do
+  let mut values : Std.HashMap Nat Val := {}
+  for i in ctx.words do
+    let n := ctx.graph.nodes[i]!
+    let d := s.doms[i]!
+    let current := values
+    let value (t : Nat) : Option Val :=
+      if ctx.graph.sorts[t]! == some .bool then s.doms[t]!.point?.map (.bool <| · != 0) else current[t]?
+    let computed := if n.op matches .const .. then none else n.args.mapM value >>= n.op.eval {}
+    if let some v := computed then
+      if (!ctx.justify || s.relevant[i]!) && !d.has (numberOf v) then
+        let number (t : Nat) : Int := numberOf (if t == i then some v else value t)
+        if let some split := splitFor ctx s number i then return some split
+    if let some (.word w) := ctx.graph.sorts[i]! then
+      values := values.insert i
+        (computed.getD (.word w (wordFrom w d (suggestion ctx.arithmetic s i).floor)))
+  return none
 
 /-- Restarts come after 100 times these numbers of conflicts. -/
 partial def luby (i : Nat) : Nat :=
@@ -1053,6 +1095,10 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
           return ← loop limit restarts nextRestart
       if let some t := separate ctx s then
         guess t (.bool s.phase[t]!)
+        return ← loop limit restarts nextRestart
+      if let some (t, d) := mismatchedWord ctx s then
+        modify fun s => { s with work := s.work + ctx.words.size }
+        guess t d
         return ← loop limit restarts nextRestart
       let (split, unfolds) := incomplete ctx s
       if let some (t, d) := split then
@@ -1138,6 +1184,8 @@ def Context.ofGraph (p : Problem) (g : Graph) (comparisons : Array (Nat × Nat �
     enumerated := datatypes.filterMap fun (i, d) => if enumerations.getD d false then some i else none
     divisions := (Array.range n).filter fun i =>
       !g.isOpen i && (g.nodes[i]!.op == .quotient || g.nodes[i]!.op == .remainder)
+    words := (Array.range n).filter fun i =>
+      !g.isOpen i && (i :: g.nodes[i]!.args).any fun t => g.sorts[t]! matches some (.word _)
     added := p.nodes.size
     arithmetic := Arithmetic.ofGraph g problem equations.numbers
     linear := n.all fun i _ => g.isOpen i || !(g.nodes[i]!.op == .mul && g.linears[i]! == .term i)

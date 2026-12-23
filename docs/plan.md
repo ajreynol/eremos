@@ -15,7 +15,6 @@ unrelated engines.
 - [Milestones](#milestones)
 - [Measuring success](#measuring-success)
 - [Known hazards](#known-hazards)
-- [Open decisions](#open-decisions)
 
 ## Decisions
 
@@ -398,15 +397,22 @@ up to the model, as in Logos. Covers say that `a = b * q + r` with `0 ≤ r < |b
 of `b = 0`, and the search splits on the sign of a divisor that matters. In an instance
 whose divisor is a literal, they equal the operators for literals, which are linear.
 
-**The sample of the target.** In 5 seconds, Eremos refutes 63 of the 96 files, and cvc5 82.
+**Bit-vectors that are equal bit by bit.** For each equation `a = b` of bit-vectors, the
+search has the term `a xor b`, which is `0` exactly if the equation holds. "`a` and `b` differ
+in bit `k`" is then a fact about the domain of one term. Refuting it for one bit after another
+takes about two conflicts for each. Without this, a cover had to fix every bit of both sides.
+`a & (2^31 - 1) = a urem 2^31` at width 64 takes 0.01 seconds, and did not end in 20 before.
+The bit-vectors of a cell are settled before the search asks for instances, since a
+quantifier can always produce more.
+
+**The sample of the target.** In 5 seconds, Eremos refutes 69 of the 96 files, and cvc5 82.
 Eremos refutes none that cvc5 does not.
 
 **Still to do:**
 
-1. **Bit-vectors that are equal bit by bit.** Covers do not refute
-   `a & (2^31 - 1) ≠ a urem 2^31` at width 64 in 20 seconds, with no quantifier around it. Four
-   of the 19 files that only cvc5 refutes need this or something similar.
-2. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
+1. **Faster matching.** Most of the time goes into matching all patterns again in each cell.
+2. **Nonlinear division.** Two small files need facts such as `(a div b) * b = a` if `b`
+   divides `a`.
 3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 4. **Models with datatypes,** which `sat` needs.
 

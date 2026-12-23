@@ -180,7 +180,10 @@ def addTerms (start : Nat) : GraphM Unit := do
     | ⟨.eq, [a, b]⟩ =>
       match g.sorts[a]! with
       | some .int => let _ ← add ⟨.le, [a, b]⟩; let _ ← add ⟨.le, [b, a]⟩
-      | some (.word _) => let _ ← add ⟨.wordLt, [a, b]⟩; let _ ← add ⟨.wordLt, [b, a]⟩
+      | some (.word w) =>
+        let _ ← add ⟨.wordLt, [a, b]⟩
+        let _ ← add ⟨.wordLt, [b, a]⟩
+        let _ ← add ⟨.wordBinary .xor w, [a, b]⟩
       | _ => pure ()
     | ⟨.mod k, [a]⟩ => let _ ← addMod k a
     | ⟨.quotient, [a, b]⟩ | ⟨.remainder, [a, b]⟩ => addDivision a b

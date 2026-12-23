@@ -11,7 +11,10 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
 
 * `a = b`, `a ≤ b` or `b ≤ a` is false. If `a = b`, then both hold. So a search that
   splits on comparisons also covers `a ≠ b`.
+* Two bit-vectors are equal if `a xor b` is `0`. So a search that splits on a bit of that
+  covers `a ≠ b` bit by bit.
 * `a mod k` is `a - k * (a div k)`.
+* Two bit-vectors are equal if they are the same sum modulo `2 ^ w`.
 * Two integers are equal if they are the same polynomial. This is how a product is
   expressed by products of single terms in a fixed order.
 * A sum or a product with a constant of bit-vectors is a sum of integers modulo `2 ^ w`.
@@ -73,6 +76,17 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
       [[(i, .bool true), (j, .bool true), (k, .bool true)],
         [(j, .bool false), (i, .bool false)], [(k, .bool false), (i, .bool false)]]
     | _, _ => []) ++
+    (match t.sorts.getD a none with
+    | some (.word w) => match find ⟨.wordBinary .xor w, [a, b]⟩ with
+      | some j => [[(i, .bool true), (j, .num (.atLeast 1))], [(i, .bool false), (j, .num (.point 0))]]
+      | none => []
+    | _ => []) ++
+    (match t.sorts.getD a none with
+    | some (.word w) =>
+      if ((t.sums.getD a (.term a)).sub (t.sums.getD b (.term b))).wrap w = {} then
+        [[(i, .bool true)]]
+      else []
+    | _ => []) ++
     (match p.nodes[a]?, p.nodes[b]? with
     | some ⟨.wordToInt, [x]⟩, some ⟨.mod m, [s]⟩ =>
       match t.sorts.getD x none with

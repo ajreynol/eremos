@@ -81,6 +81,48 @@ theorem wordToInt_eq_mod {a b x s w : Nat} (ha : p.nodes[a]? = some ⟨.wordToIn
   rw [ha, hb, SmtValue.Numeral.injEq, hsum.eq]
   exact (Int.emod_eq_of_lt (by omega) (by exact_mod_cast hn)).symm
 
+/-- Bit-vectors are equal if they have the same bits. -/
+theorem difference_sound {index : Index} {i j a b w : Nat}
+    (hi : Op.Spec .eq [p.den M a, p.den M b] (p.den M i))
+    (hj : find p index ⟨.wordBinary .xor w, [a, b]⟩ = some j) :
+    ∀ c ∈ ([[(i, .bool true), (j, .num (.atLeast 1))],
+      [(i, .bool false), (j, .num (.point 0))]] : List Cover), Holds c (p.den M) := by
+  obtain ⟨u, v, e, huv, hi, hiff⟩ := spec_eq hi
+  obtain ⟨x, y, _, _, hlt, hxy, hj⟩ := spec_xor (spec_find hp hM hj)
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at huv hxy
+  rw [← huv.1, ← huv.2, hxy.1, hxy.2] at hiff
+  have hiff : e = true ↔ x ^^^ y = 0 :=
+    hiff.trans ⟨fun h => by rw [(wordValue_inj h).2, Nat.xor_self],
+      fun h => by
+        rw [← Nat.xor_zero x, ← Nat.xor_self y, ← Nat.xor_assoc, h, Nat.zero_xor]⟩
+  have hj' := (congrArg num? hj).trans (num?_wordValue hlt)
+  simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+    exists_eq_or_imp, exists_eq_left, hi, Dom.mem_bool]
+  by_cases h : x ^^^ y = 0
+  · exact ⟨.inl (hiff.2 h), .inr (Dom.mem_num_of hj' (by simp [h, Itv.mem_point]))⟩
+  · refine ⟨.inr (Dom.mem_num_of hj' (Itv.mem_atLeast.2 (by omega))), .inl ?_⟩
+    exact Bool.eq_false_iff.2 fun he => h (hiff.1 he)
+
+/-- Bit-vectors that are the same sum modulo `2 ^ w` are equal. -/
+theorem eq_of_sums {a b w : Nat} (ha : p.sortOf a = some (.word w))
+    (hs : __smtx_typeof_value (p.den M a) = __smtx_typeof_value (p.den M b))
+    (h : (((p.sums p.linears).getD a (.term a)).sub ((p.sums p.linears).getD b (.term b))).wrap w
+      = {}) : p.den M a = p.den M b := by
+  have hall := fun i hi => p.spec hp hM (i := i) hi
+  have ht := Problem.typeof_den hM ha
+  obtain ⟨x, hx, hax⟩ := eq_wordValue_of_typeof ht
+  obtain ⟨y, hy, hby⟩ := eq_wordValue_of_typeof (hs.symm.trans ht)
+  have key := Linear.eval_wrap (f := numOf (p.den M)) w
+    (((p.sums p.linears).getD a (.term a)).sub ((p.sums p.linears).getD b (.term b)))
+  rw [h, Linear.eval_sub, Linear.eval_const] at key
+  have hab := ((sums_sound hall a w x hax hx).symm.trans
+    (Int.modEq_iff_dvd.2 (by simpa using (Int.modEq_zero_iff_dvd.1 key.symm).neg_right))).trans
+      (sums_sound hall b w y hby hy)
+  rw [hax, hby, show x = y from by
+    have := hab.eq
+    rwa [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hx),
+      Int.emod_eq_of_lt (by omega) (by exact_mod_cast hy), Int.natCast_inj] at this]
+
 /-- Integers with the same polynomial are equal. -/
 theorem eq_of_polynomial {a b : Nat} (ha : p.sortOf a = some .int) (hb : p.sortOf b = some .int)
     (h : p.polynomials.getD a (.term a) = p.polynomials.getD b (.term b)) :
@@ -180,7 +222,7 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
   split
   · next a b =>
     simp only [List.forall_mem_append]
-    refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+    refine ⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
     all_goals split
     · next j k hj hk =>
       obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
@@ -215,6 +257,20 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         exists_eq_or_imp, exists_eq_left, hbool he, hbool hj, hbool hk, decide_eq_true_eq,
         decide_eq_false_iff_not]
       rcases lt_trichotomy x y with h | h | h <;> cases e <;> simp_all [not_lt_of_gt]
+    · simp
+    · split
+      · next hj => exact difference_sound hp hM hspec hj
+      · simp
+    · simp
+    · next w hw =>
+      split
+      · next h =>
+        obtain ⟨u, v, e, hargs, he, hiff⟩ := spec_eq hspec
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+          hbool he, hiff, ← hargs.1, ← hargs.2]
+        exact eq_of_sums hp hM hw (spec_eq_typeof hspec) h
+      · simp
     · simp
     · next x m s ha hb =>
       split
