@@ -4,3 +4,6 @@
 # Untracked working space
 scratch/
 *.local.md
+
+# Python caches
+__pycache__/
