@@ -129,7 +129,7 @@ def satisfiable : Problem :=
 -- Inequalities about a product x * y with 2 ≤ x and y ≤ 3: (x - 2) * (y - 3) ≤ 0.
 def product : Problem := { nodes := #[x, y, ⟨.mul, [0, 1]⟩] }
 def ofProduct (s : Source) : Option Linear :=
-  inequality product product.linears (#[.num (.atLeast 2), .num (.atMost 3)].getD · .any) s
+  inequality product product.sorts product.linears (#[.num (.atLeast 2), .num (.atMost 3)].getD · .any) s
 #guard ofProduct (.corner 2 2 3 false true) == some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
 -- A weaker bound will do, but not a stronger one, nor one on the other side.
 #guard ofProduct (.corner 2 1 4 false true) == some ⟨-4, [(0, 4), (1, 1), (2, -1)]⟩
@@ -138,12 +138,12 @@ def ofProduct (s : Source) : Option Linear :=
 #guard ofProduct (.corner 2 2 3 true true) == none
 #guard ofProduct (.corner 1 2 3 false true) == none
 -- The square of x is at least 5 * x - 6. A product of different terms is not a square.
-#guard inequality ⟨#[x, ⟨.mul, [0, 0]⟩], #[]⟩ #[.term 0, .term 1] (fun _ => .any) (.square 1 2) ==
+#guard inequality ⟨#[x, ⟨.mul, [0, 0]⟩], #[]⟩ #[] #[.term 0, .term 1] (fun _ => .any) (.square 1 2) ==
   some ⟨6, [(0, -5), (1, 1)]⟩
 #guard ofProduct (.square 2 2) == none
 -- A multiple needs an argument with one value.
 #guard ofProduct (.multiple 2 2 true true) == none
-#guard inequality product product.linears (#[.any, .num (.point 5)].getD · .any)
+#guard inequality product product.sorts product.linears (#[.any, .num (.point 5)].getD · .any)
   (.multiple 2 5 false false) == some ⟨0, [(0, -5), (2, 1)]⟩
 -- A cover that does hold can be learned, but refutes nothing.
 #guard !check satisfiable #[] #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
@@ -175,6 +175,52 @@ def squares (last : List Nat) : List Node := [x, y, int (-1), ⟨.mul, [2, 1]⟩
 -- With y < 0 instead it holds, for x = 0.
 #guard !isCovered [x, y, int 0, int 1, ⟨.eq, [0, 2]⟩, ⟨.eq, [0, 3]⟩, ⟨.or, [4, 5]⟩, ⟨.le, [2, 1]⟩,
   ⟨.not, [7]⟩, ⟨.mul, [0, 1]⟩, ⟨.le, [9, 1]⟩, ⟨.not, [10]⟩] [6, 8, 11]
+
+/-! ## Functions -/
+
+def a : Node := ⟨.const "a" (.declared 0), []⟩
+def b : Node := ⟨.const "b" (.declared 0), []⟩
+/-- A function from the declared sort to integers. -/
+def f (t : Nat) : Node := ⟨.apply "f" [.declared 0] .int, [t]⟩
+/-- A function from the declared sort to itself. -/
+def g (t : Nat) : Node := ⟨.apply "g" [.declared 0] (.declared 0), [t]⟩
+
+-- a = b ∧ f a + 1 ≤ f b
+#guard isCovered [a, b, f 0, f 1, ⟨.eq, [0, 1]⟩, int 1, ⟨.add, [2, 5]⟩, ⟨.le, [6, 3]⟩] [4, 7]
+-- Without a = b it can hold.
+#guard !isCovered [a, b, f 0, f 1, ⟨.eq, [0, 1]⟩, int 1, ⟨.add, [2, 5]⟩, ⟨.le, [6, 3]⟩] [7]
+-- g (g (g a)) = a ∧ g (g (g (g (g a)))) = a ∧ g a ≠ a
+def cycle (last : Nat) : List Node :=
+  [a, g 0, g 1, g 2, g 3, g 4, ⟨.eq, [3, 0]⟩, ⟨.eq, [last, 0]⟩, ⟨.eq, [1, 0]⟩, ⟨.not, [8]⟩]
+#guard isCovered (cycle 5) [6, 7, 9]
+#guard !isCovered (cycle 3) [6, 7, 9]
+-- a ≠ a
+#guard isCovered [a, ⟨.eq, [0, 0]⟩, ⟨.not, [1]⟩] [2]
+
+-- What links say. Here 2 is `f a`, 3 is `f b`, 4 is `a = b`, and 5 and 6 are Booleans with
+-- the value of 4.
+def linked : Problem := { nodes := #[a, b, f 0, f 1, ⟨.eq, [0, 1]⟩, p,
+  ⟨.const "q" .bool, []⟩, ⟨.ite, [5, 0, 1]⟩] }
+def follows (links : List Link) (goal : Goal) (equal : Dom := .bool true) : Bool :=
+  let get (i : Nat) : Dom := if 4 ≤ i ∧ i ≤ 6 then equal else .any
+  !(goal.implied linked get (Eremos.links linked linked.sorts get links)).isEmpty
+#guard follows [.equation 4, .congruence 2 3] (.same 2 3)
+#guard follows [.equation 4] (.equation 4)
+#guard follows [.branch 7] (.same 7 0)
+#guard follows [.branch 7] (.same 7 1) (.bool false)
+#guard follows [.value 5 6] (.same 5 6)
+-- The equation is needed, and it has to be true.
+#guard !follows [.congruence 2 3] (.same 2 3)
+#guard !follows [.congruence 2 3, .equation 4] (.same 2 3)
+#guard !follows [.equation 4, .congruence 2 3] (.same 2 3) (.bool false)
+#guard !follows [.equation 4, .congruence 2 3] (.same 2 3) .any
+#guard !follows [.branch 7] (.same 7 1)
+#guard !follows [.equation 2] (.same 0 1)
+-- Values of different sorts differ, and so do terms without a single value.
+#guard !follows [.value 5 2] (.same 5 2)
+#guard !follows [.value 5 6] (.same 5 6) .any
+-- Applications of different functions are not congruent.
+#guard !follows [.equation 4, .congruence 2 0] (.same 2 0)
 
 /-! ## Repairing an assignment -/
 

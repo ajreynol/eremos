@@ -1,4 +1,4 @@
-import Eremos.Dom
+import Eremos.Equality
 import Eremos.Problem
 
 /-!
@@ -130,6 +130,8 @@ inductive Source where
   | multiple (node : Nat) (k : Int) (first upper : Bool)
   /-- The square of an integer, for which `(x - k) * (x - k - 1) ≥ 0`. -/
   | square (node : Nat) (k : Int)
+  /-- `a ≤ b`, because the links say that these terms are equal. -/
+  | equal (links : List Link) (a b : Nat)
 deriving Repr, Inhabited, BEq, DecidableEq, Hashable
 
 /-- Every number in the interval is at most `k` if `upper`, and at least `k` if not. -/
@@ -140,8 +142,8 @@ def Itv.within (I : Itv) (k : Int) (upper : Bool) : Bool :=
 def Linear.compare (upper : Bool) (x y : Linear) : Linear := if upper then y.sub x else x.sub y
 
 /-- An inequality, as an expression that is not negative, if the domains imply it. -/
-def inequality (p : Problem) (linears : Array Linear) (get : Nat → Dom) (s : Source) :
-    Option Linear :=
+def inequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
+    (get : Nat → Dom) (s : Source) : Option Linear :=
   let linear (a : Nat) : Linear := linears.getD a (.term a)
   match s with
   | .relation i upper =>
@@ -197,6 +199,8 @@ def inequality (p : Problem) (linears : Array Linear) (get : Nat → Dom) (s : S
         some ((linear i).sub (((linear a).scale (2 * k + 1)).add { const := -(k * (k + 1)) }))
       else none
     | _ => none
+  | .equal ls a b =>
+    if (links p sorts get ls).same a b then some ((linear b).sub (linear a)) else none
 
 /-- What `x ≥ 0` implies: a contradiction if there is no term and the constant is
 negative, and a bound if there is one term. -/
@@ -213,10 +217,10 @@ def Linear.implied (get : Nat → Dom) (x : Linear) : List (Nat × Dom) :=
   | _ => []
 
 /-- Add inequalities with weights. -/
-def combine (p : Problem) (linears : Array Linear) (get : Nat → Dom)
+def combine (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) (get : Nat → Dom)
     (weights : List (Nat × Source)) : Linear :=
   weights.foldl (init := {}) fun sum (w, s) =>
-    match inequality p linears get s with
+    match inequality p sorts linears get s with
     | some x => sum.add (x.tighten.scale w)
     | none => sum
 

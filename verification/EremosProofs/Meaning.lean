@@ -17,6 +17,7 @@ def Srt.toSmt : Srt → SmtType
   | .bool => .Bool
   | .int => .Int
   | .word w => .BitVec w
+  | .declared id => .USort id
 
 def WordUnary.toSmt : WordUnary → SmtTerm → SmtTerm
   | .not => .bvnot
@@ -33,10 +34,16 @@ def WordBinary.toSmt : WordBinary → SmtTerm → SmtTerm → SmtTerm
   | .shl => .bvshl
   | .lshr => .bvlshr
 
+/-- The type of a function. Logos applies a function to one argument at a time. -/
+def functionType (params : List Srt) (result : Srt) : SmtType :=
+  params.foldr (fun s T => .FunType s.toSmt T) result.toSmt
+
 /-- The Logos term for an operator applied to terms. A wrong number of arguments,
 which a well-formed problem does not have, gives a term with no value. -/
 def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .const x s, [] => .UConst (native_string_lit x) s.toSmt
+  | .apply f params s, args =>
+    args.foldl .Apply (.UConst (native_string_lit f) (functionType params s))
   | .bool b, [] => .Boolean b
   | .int n, [] => .Numeral n
   | .not, [a] => .not a

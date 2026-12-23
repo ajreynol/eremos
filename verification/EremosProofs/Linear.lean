@@ -1,5 +1,5 @@
 import Eremos.Linear
-import EremosProofs.Rules
+import EremosProofs.Equality
 import Mathlib.Data.Int.ModEq
 
 /-!
@@ -157,10 +157,6 @@ theorem spec_mul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .mul us w) :
 theorem spec_le {us : List SmtValue} {w : SmtValue} (h : Op.Spec .le us w) :
     ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Boolean (decide (x ≤ y)) := by
   cases h; exact ⟨_, _, rfl, rfl⟩
-
-theorem spec_eq {us : List SmtValue} {w : SmtValue} (h : Op.Spec .eq us w) :
-    ∃ x y b, us = [x, y] ∧ w = .Boolean b ∧ (b = true ↔ x = y) := by
-  cases h with | eq _ hb => exact ⟨_, _, _, rfl, rfl, hb⟩
 
 theorem spec_ite {us : List SmtValue} {w : SmtValue} (h : Op.Spec .ite us w) :
     ∃ (c : Bool) (x y : _), us = [.Boolean c, x, y] ∧ w = if c then x else y := by
@@ -501,8 +497,9 @@ theorem Itv.of_within {I : Itv} {n k : Int} (hn : n ∈ I) {upper : Bool}
     obtain ⟨u, hu, h⟩ := h
     exact (hn.2 u hu).trans h
 
-theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : Source}
-    {x : Linear} (h : inequality p p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
+theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
+    {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v) {s : Source}
+    {x : Linear} (h : inequality p sorts p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
   have hl := linears_sound hp
   -- What the domain of a Boolean says about its value.
   have hbool : ∀ {i : Nat} {b : Bool}, v i = .Boolean b →
@@ -707,10 +704,18 @@ theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {s : So
         rcases lt_or_ge k x with h | h <;> nlinarith
       · cases h
     · cases h
+  · next ls a b =>
+    split at h
+    · next hab =>
+      have := (hlinks ls).same hab
+      cases h
+      simp only [Linear.eval_sub, hl, numOf, this, sub_self, le_refl]
+    · cases h
 
 theorem combine_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
+    {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v)
     (weights : List (Nat × Source)) :
-    0 ≤ (combine p p.linears get weights).eval (numOf v) := by
+    0 ≤ (combine p sorts p.linears get weights).eval (numOf v) := by
   unfold combine
   have h0 : 0 ≤ ({} : Linear).eval (numOf v) := by simp [Linear.eval, Linear.evalTerms]
   generalize ({} : Linear) = sum at h0
@@ -723,7 +728,7 @@ theorem combine_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
     dsimp only
     split
     · next x hx =>
-      have := Linear.tighten_nonneg _ (inequality_sound hp hv hx)
+      have := Linear.tighten_nonneg _ (inequality_sound hp hv hlinks hx)
       simp only [Linear.eval_add, Linear.eval_scale]
       positivity
     · exact h0
@@ -763,8 +768,10 @@ theorem linear_implied_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) {x 
 /-- What a weighted sum of inequalities implies about domains is true. -/
 theorem combine_implied_sound {p : Problem}
     (hp : ∀ i (hi : i < p.nodes.size), p.nodes[i].op.Spec (p.nodes[i].args.map v) (v i))
-    {get : Nat → Dom} (hv : ∀ i, v i ∈ get i) (weights : List (Nat × Source)) :
-    ∀ z ∈ (combine p p.linears get weights).tighten.implied get, v z.1 ∈ z.2 :=
-  linear_implied_sound hv (Linear.tighten_nonneg _ (combine_sound hp hv weights))
+    {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
+    {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v)
+    (weights : List (Nat × Source)) :
+    ∀ z ∈ (combine p sorts p.linears get weights).tighten.implied get, v z.1 ∈ z.2 :=
+  linear_implied_sound hv (Linear.tighten_nonneg _ (combine_sound hp hv hlinks weights))
 
 end Eremos

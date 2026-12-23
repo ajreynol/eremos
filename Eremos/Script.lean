@@ -17,6 +17,7 @@ namespace Eremos
 /-- What `push` saves and `pop` restores. -/
 structure Scope where
   globals : Std.TreeMap String Global
+  sortNames : Std.TreeMap String Srt
   asserts : Array Nat
 
 structure Script where
@@ -46,6 +47,7 @@ def showSort : Srt → String
   | .bool => "Bool"
   | .int => "Int"
   | .word w => s!"(_ BitVec {w})"
+  | .declared id => s!"the declared sort {id}"
 
 def showVal : Val → String
   | .bool b => toString b
@@ -85,7 +87,7 @@ def read (s : Script) (action : ReadM α) (next : α → Script → Outcome) : O
     | .error (.unsupported m) => .continue { s with blocked := some s!"unsupported: {m}" } []
 
 def push (s : Script) (n : Nat) : Script :=
-  { s with scopes := List.replicate n ⟨s.builder.globals, s.asserts⟩ ++ s.scopes, last := none }
+  { s with scopes := List.replicate n ⟨s.builder.globals, s.builder.sortNames, s.asserts⟩ ++ s.scopes, last := none }
 
 def pop (s : Script) (n : Nat) : Option Script :=
   match n with
@@ -95,7 +97,8 @@ def pop (s : Script) (n : Nat) : Option Script :=
     | [] => none
     | scope :: scopes =>
       some { s with
-        builder := { s.builder with globals := scope.globals, calls := {} }
+        builder := { s.builder with
+          globals := scope.globals, sortNames := scope.sortNames, calls := {} }
         asserts := scope.asserts, scopes, last := none }
 
 def done (s : Script) : Outcome := .continue s []
@@ -108,9 +111,14 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
   | "set-logic", [.symbol _] | "set-info", .keyword _ :: _ => done s
   | "set-option", [.keyword ":global-declarations", .symbol "true"] => s.block "global declarations"
   | "set-option", .keyword _ :: _ => done s
-  | "declare-const", [.symbol x, srt] | "declare-fun", [.symbol x, .list [], srt] =>
-    s.read (Reader.declare x srt) fun _ s => done s
-  | "declare-fun", [.symbol _, .list _, _] => s.block "functions that are not defined"
+  | "declare-const", [.symbol x, srt] =>
+    s.read (Reader.declare x [] srt) fun _ s => done s
+  | "declare-fun", [.symbol x, .list params, srt] =>
+    s.read (Reader.declare x params srt) fun _ s => done s
+  | "declare-sort", [.symbol x, .numeral 0] | "declare-sort", [.symbol x] =>
+    s.read (Reader.declareSort x) fun _ s => done s
+  | "define-sort", [.symbol x, .list [], srt] =>
+    s.read (do Reader.addSort x (← Reader.readSort srt)) fun _ s => done s
   | "define-const", [.symbol x, srt, body] | "define-fun", [.symbol x, .list [], srt, body] =>
     s.read (Reader.define x [] srt body) fun _ s => done s
   | "define-fun", [.symbol x, .list params, srt, body] =>

@@ -30,6 +30,9 @@ inductive Srt where
   | int
   /-- Bit-vectors of the given width. -/
   | word (width : Nat)
+  /-- A sort that a script declares, about which nothing is known. The number tells such
+  sorts apart. -/
+  | declared (id : Nat)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-- A value that can be computed with. A sort may have other values too: only some
@@ -52,6 +55,7 @@ def Srt.default : Srt → Option Val
   | .bool => some (.bool false)
   | .int => some (.int 0)
   | .word w => some (.word w 0)
+  | .declared _ => none
 
 /-- Values for the constants of a problem. -/
 structure Model where
@@ -71,6 +75,9 @@ def Model.set (m : Model) (name : String) (v : Val) : Model :=
 inductive Op where
   /-- A declared constant. -/
   | const (name : String) (srt : Srt)
+  /-- A declared function with at least one parameter, applied to arguments of the sorts
+  `params`. -/
+  | apply (name : String) (params : List Srt) (result : Srt)
   | bool (b : Bool)
   | int (n : Int)
   | not
@@ -107,6 +114,7 @@ deriving DecidableEq, Repr, Hashable, Inhabited
 
 def Op.sort : Op → List Srt → Option Srt
   | .const _ s, [] => some s
+  | .apply _ params s, args => if params ≠ [] ∧ args = params then some s else none
   | .bool _, [] => some .bool
   | .int _, [] => some .int
   | .not, [.bool] => some .bool

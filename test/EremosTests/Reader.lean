@@ -68,9 +68,9 @@ bit-vectors of width 4, and `f` is defined with a parameter `a`, as `(+ a x)`. -
 def read (text : String) : Except String (List Node) :=
   let action : ReadM Nat := do
     for (s, srt) in [("p", "Bool"), ("q", "Bool"), ("x", "Int"), ("y", "Int")] do
-      Reader.declare s (.symbol srt)
+      Reader.declare s [] (.symbol srt)
     for (s, w) in [("u", 4), ("v", 4)] do
-      Reader.declare s (.list [.reserved "_", .symbol "BitVec", .numeral w])
+      Reader.declare s [] (.list [.reserved "_", .symbol "BitVec", .numeral w])
     Reader.define "f" [.list [.symbol "a", .symbol "Int"]] (.symbol "Int")
       (.list [.symbol "+", .symbol "a", .symbol "x"])
     match sexps text with

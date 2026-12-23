@@ -51,6 +51,11 @@ class Generator:
             self.sorts += [word(w) for w in widths]
             if self.rng.random() < 0.7:
                 self.sorts.remove("Int")
+        # Declared sorts come first. Each has a constant that nothing shadows.
+        self.declared = []
+        if self.rng.random() < 0.3:
+            self.declared = ["U", "|a sort|"][:self.rng.randint(1, 2)]
+            self.sorts = self.declared + self.sorts
         self.names = {s: [] for s in self.sorts}
         self.functions = []
 
@@ -88,6 +93,8 @@ class Generator:
             return self.use(self.rng.choice(names))
         if sort == "Bool":
             return self.rng.choice(["true", "false"])
+        if sort in self.declared:
+            return f"element{self.declared.index(sort)}"
         return self.word_literal(width_of(sort)) if width_of(sort) else self.literal()
 
     def let(self, sort, depth, scope):
@@ -126,6 +133,8 @@ class Generator:
             return f"({self.use(name)} {args})"
         if rng.random() < 0.12:
             return f"(ite {terms('Bool', 1, 1)} {terms(sort, 2, 2)})"
+        if sort in self.declared:
+            return self.leaf(sort, scope)
         if width_of(sort):
             return self.word_term(width_of(sort), depth, scope)
         if sort == "Bool" and self.sorts[-1] != "Int" and rng.random() < 0.6:
@@ -137,6 +146,8 @@ class Generator:
                 lambda: f"({rng.choice(compare)} {terms(s, 2, 2)})",
                 lambda: f"({rng.choice(compare)} {terms(s, 2, 2)})",
             ])()
+        if sort == "Bool" and self.declared and rng.random() < 0.5:
+            return f"({rng.choice(['=', '=', 'distinct'])} {terms(rng.choice(self.declared), 2, 3)})"
         if sort == "Int" and self.sorts[-1] != "Int" and rng.random() < 0.3:
             s = rng.choice(self.words())
             return f"({rng.choice(['ubv_to_int', 'sbv_to_int'])} {terms(s, 1, 1)})"
@@ -230,9 +241,15 @@ class Generator:
         elif width_of(sort):
             if rng.random() < 0.4:
                 self.lines.append(f"(assert (= {name} {self.word_literal(width_of(sort))}))")
-        elif rng.random() < 0.3:
+        elif sort == "Bool" and rng.random() < 0.3:
             self.lines.append(f"(assert {rng.choice([name, f'(not {name})'])})")
         self.names[sort].append(name)
+
+    def declare_function(self):
+        params = [self.rng.choice(self.sorts) for _ in range(self.rng.randint(1, 3))]
+        name, sort = self.new_name("g"), self.rng.choice(self.sorts)
+        self.lines.append(f"(declare-fun {name} ({' '.join(params)}) {sort})")
+        self.functions.append((name, params, sort))
 
     def define(self):
         rng = self.rng
@@ -254,8 +271,13 @@ class Generator:
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
                        "(set-option :incremental true)", "(set-logic ALL)"]
+        for i, sort in enumerate(self.declared):
+            self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
         for _ in range(rng.randint(2, 6)):
             self.declare()
+        if self.declared or rng.random() < 0.1:
+            for _ in range(rng.randint(1, 3)):
+                self.declare_function()
         for _ in range(rng.randint(1, 3)):
             self.define()
         saved = []

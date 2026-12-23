@@ -305,7 +305,7 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
   generalize hi : v i = w at h
   have hmod (n w : Nat) : n % 2 ^ w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
   cases h with
-  | const => simp [impliedByOp, impliedNum, impliedWord]
+  | const | apply => simp [impliedByOp, impliedNum, impliedWord]
   | bool =>
     obtain rfl := List.map_eq_nil_iff.1 hargs
     refine implied_of_num hv rfl (by simp [hi]) fun f hf _ => ⟨?_, by simp [impliedWord]⟩

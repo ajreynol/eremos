@@ -158,6 +158,8 @@ def toVal : Srt → Int → Val
   | .bool, n => .bool (n < 0)
   | .int, n => .int n
   | .word w, n => .word w (.ofInt w n)
+  -- `engine` declines problems with such sorts.
+  | .declared _, n => .int n
 
 def ofVal : Val → Int
   | .bool b => if b then -16 else 16
@@ -610,13 +612,22 @@ def find (p : Problem) (limit : Nat) : Option Model :=
   let g := build p
   (search g limit).map (model p g)
 
+/-- Whether a model that this engine finds can be checked. There are no values yet for
+declared functions and the elements of declared sorts. -/
+def handles (p : Problem) : Bool :=
+  p.nodes.all fun n => match n.op with
+    | .const _ s => s.default.isSome
+    | .apply .. => false
+    | _ => true
+
 /-- For bit-vectors alone, covers find every model that this engine finds, so it leaves
 these problems to them. -/
 def engine : Engine where
   name := "repair"
   first := 15000000
   run p limits :=
-    if p.nodes.any (·.op matches .const _ .int) then
+    if !handles p then .unknown "there are declared functions or sorts"
+    else if p.nodes.any (·.op matches .const _ .int) then
       match find p limits.steps with
       | some m => .sat m
       | none => .unknown "step limit reached"

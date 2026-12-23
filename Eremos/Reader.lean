@@ -29,6 +29,8 @@ inductive Failure where
 /-- What a name means outside of any `let`. -/
 inductive Global where
   | const (srt : Srt)
+  /-- A declared function with at least one parameter. -/
+  | declared (params : List Srt) (result : Srt)
   /-- A defined constant or a term with a `:named` attribute. -/
   | term (node : Nat)
   | function (params : List (String × Srt)) (result : Srt) (body : Sexp)
@@ -42,6 +44,10 @@ structure Builder where
   /-- The index of every node. -/
   index : Std.HashMap Node Nat := {}
   globals : Std.TreeMap String Global := {}
+  /-- The declared and defined sorts, whose names are independent of those of terms. -/
+  sortNames : Std.TreeMap String Srt := {}
+  /-- How many sorts have been declared, including those that `pop` has removed. -/
+  declaredSorts : Nat := 0
   /-- The results of applying defined functions, so that none is computed twice.
   Valid for the current `globals`. -/
   calls : Std.HashMap (String × List Nat) Nat := {}
@@ -337,7 +343,10 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
 def readSort : Sexp → ReadM Srt
   | .symbol "Bool" => return .bool
   | .symbol "Int" => return .int
-  | .symbol s => unsupported s!"the sort {s}"
+  | .symbol s => do
+    match (← get).sortNames[s]? with
+    | some srt => return srt
+    | none => unsupported s!"the sort {s}"
   | .list [.reserved "_", .symbol "BitVec", .numeral w] => do
     checkWidth w
     return .word w
@@ -350,6 +359,7 @@ inductive Task where
   | read (t : Sexp) (locals : Locals)
   | operator (op : String) (arity : Nat)
   | indexed (op : String) (indices : List Nat)
+  | apply (f : String) (params : List Srt) (result : Srt)
   | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp)
   /-- Check the sort of a call's result and remember it. -/
   | return (f : String) (args : List Nat) (result : Srt)
@@ -418,7 +428,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     match (← get).globals[s]? with
     | some (.const srt) => return .inl (← mk (.const s srt) [] s)
     | some (.term i) => return .inl i
-    | some (.function ..) => malformed s!"{Sexp.quote s} needs arguments"
+    | some (.function ..) | some (.declared ..) => malformed s!"{Sexp.quote s} needs arguments"
     | none =>
       if s == "true" then return .inl (← mk (.bool true) [] s)
       if s == "false" then return .inl (← mk (.bool false) [] s)
@@ -472,6 +482,10 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       if args.length ≠ params.length then
         malformed s!"wrong number of arguments for {Sexp.quote f}"
       apply args (.call f params result body)
+    | some (.declared params result) =>
+      if args.length ≠ params.length then
+        malformed s!"wrong number of arguments for {Sexp.quote f}"
+      apply args (.apply f params result)
     | some _ => malformed s!"{Sexp.quote f} is not a function"
     | none =>
       match (operators ++ wordOperators).find? (·.1 == f) with
@@ -500,6 +514,9 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
   | .indexed op indices :: tasks, done => do
     let (args, done) := popArgs 1 done
     run tasks ((← applyIndexed op indices (args.headD 0)) :: done)
+  | .apply f params result :: tasks, done => do
+    let (args, done) := popArgs params.length done
+    run tasks ((← mk (.apply f params result) args (Sexp.quote f)) :: done)
   | .call f params result body :: tasks, done => do
     let (args, done) := popArgs params.length done
     let b ← get
@@ -533,9 +550,22 @@ def readTerm (t : Sexp) (srt : Srt) : ReadM Nat := do
 
 /-! ## Declarations -/
 
-def declare (s : String) (srt : Sexp) : ReadM Unit := do
+def declare (s : String) (params : List Sexp) (srt : Sexp) : ReadM Unit := do
   checkFresh s
-  addGlobal s (.const (← readSort srt))
+  let params ← params.mapM readSort
+  let result ← readSort srt
+  addGlobal s (if params.isEmpty then .const result else .declared params result)
+
+def addSort (s : String) (srt : Srt) : ReadM Unit := do
+  if ["Bool", "Int", "Real", "BitVec", "Array", "String"].contains s then
+    malformed s!"{s} is a sort of the theory"
+  if (← get).sortNames.contains s then malformed s!"the sort {Sexp.quote s} is already declared"
+  modify fun b => { b with sortNames := b.sortNames.insert s srt }
+
+def declareSort (s : String) : ReadM Unit := do
+  let id := (← get).declaredSorts
+  addSort s (.declared id)
+  modify fun b => { b with declaredSorts := id + 1 }
 
 def define (s : String) (params : List Sexp) (srt body : Sexp) : ReadM Unit := do
   checkFresh s

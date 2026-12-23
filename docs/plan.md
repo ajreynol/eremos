@@ -222,7 +222,8 @@ Each has a result that would change the plan.
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
-| **4. Combination and breadth** | sharing facts between engines, then arrays, datatypes and quantifiers | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
+| **4. Verification conditions** (current) | functions (done), then quantifiers and datatypes | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
+| **5. Combination and breadth** | sharing facts between engines, then reals and arrays | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
 
@@ -311,6 +312,43 @@ refute 20 that cvc5 refutes, and 32 without it.
 
 **Still to do:** engines that prove more than covers do. Of the 35 files of QF_NIA that the
 rounds solve, 9 are `unsat`.
+
+### Milestone 4: verification conditions
+
+The target are problems that the verifier Verus writes for programs in Rust. They use
+quantifiers with triggers, declared sorts and functions, datatypes and integers, and some
+use bit-vectors. Nearly all are `unsat`, so a missing model costs nothing here. A sample of
+96 shows what they need:
+
+- **A third needs no quantifier at all.** Without every assertion that has one, 28 of the
+  96 are still `unsat`.
+- **The others need few instances.** cvc5 refutes 53 of them in 5 seconds. Its proofs use
+  14 instances in the median and at most 199, of 5 to 756 that it makes. So finding the
+  right instances matters more than the speed of the search below them.
+
+**Equality and functions (done).** The [closure](../Eremos/Cover/Classes.lean) keeps classes
+of equal terms and says why they are equal, as a list of [links](../Eremos/Equality.lean)
+that the checker follows. Congruence is proven once, for every operator without a binder.
+Terms of a class share their domains, and a link can be the source of an inequality, so that
+`a = b` refutes `f a < f b`.
+
+Of 40 random files for each logic, in 2.5 seconds:
+
+| | cvc5 `unsat` | Eremos `unsat` | cvc5 `sat` |
+| --- | --- | --- | --- |
+| QF_UF | 21 | 13 | 17 |
+| QF_UFLIA | 14 | 13 | 22 |
+| QF_UFIDL | 17 | 3 | 9 |
+
+**Still to do, in this order:**
+
+1. **Terms that are added during a search.** Arithmetic can imply that two arguments are
+   equal without an equation between them. The search then has to add the equation, in the
+   same way as an instance.
+2. **Quantifiers.** A bound variable is a node, numbered by its depth, so that nothing can be
+   captured. An instance is a cover: the quantifier is false or the instance is true. For a
+   quantifier that is false, Logos's `choice` gives the element that shows it.
+3. **Datatypes**, as in the trial below.
 
 ### A trial with datatypes
 

@@ -26,6 +26,7 @@ open Smtm SmtEval
 /-- What an operator says about the values of its arguments and its result. -/
 inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | const {x s v} (h : __smtx_typeof_value v = Srt.toSmt s) : Spec (.const x s) [] v
+  | apply {f ps s us v} (h : __smtx_typeof_value v = Srt.toSmt s) : Spec (.apply f ps s) us v
   | bool {b} : Spec (.bool b) [] (.Boolean b)
   | int {n} : Spec (.int n) [] (.Numeral n)
   | not {x} : Spec .not [.Boolean x] (.Boolean !x)
@@ -70,10 +71,57 @@ theorem Srt.toSmt_ne_regLan (s : Srt) : s.toSmt ≠ .RegLan := by cases s <;> si
 /-- A constant of any sort of Eremos has a value of that sort. -/
 theorem Srt.type_wf (s : Srt) : __smtx_type_wf s.toSmt = true := by
   cases s with
-  | word w =>
+  | word _ | declared _ =>
     simp [toSmt, __smtx_type_wf, __smtx_type_wf_component, SmtEval.native_and,
       __smtx_type_wf_rec, __smtx_inhabited_type]
   | _ => decide +kernel
+
+/-- A sort of Eremos can be the type of a parameter. -/
+theorem Srt.type_wf_component (s : Srt) : __smtx_type_wf_component s.toSmt = true := by
+  have h := s.type_wf
+  cases s <;> simpa only [toSmt, __smtx_type_wf] using h
+
+theorem functionType_wf (ps : List Srt) (s : Srt) : __smtx_type_wf (functionType ps s) = true := by
+  induction ps with
+  | nil => exact s.type_wf
+  | cons p ps ih =>
+    simp only [functionType, List.foldr_cons, __smtx_type_wf, SmtEval.native_and, Bool.and_eq_true]
+    exact ⟨p.type_wf_component, ih⟩
+
+/-- Applying a term that is not a selector or a tester applies its value. -/
+theorem eval_apply {M : SmtModel} {f x : SmtTerm} (hsel : ∀ s d i j, f ≠ .DtSel s d i j)
+    (htest : ∀ s d i, f ≠ .DtTester s d i) : __smtx_model_eval M (.Apply f x) =
+      __smtx_model_eval_apply M (__smtx_model_eval M f) (__smtx_model_eval M x) := by
+  cases f <;> first
+    | exact absurd rfl (hsel _ _ _ _)
+    | exact absurd rfl (htest _ _ _)
+    | simp only [__smtx_model_eval]
+
+/-- A function applied to arguments of the right sorts has a value of its result's sort. -/
+theorem typeof_application {M : SmtModel} (hM : model_wf M) {s : Srt} : ∀ {ps : List Srt}
+    {f : SmtTerm} {ts : List SmtTerm}, (∀ s d i j, f ≠ .DtSel s d i j) →
+    (∀ s d i, f ≠ .DtTester s d i) → __smtx_typeof_value (__smtx_model_eval M f) = functionType ps s →
+    List.Forall₂ (fun t s => __smtx_typeof_value (__smtx_model_eval M t) = Srt.toSmt s) ts ps →
+    __smtx_typeof_value (__smtx_model_eval M (ts.foldl .Apply f)) = s.toSmt
+  | [], _, _, _, _, hf, .nil => hf
+  | p :: ps, f, t :: ts, hsel, htest, hf, .cons ht hts => by
+    refine typeof_application hM (ps := ps) (f := .Apply f t) (by simp) (by simp) ?_ hts
+    obtain ⟨e, he⟩ := eq_fun_of_typeof hf
+    rw [eval_apply hsel htest, he]
+    have hvalue : __smtx_model_eval M t ≠ .NotValue := by
+      intro h
+      cases p <;> simp [h, __smtx_typeof_value, Srt.toSmt] at ht
+    have := (hM.2.2.1 e _ _ _ (functionType_wf (p :: ps) s) ht).1
+    unfold __smtx_model_eval_apply
+    split
+    · next h => exact absurd h hvalue
+    · next h _ => simp at h
+    · next h _ => simp at h
+    · next h _ =>
+      simp only [SmtValue.Fun.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact this
+    · next h _ => exact absurd rfl (h _ _ _)
 
 /-- The value of an application meets the specification of its operator, if the
 values of the arguments have the right sorts. -/
@@ -88,6 +136,13 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
     refine .const ?_
     simp only [Op.toSmt, __smtx_model_eval]
     exact hM.1 false _ _ (Srt.type_wf _)
+  · split at hs
+    · next h =>
+      obtain ⟨_, rfl⟩ := h
+      refine .apply (typeof_application hM (by simp) (by simp) ?_ hts)
+      simp only [__smtx_model_eval]
+      exact hM.1 false _ _ (functionType_wf _ _)
+    · simp at hs
   · cases hts; simpa [Op.toSmt, __smtx_model_eval] using Spec.bool
   · cases hts; simpa [Op.toSmt, __smtx_model_eval] using Spec.int
   -- Boolean operators.

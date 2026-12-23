@@ -1,5 +1,6 @@
 import Eremos.Cover.Check
 import EremosProofs.Bridge
+import EremosProofs.Equality
 import EremosProofs.Linear
 import EremosProofs.Rules
 
@@ -112,7 +113,7 @@ include hp hM
 
 theorem deduce_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (p.den M))
     {get : Nat → Dom} (hv : ∀ i, p.den M i ∈ get i) (r : Reason) :
-    ∀ z ∈ deduce p p.linears covers get r, p.den M z.1 ∈ z.2 := by
+    ∀ z ∈ deduce p p.sorts p.linears covers get r, p.den M z.1 ∈ z.2 := by
   cases r with
   | node i =>
     simp only [deduce]
@@ -126,11 +127,13 @@ theorem deduce_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c
     split
     · next c h => exact impliedByCover_sound hv (hcovers c (Array.mem_of_getElem? h))
     · simp
-  | linear weights => exact combine_implied_sound (fun i hi => p.spec hp hM hi) hv weights
+  | linear weights =>
+    exact combine_implied_sound (fun i hi => p.spec hp hM hi) hv (links_sound hp hM hv) weights
+  | equal ls goal => exact goal.implied_sound hp hM hv ls
 
 theorem replay_has {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (p.den M))
     (hints : List Reason) : ∀ {c : Cell}, c.Has (p.den M) →
-      (replay p p.linears covers hints c).Has (p.den M) := by
+      (replay p p.sorts p.linears covers hints c).Has (p.den M) := by
   induction hints with
   | nil => exact fun h => h
   | cons r rs ih =>
@@ -144,7 +147,7 @@ theorem replay_has {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (
 def State.Has (s : State) (v : Nat → SmtValue) : Prop :=
   s.root.Has v ∧ ∀ c ∈ s.covers, Holds c v
 
-theorem step_has {s s' : State} (h : s.Has (p.den M)) {t : Step} (ht : step p p.linears s t = some s') :
+theorem step_has {s s' : State} (h : s.Has (p.den M)) {t : Step} (ht : step p p.sorts p.linears s t = some s') :
     s'.Has (p.den M) := by
   cases t with
   | shrink r =>
@@ -189,6 +192,7 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
           obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht
           rw [hn]
           exact Dom.mem_num_of (num?_numeral n) (Itv.mem_top n)
+        | declared _ => exact Dom.mem_any _
         | word w =>
           obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
           rw [hn]
@@ -223,7 +227,7 @@ theorem check_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c 
     simp [hinit.1.1] at h
   | cons t l ih =>
     simp only [List.foldlM_cons, Option.bind_eq_bind] at h
-    cases ht : step p p.linears s t with
+    cases ht : step p p.sorts p.linears s t with
     | none => simp [ht] at h
     | some s' => exact ih s' (step_has hp hM hinit ht) (by simpa [ht] using h)
 

@@ -35,7 +35,8 @@ structure Product where
   second : Linear
 deriving Inhabited
 
-/-- An inequality about a product, which holds in the cells that imply the facts. -/
+/-- An inequality that is added during the search. It holds in the cells that imply the
+facts. -/
 structure Cut where
   source : Source
   facts : List (Nat × Dom)
@@ -100,12 +101,12 @@ def boundOf (scale const : Int) : Bool × Int :=
   if 0 < scale then (true, -bound) else (false, bound)
 
 /-- Add the bound that a source gives when a Boolean has some value. -/
-def addBound (a : Arithmetic) (p : Problem) (linears : Array Linear) (source : Source)
+def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) (source : Source)
     (condition : Option (Nat × Bool)) : Arithmetic :=
   let get (t : Nat) : Dom := match condition with
     | some (c, b) => if c == t then .bool b else .any
     | none => .any
-  match inequality p linears get source with
+  match inequality p sorts linears get source with
   | none => a
   | some x =>
     if x.terms.isEmpty then a
@@ -115,27 +116,28 @@ def addBound (a : Arithmetic) (p : Problem) (linears : Array Linear) (source : S
       let (lower, value) := boundOf scale x.const
       { a with bounds := a.bounds.push { source, condition, var, lower, value } }
 
-/-- Everything in a problem that is about linear arithmetic. -/
-def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) :
-    Arithmetic := Id.run do
+/-- Everything in a problem that is about linear arithmetic. `shared` are the numbers that
+can turn out to be equal because of functions. -/
+def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
+    (shared : Array Nat) : Arithmetic := Id.run do
   let isNumber (t : Nat) : Bool := sorts.getD t none matches some .int | some (.word _)
   let mut a : Arithmetic := {}
   for i in [0:p.nodes.size] do
     let source (upper : Bool) : Source := .relation i upper
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
-      a := a.addBound p linears (source true) (some (i, true))
-      a := a.addBound p linears (source true) (some (i, false))
+      a := a.addBound p sorts linears (source true) (some (i, true))
+      a := a.addBound p sorts linears (source true) (some (i, false))
     | ⟨.eq, [b, _]⟩ =>
       if isNumber b then
-        for upper in [true, false] do a := a.addBound p linears (source upper) (some (i, true))
+        for upper in [true, false] do a := a.addBound p sorts linears (source upper) (some (i, true))
     | ⟨.ite, [c, _, _]⟩ =>
       if isNumber i then
         for value in [true, false] do
-          for upper in [true, false] do a := a.addBound p linears (source upper) (some (c, value))
+          for upper in [true, false] do a := a.addBound p sorts linears (source upper) (some (c, value))
     | ⟨.div _, _⟩ | ⟨.wordBinary .and _, _⟩ | ⟨.wordBinary .or _, _⟩
     | ⟨.wordBinary .urem _, _⟩ | ⟨.wordBinary .lshr _, _⟩ =>
-      for upper in [true, false] do a := a.addBound p linears (source upper) none
+      for upper in [true, false] do a := a.addBound p sorts linears (source upper) none
     | _ => pure ()
   -- Domains bound the terms in these inequalities, and the arguments of products.
   for i in [0:p.nodes.size] do
@@ -150,6 +152,8 @@ def ofProblem (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear
             let (var, scale, a') := a.row linears[t]!
             let bounded := { node := t, var, scale, const := linears[t]!.const }
             a := { a' with bounded := a'.bounded.push bounded }
+  for t in shared do
+    for (u, _) in linears[t]!.terms do a := (a.term u).2
   for v in [0:a.termOf.size] do
     if let some t := a.termOf[v]! then
       a := { a with bounded := a.bounded.push { node := t, var := v, scale := 1, const := 0 } }
@@ -333,10 +337,25 @@ def valueOf (s : Bounds) (a : Arithmetic) (x : Linear) : Rat :=
 /-- The most cuts to keep. -/
 def maxCuts : Nat := 5000
 
+/-- Add an inequality, `e ≥ 0`, if the solution of the simplex `before` violates it. Returns
+whether it does. -/
+def addCut (s : Bounds) (a : Arithmetic) (before : Bounds) (source : Source)
+    (facts : List (Nat × Dom)) (e : Linear) (time : Nat) : Bool × Bounds :=
+  if e.terms.isEmpty || 0 ≤ before.valueOf a e then (false, s)
+  else
+    let (var, scale, s) := s.row a e
+    let (lower, value) := Arithmetic.boundOf scale e.const
+    let k := a.bounds.size + a.bounded.size + s.cuts.size
+    let s := { s with
+      cuts := s.cuts.push { source, facts, var, lower, value }
+      cutsOf := facts.foldl (init := s.cutsOf) fun m (f : Nat × Dom) =>
+        m.insert f.1 ((m.getD f.1 #[]).push k) }
+    (true, s.tighten var lower value k time)
+
 /-- Add inequalities about products that the solution of the simplex violates. Returns
 whether there were any. -/
-def cut (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear) (doms : Array Dom)
-    (time : Nat) : Bool × Bounds := Id.run do
+def cut (s : Bounds) (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt))
+    (linears : Array Linear) (doms : Array Dom) (time : Nat) : Bool × Bounds := Id.run do
   let mut s := s
   let mut found := false
   let get (t : Nat) : Dom := doms.getD t .any
@@ -361,16 +380,10 @@ def cut (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear) (do
           sources := (.corner q.node k m upper₁ upper₂, [fact q.a k upper₁, fact q.b m upper₂]) :: sources
     if !upper && q.first == q.second then sources := (.square q.node x.floor, []) :: sources
     for (source, facts) in sources do
-      let some e := inequality p linears get source | continue
-      if e.terms.isEmpty || 0 ≤ before.valueOf a e then continue
-      let (var, scale, s') := s.row a e
-      let (lower, value) := Arithmetic.boundOf scale e.const
-      let k := a.bounds.size + a.bounded.size + s'.cuts.size
-      s := { s' with
-        cuts := s'.cuts.push { source, facts, var, lower, value }
-        cutsOf := facts.foldl (init := s'.cutsOf) fun m (t, _) => m.insert t ((m.getD t #[]).push k) }
-      s := s.tighten var lower value k time
-      found := true
+      let some e := inequality p sorts linears get source | continue
+      let (new, s') := s.addCut a before source facts e time
+      s := s'
+      found := found || new
   return (found, s)
 
 end Bounds

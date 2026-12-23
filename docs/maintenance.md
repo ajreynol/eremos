@@ -72,6 +72,8 @@ If the operator relates numbers linearly, add it to `Node.linear` or `inequality
 [`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`.
 An inequality that depends on bounds must name them in its `Source`, as `corner` does, so
 that it also holds in every smaller cell.
+Congruence holds for every operator without a binder, by `Op.eval_congr` in
+[`Equality.lean`](../verification/EremosProofs/Equality.lean), which has a case for each.
 If reasoning about it needs terms that the
 problem may not have, add them and a cover that relates them in
 [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean).

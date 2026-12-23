@@ -1,5 +1,6 @@
 import Eremos.Cover.Arithmetic
 import Eremos.Cover.Axioms
+import Eremos.Cover.Classes
 import Eremos.Cover.Heap
 import Eremos.Engine
 
@@ -49,6 +50,7 @@ structure Context where
   them grow without end. -/
   greatest : Nat
   arithmetic : Arithmetic
+  equations : Equations
   linears : Array Linear
   /-- The nodes from here on are not in the original problem. The search does not split
   on them, except for `comparisons`. -/
@@ -90,6 +92,7 @@ structure Search where
   work : Nat := 0
   conflicts : Nat := 0
   bounds : Bounds
+  classes : Classes
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -182,6 +185,36 @@ where
         n := n + distance
     return best
 
+/-- The facts that links need, from before entry `e`. -/
+def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (Nat × Dom) :=
+  let value (u : Nat) : List (Nat × Dom) := match (before s u e).1.point? with
+    | some n => (Dom.num (.point n)).facts.map ((u, ·))
+    | none => []
+  links.flatMap fun
+    | .equation i => [(i, .bool true)]
+    | .branch i => value (p.nodes[i]!.args.headD 0)
+    | .value a b => value a ++ value b
+    | .congruence .. => []
+
+/-- Facts that suffice for links and their goal to restrict `t` to `target` before entry
+`e`. -/
+def explainEqual (p : Problem) (links : List Link) (goal : Goal) (t : Nat) (target : Dom) (e : Nat)
+    (s : Search) : List (Nat × Dom) :=
+  linkFacts p links e s ++
+  match goal with
+  | .equation i => if target.isEmpty then [(i, .bool false)] else []
+  | .same a b =>
+    let u := if t == a then b else a
+    let facts := (before s u e).1.facts.map ((u, ·)) ++ (before s t e).1.facts.map ((t, ·))
+    let root := (s.root.getD t .any).meet (s.root.getD u .any)
+    let suffice (facts : List (Nat × Dom)) : Bool :=
+      let d := facts.foldl (·.meet ·.2) root
+      d.isEmpty || d.subset target
+    -- Those about `t` come last and are left out first.
+    facts.reverse.foldl (init := facts) fun kept l =>
+      let less := kept.filter (· != l)
+      if suffice less then less else kept
+
 /-- Facts that suffice for a reason to restrict `t` to `target` before entry `e`. -/
 def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat × Dom)) := do
   let s ← get
@@ -191,6 +224,7 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
     -- The first member is the one that was implied.
     return s.covers[j]!.toList.tail.map fun (u, d) => (u, (before s u e).1.complement d)
   | .linear _ => return [] -- only used for conflicts
+  | .equal links goal => return explainEqual (← read).problem links goal t target e s
 
 /-! ## Shrinking domains -/
 
@@ -320,6 +354,43 @@ partial def propagate : SearchM Unit := do
     visitNode i
     propagate
 
+/-- Look for terms that are equal because of what has changed. Returns whether that
+restricted a domain. -/
+def checkClasses : SearchM Bool := do
+  let ctx ← read
+  let found ← modifyGet fun s =>
+    -- Take the classes out of the state, so that they are updated in place.
+    let classes := s.classes
+    let s := { s with classes := default }
+    let changed := (s.trail.extract classes.seen s.trail.size).map (·.term)
+    let before := classes.work
+    let classes := classes.update ctx.problem ctx.sorts ctx.equations s.doms s.trail.size changed
+    (classes.found, { s with
+      work := s.work + (classes.work - before), classes := { classes with found := #[] } })
+  let mut restricted := false
+  for (goal, t) in found do
+    let s ← get
+    if s.conflict.isSome then break
+    let (terms, d) := match goal with
+      | .same a b => ((a, b), s.doms[if t == a then b else a]!)
+      | .equation e => match ctx.problem.nodes[e]!.args with
+        | [a, b] => ((a, b), .bool true)
+        | _ => ((0, 0), .any)
+    let old := s.doms[t]!
+    if old.meet d == old then continue
+    let reason := .equal (s.classes.explain ctx.problem [terms]) goal
+    if ← assign t d (some reason) then
+      record reason
+      restricted := true
+  return restricted
+
+/-- Apply every rule and cover, and look for equal terms, until nothing changes or there is a
+conflict. -/
+partial def saturate : SearchM Unit := do
+  propagate
+  if (← read).equations.enabled && (← get).conflict.isNone then
+    if ← checkClasses then saturate
+
 /-! ## Learning -/
 
 def bumpTerm (t : Nat) : SearchM Unit :=
@@ -342,7 +413,9 @@ def backtrack (target : Nat) : SearchM Unit := do
         trail := s.trail.pop
         doms := s.doms.set! t entry.old
         last := s.last.set! t entry.previous }
-    return { s with levels := s.levels.take target, bounds := s.bounds.backtrack start }
+    return { s with 
+      levels := s.levels.take target, bounds := s.bounds.backtrack start
+      classes := s.classes.backtrack start }
 
 /-- Add a cover to the search and to the steps. -/
 def addCover (c : List (Nat × Dom)) (hints : List Reason) : SearchM Nat := do
@@ -525,11 +598,31 @@ def checkLinear : SearchM Unit := do
 /-- The most times that a cell is cut. -/
 def maxCutRounds : Nat := 20
 
-/-- Add inequalities about products until the simplex has a solution that meets all that
-the cell implies, or until there is a contradiction. -/
-def checkProducts : SearchM Unit := do
+/-- Add inequalities for terms that are equal because of functions, but not in the solution
+of the simplex. Each term is compared with its neighbor in the forest, so that the
+explanations are short. Returns whether there were any. -/
+def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) : Bool × Bounds := Id.run do
+  let mut bounds := bounds
+  let mut found := false
+  for t in ctx.equations.numbers do
+    let some (u, _) := s.classes.edge[t]! | continue
+    let e := ctx.linears[u]!.sub ctx.linears[t]!
+    let value := before.valueOf ctx.arithmetic e
+    if value == 0 then continue
+    let links := s.classes.explain ctx.problem [(t, u)]
+    let (source, e) : Source × Linear := if value < 0 then (.equal links t u, e)
+      else (.equal links u t, e.scale (-1))
+    let facts := linkFacts ctx.problem links s.trail.size s
+    let (new, bounds') := bounds.addCut ctx.arithmetic before source facts e s.trail.size
+    bounds := bounds'
+    found := found || new
+  return (found, bounds)
+
+/-- Add inequalities about products and equal terms until the simplex has a solution that
+meets all that the cell implies, or until there is a contradiction. -/
+def checkCuts : SearchM Unit := do
   let ctx ← read
-  if ctx.linear then return
+  if ctx.linear && ctx.equations.numbers.isEmpty then return
   for _ in [0:maxCutRounds] do
     if (← get).conflict.isSome then return
     let found ← modifyGet fun s =>
@@ -538,7 +631,11 @@ def checkProducts : SearchM Unit := do
       let before := bounds.simplex.work
       let (found, bounds) :=
         if bounds.cuts.size ≥ Bounds.maxCuts then (false, bounds)
-        else bounds.cut ctx.arithmetic ctx.problem ctx.linears s.doms s.trail.size
+        else
+          let (found, bounds) :=
+            bounds.cut ctx.arithmetic ctx.problem ctx.sorts ctx.linears s.doms s.trail.size
+          let (equal, bounds) := cutClasses ctx s bounds bounds
+          (found || equal, bounds)
       (found, { s with
         work := s.work + (bounds.simplex.work - before) + ctx.arithmetic.products.size, bounds })
     if !found then return
@@ -652,7 +749,7 @@ partial def luby (i : Nat) : Nat :=
   if i == 2 ^ k - 1 then 2 ^ (k - 1) else luby (i - (2 ^ (k - 1) - 1))
 
 partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := do
-  propagate
+  saturate
   if (← get).work > limit then return .unknown "step limit reached"
   if (← get).conflict.isNone then checkLinear
   if let some conflict := (← get).conflict then
@@ -668,7 +765,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Result := 
     let ctx ← read
     let a := ctx.arithmetic
     -- Every Boolean of the original problem has a value.
-    checkProducts
+    checkCuts
     if let some conflict := (← get).conflict then
       if ← learn conflict then return .unsat
       return ← loop limit restarts nextRestart
@@ -719,9 +816,10 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
   let root := initial p
   let bools := (Array.range added).filter fun t => sorts.getD t none == some .bool
   let linears := p.linears
-  let arithmetic := Arithmetic.ofProblem p sorts linears
+  let equations := Equations.ofProblem p sorts
+  let arithmetic := Arithmetic.ofProblem p sorts linears equations.numbers
   let context : Context := {
-    problem := p, sorts, arithmetic, linears, added
+    problem := p, sorts, arithmetic, equations, linears, added
     comparisons := covers.filterMap fun
       | [(i, _), (j, _), (k, _)] => some (i, j, k)
       | _ => none
@@ -749,6 +847,7 @@ def search (p : Problem) (added : Nat) (covers : Array Cover) (limit : Nat) :
     changes := Array.replicate n 0
     heap := bools.foldr (fun t h => h.insert t) (Heap.ofSize n)
     phase := Array.replicate n false
+    classes := if equations.enabled then .ofSize n else {}
     bounds := (arithmetic.bounds.size + arithmetic.bounded.size).fold
       (init := .ofArithmetic arithmetic) fun k _ s => s.visit arithmetic root.doms k 0 }
   if root.empty then (.unsat, #[])
