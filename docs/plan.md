@@ -5,8 +5,8 @@ theorems in the semantics of [Logos](https://github.com/cvc5/logos). That
 semantics is the only fixed point. Algorithms, architecture and proof methods are
 open, and work that differs from existing solvers is preferred.
 
-**Current milestone: [2, the covering experiment](#milestones).** The solver works
-end to end for Booleans, integers and bit-vectors.
+**Current milestone: [3, competing engines](#milestones).** The solver works end to end
+for Booleans, integers and bit-vectors, with two unrelated engines.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
@@ -129,6 +129,10 @@ def Engine.Sound (e : Engine) : Prop :=
 `Sound` is stated and proven in `verification/`, so the solver compiles without
 Mathlib.
 
+Engines run in rounds. In the first, each gets a share of steps that takes it well under
+a second on most files. In each later one it starts again with eight times as many. Steps
+count work and not time, so an answer does not depend on the machine.
+
 ### Theories are added, not built in
 
 Datatypes and the other theories in [scope](../README.md#scope) have to fit without
@@ -184,6 +188,22 @@ This could give one soundness argument for many theories, and combine theories b
 intersecting cells rather than exchanging equalities. **The main risk** is that
 covers become too large, because each theory needs its own way to relate terms.
 
+### Second engine: repairing an assignment
+
+The [repair engine](../Eremos/Repair.lean) looks only for models. It gives every constant
+a value, and changes one at a time until all assertions hold. Local search is not new.
+What differs here is that it works on the graph of terms and not on clauses:
+
+- **Every Boolean term has a distance** to having the other value, computed from those of
+  its arguments. So a formula needs no normal form, and nested cases are no obstacle.
+- **Moves come from wishes.** A false assertion wishes to be true, and each operator turns
+  a wish for its result into wishes for its arguments, until they reach constants.
+- **Comparisons in the way get more weight** when no move helps, and the search starts
+  again from other values when it makes no progress.
+
+It never answers `unsat`, so its proof takes a few lines. It declines problems without
+integers, because covers find all models of bit-vectors that it finds.
+
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
 ## Milestones
@@ -194,11 +214,13 @@ Each has a result that would change the plan.
 | --- | --- | --- | --- |
 | **0. Foundation** (done) | two Lake projects, the Logos pin, the audit, one proven procedure | the proofs build from a clean checkout | the build is too slow for agents to iterate |
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
-| **2. Covering experiment** | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
+| **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Combination and breadth** | sharing facts between engines, then arrays, datatypes and quantifiers | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
-**Milestone 2 so far.** These are files solved from the 2026 SMT-LIB release by
+### Milestone 2: what covers can do
+
+These are files solved from the 2026 SMT-LIB release by
 [`scripts/benchmark.py`](../scripts/benchmark.py), with 2.5 seconds for each. No answer
 contradicts the status recorded in a file. A repeated run can differ by a few files.
 
@@ -218,20 +240,6 @@ For bit-vectors, the first 200 files of the sample of QF_BV show what each part 
 
 That is 63 of the first 70 files, and 46 of 50 that were held out.
 
-**Compared with cvc5**, by files that only one of them solves. Both have 2.5 seconds, and
-cvc5 has its default options:
-
-| 70 files of | Both | Only Eremos | Only cvc5 | Neither |
-| --- | --- | --- | --- | --- |
-| QF_LIA | 43 | 1 | 3 | 23 |
-| QF_NIA | 5 | 3 | 25 | 37 |
-| QF_IDL | 19 | 3 | 8 | 40 |
-| QF_BV | 56 | 7 | 2 | 5 |
-
-The seven files of QF_BV are all from one family, Sage2. With eager bit-blasting, cvc5
-solves four that Eremos does not, and Eremos eight that cvc5 does not. The sample is small
-and the limit is short, so this says that covers are worth pursuing for bit-vectors, and
-not that Eremos is the better solver. Nonlinear integers are the clear weakness.
 
 What was learned on the way:
 
@@ -249,12 +257,53 @@ What was learned on the way:
 - **How the search splits a bit-vector matters less than expected.** Splitting on the bit
   that makes a candidate model fail solves as many files as splitting on values.
 
-**Still to do:** the time spent in explanations and cover visits.
+**Covers are strong on bit-vectors and weak on nonlinear integers.** There they solve 8 of
+70 files, where cvc5 solves 29. The time spent in explanations and cover visits is still
+worth reducing.
 
-**A trial with datatypes** added recursive datatypes to a copy of the solver, with
-constructors, testers and selectors. The solver needed only additions, and refuted
-small problems about lists. The proofs were not finished. They need `Srt.toSmt` to be
-recursive, and lemmas about sorts to be proven by induction instead of by cases.
+### Milestone 3: engines that differ
+
+Files solved by each engine alone and by both in rounds, with 2.5 seconds for each:
+
+| | Covers | Repair | Only covers | Only repair | Rounds | Held out |
+| --- | --- | --- | --- | --- | --- | --- |
+| QF_LIA | 42 of 70 | 34 | 13 | 5 | 47 | 32 of 50 |
+| QF_NIA | 8 | 24 | 3 | 19 | 25 | 24 |
+| QF_IDL | 18 | 7 | 14 | 3 | 19 | 12 |
+| QF_BV | 61 | declines | | | 61 | 46 |
+
+So each engine solves files that the other does not, which is what this milestone asks
+for. What was learned on the way:
+
+- **Constants matter little, and restarts matter more.** Seven settings of the search each
+  solved 18 to 23 of 92 hard files, but 31 together. Starting again after 1,000 moves
+  without progress solved 29 with one setting.
+- **Work that is not counted breaks the rounds.** Looking for moves can follow too many
+  paths through shared terms, which made a share of 0.4 seconds take 10.
+
+**Compared with cvc5** on the same 70 files, by those that only one of them solves. Both
+have 2.5 seconds, and cvc5 has its default options:
+
+| | Both | Only Eremos | Only cvc5 | Neither |
+| --- | --- | --- | --- | --- |
+| QF_LIA | 44 | 3 | 2 | 21 |
+| QF_NIA | 16 | 9 | 13 | 32 |
+| QF_IDL | 18 | 1 | 6 | 45 |
+| QF_BV | 55 | 6 | 2 | 7 |
+
+The sample is small and the limit is short, so this shows where Eremos is worth pursuing,
+and not that it is the better solver. The six files of QF_BV are all from
+one family, Sage2.
+
+**Still to do:** refuting nonlinear problems. Of the 25 files of QF_NIA that Eremos solves,
+one is `unsat`.
+
+### A trial with datatypes
+
+A trial added recursive datatypes to a copy of the solver, with constructors, testers and
+selectors. The solver needed only additions, and refuted small problems about lists. The
+proofs were not finished. They need `Srt.toSmt` to be recursive, and lemmas about sorts to
+be proven by induction instead of by cases.
 
 ## Measuring success
 

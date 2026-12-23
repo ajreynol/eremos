@@ -11,8 +11,8 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end, on a small language and at low strength.** It
-reads SMT-LIB files with Booleans, integers and bit-vectors, and gives up on many problems that
-other solvers find easy. The [plan](docs/plan.md) describes what comes next.
+reads SMT-LIB files with Booleans, integers and bit-vectors, and gives up on many
+problems that other solvers find easy. The [plan](docs/plan.md) describes what comes next.
 
 ```console
 $ cat squares.smt2
@@ -24,8 +24,8 @@ $ cat squares.smt2
 $ .lake/build/bin/eremos squares.smt2
 sat
 (
-  (define-fun x () Int 10)
-  (define-fun y () Int 30)
+  (define-fun x () Int 18)
+  (define-fun y () Int 26)
 )
 ```
 
@@ -44,8 +44,8 @@ the operators on bit-vectors, integer arithmetic including multiplication, `div`
 `mod` by a literal other than `0`, `let`, `define-fun`, and incremental commands such as
 `push` and `check-sat-assuming`.
 
-**Next:** uninterpreted functions, reals, arrays, datatypes and quantifiers. **Strings, sequences and regular expressions are out of scope to
-start.**
+**Next:** uninterpreted functions, reals, arrays, datatypes and quantifiers. **Strings,
+sequences and regular expressions are out of scope to start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on
 standard error.

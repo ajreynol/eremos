@@ -1,9 +1,10 @@
 import Eremos.Cover.Search
+import Eremos.Repair
 
 /-!
 # The solver
 
-Tries each engine in turn. `verification/EremosProofs/Correct.lean` proves that a
+Tries each engine in turn, with few steps at first, and then with more. `verification/EremosProofs/Correct.lean` proves that a
 `sat` or `unsat` answer is correct in the semantics of Logos.
 -/
 
@@ -23,10 +24,29 @@ def runEngines (p : Problem) (limits : Limits) : List Engine → (reasons : List
 
 /-- The engines, in the order they run. To add one, also prove it sound in
 `verification/EremosProofs/Correct.lean`. -/
-def engines : List Engine := [Cover.engine]
+def engines : List Engine := [Repair.engine, Cover.engine]
+
+/-- The engine with a share of the steps: 8 times as many in each round. It starts again
+in each one, so the earlier rounds hardly count. -/
+def Engine.inRound (e : Engine) (round : Nat) : Engine :=
+  { e with run := fun p limits =>
+      e.run p { limits with steps := min limits.steps (e.first * 8 ^ round) } }
+
+/-- Run rounds until an engine answers or each has had all the steps that it may do. -/
+def runRounds (p : Problem) (limits : Limits) (es : List Engine) (round : Nat) :
+    (more : Nat) → Result
+  | 0 => runEngines p limits es []
+  | more + 1 =>
+    match runEngines p limits (es.map (·.inRound round)) [] with
+    | .unknown reason =>
+      match es.filter fun e => e.first * 8 ^ round < limits.steps with
+      | [] => .unknown reason
+      | rest => runRounds p limits rest (round + 1) more
+    | result => result
 
 def solve (p : Problem) (limits : Limits := {}) : Result :=
-  if p.wellFormed then runEngines p limits engines []
+  let chosen := engines.filter fun e => limits.engine.all (· == e.name)
+  if p.wellFormed then runRounds p limits chosen 0 10
   else .unknown "the problem is not well-formed"
 
 end Eremos

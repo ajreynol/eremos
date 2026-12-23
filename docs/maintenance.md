@@ -27,7 +27,10 @@ not mention is free to change**, including the architecture.
 1. Write the algorithm under `Eremos/` as an `Engine`. It may use mutable state,
    `partial` functions and any search strategy. Only what decides an `unsat`
    answer needs a proof, and that part must be a total function.
-2. Add it to `engines` in [`Eremos/Solve.lean`](../Eremos/Solve.lean).
+   Its steps must count all of its work, because engines share time by steps. Choose
+   `first`, its steps in the first round, so that they take well under a second.
+2. Add it to `engines` in [`Eremos/Solve.lean`](../Eremos/Solve.lean). The option
+   `--engine NAME` runs it alone.
 3. Prove `Engine.Sound` for it under `verification/EremosProofs/`, and use the
    proof in `engines_sound` in
    [`Correct.lean`](../verification/EremosProofs/Correct.lean).
@@ -39,6 +42,9 @@ not mention is free to change**, including the architecture.
 [`Eremos/Cover`](../Eremos/Cover) and
 [its proof](../verification/EremosProofs/Cover/Check.lean) are the example. The search
 is not proven, so it can change freely. Only the checker has a proof.
+[`Eremos/Repair.lean`](../Eremos/Repair.lean) is an engine that only looks for models. An
+operator that it does not know still works there, but gets no useful moves until
+`Graph.moves` has a case for it.
 
 ## Adding an operator or a sort
 

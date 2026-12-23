@@ -23,9 +23,13 @@ deriving Inhabited
 must depend on nothing else, such as the time taken. -/
 structure Limits where
   steps : Nat := 100000000
+  /-- The name of the only engine to use, if not all of them. -/
+  engine : Option String := none
 
 structure Engine where
   name : String
+  /-- How many steps to do in the first round (`solve`). -/
+  first : Nat
   /-- The problem is well-formed. -/
   run : Problem → Limits → Result
 

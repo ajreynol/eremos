@@ -3,15 +3,16 @@ import Eremos.Script
 /-!
 # The command line
 
-`eremos [--steps N] [FILE]` runs an SMT-LIB script from a file or from standard
+`eremos [--steps N] [--engine NAME] [FILE]` runs an SMT-LIB script from a file or from standard
 input.
 -/
 
-def usage : String := s!"usage: eremos [--steps N] [FILE]
+def usage : String := s!"usage: eremos [--steps N] [--engine NAME] [FILE]
 
 Run the SMT-LIB script in FILE, or in standard input if there is no FILE.
 
-  --steps N   give up on a problem after N steps (default {({} : Eremos.Limits).steps})"
+  --steps N      give up on a problem after N steps (default {({} : Eremos.Limits).steps})
+  --engine NAME  use one engine only: {", ".intercalate (Eremos.engines.map (·.name))}"
 
 structure Options where
   limits : Eremos.Limits := {}
@@ -20,6 +21,9 @@ structure Options where
 def parse : List String → Options → Option Options
   | [], o => some o
   | "--steps" :: n :: rest, o => do parse rest { o with limits.steps := ← n.toNat? }
+  | "--engine" :: name :: rest, o =>
+    if Eremos.engines.any (·.name == name) then parse rest { o with limits.engine := some name }
+    else none
   | arg :: rest, o =>
     if o.file.isSome || (arg.startsWith "-" && arg != "-") then none
     else parse rest { o with file := some arg }

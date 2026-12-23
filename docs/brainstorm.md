@@ -41,7 +41,7 @@ by expanding it.
 **Why:** The search can be numeric and unverified, and the check is short.
 **Open questions:** How to round numeric solutions to exact ones, and how large
 the identities get.
-**Revisit when:** Eremos can read nonlinear real problems.
+**Revisit when:** now, for nonlinear integers, which Eremos can hardly refute.
 
 ## X3 — decision diagrams over theory atoms
 
@@ -73,16 +73,6 @@ The evidence is a path of rewrites.
 disequalities and case splits.
 **Revisit when:** Eremos has a shared-term representation.
 
-## X6 — local search for models
-
-**Status:** proposed
-**Idea:** Start from an arbitrary assignment and repair it by local or continuous
-moves. The evidence is a model, checked by evaluating the formula.
-**Why:** It is simple, parallel, and strong on satisfiable problems that defeat
-systematic search.
-**Open questions:** Moves for arrays, datatypes and uninterpreted functions.
-**Revisit when:** Eremos can check a model.
-
 ## X7 — symmetry reduction
 
 **Status:** proposed
@@ -90,4 +80,4 @@ systematic search.
 search only one case of each symmetric group. The evidence is the permutation.
 **Why:** It can remove an exponential factor, and any engine could use it.
 **Open questions:** The cost of finding symmetries, and how often they occur.
-**Revisit when:** two engines exist that could share it.
+**Revisit when:** a family of benchmarks turns out to be symmetric.

@@ -11,6 +11,7 @@ import Eremos.Itv
 import Eremos.Linear
 import Eremos.Problem
 import Eremos.Reader
+import Eremos.Repair
 import Eremos.Rules
 import Eremos.Script
 import Eremos.Sexp

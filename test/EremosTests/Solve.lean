@@ -103,7 +103,7 @@ def word (n : Nat) : Node := ⟨.word 64 n, []⟩
 #guard solve ⟨#[p, x, y, ⟨.le, [1, 2]⟩, ⟨.eq, [0, 3]⟩], #[4]⟩ { steps := 0 } matches .unknown _
 
 /-- An engine's model is checked, not believed. -/
-def wrong : Engine := { name := "wrong", run := fun _ _ => .sat {} }
+def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .sat {} }
 
 #guard runEngines ⟨#[p], #[0]⟩ limits [wrong] [] matches .unknown _
 #guard runEngines ⟨#[p], #[0]⟩ limits [wrong, Cover.engine] [] matches .sat _
@@ -129,6 +129,41 @@ def satisfiable : Problem :=
 -- A cover that does hold can be learned, but refutes nothing.
 #guard !check satisfiable #[] #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
 #guard check ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ #[] #[.shrink (.node 1)]
+
+/-! ## Repairing an assignment -/
+
+/-- Whether this engine finds a model, which it does not check itself. -/
+def isRepaired (nodes : List Node) (asserts : List Nat) : Bool :=
+  let p : Problem := ⟨nodes.toArray, asserts.toArray⟩
+  match Repair.find p 100000 with
+  | some m => p.holds m
+  | none => false
+
+-- x * y = 391
+#guard isRepaired [x, y, ⟨.mul, [0, 1]⟩, int 391, ⟨.eq, [2, 3]⟩] [4]
+-- x * y = 6 ∧ x + y = -5
+#guard isRepaired [x, y, ⟨.mul, [0, 1]⟩, int 6, ⟨.eq, [2, 3]⟩, ⟨.add, [0, 1]⟩, int (-5),
+  ⟨.eq, [5, 6]⟩] [4, 7]
+-- Bounds with a coefficient: 3 * x ≤ -7 and ¬ (3 * x ≤ -10)
+#guard isRepaired [x, int 3, ⟨.mul, [1, 0]⟩, int (-7), ⟨.le, [2, 3]⟩, int (-10), ⟨.le, [2, 5]⟩,
+  ⟨.not, [6]⟩] [4, 7]
+-- x mod 7 = 5 ∧ x div 7 = -3
+#guard isRepaired [x, ⟨.mod 7, [0]⟩, int 5, ⟨.eq, [1, 2]⟩, ⟨.div 7, [0]⟩, int (-3),
+  ⟨.eq, [4, 5]⟩] [3, 6]
+-- (if p then x else y) = 3 ∧ (p = (x = y)) ∧ ¬ (x = 0 ∨ y = 0)
+#guard isRepaired [p, x, y, ⟨.ite, [0, 1, 2]⟩, int 3, ⟨.eq, [3, 4]⟩, ⟨.eq, [1, 2]⟩, ⟨.eq, [0, 6]⟩,
+  int 0, ⟨.eq, [1, 8]⟩, ⟨.eq, [2, 8]⟩, ⟨.or, [9, 10]⟩, ⟨.not, [11]⟩] [5, 7, 12]
+-- u + v = 0 ∧ u ≠ 0 for bit-vectors
+#guard isRepaired [⟨.const "u" (.word 8), []⟩, ⟨.const "v" (.word 8), []⟩,
+  ⟨.wordBinary .add 8, [0, 1]⟩, ⟨.word 8 0, []⟩, ⟨.eq, [2, 3]⟩, ⟨.eq, [0, 3]⟩, ⟨.not, [5]⟩] [4, 6]
+-- It gives up if there is no model: x * x = 2.
+#guard Repair.engine.run ⟨#[x, ⟨.mul, [0, 0]⟩, int 2, ⟨.eq, [1, 2]⟩], #[3]⟩ limits
+  matches .unknown _
+-- An engine can be chosen, and an engine that gives up does not stop the next one.
+#guard solve ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ { limits with engine := some "repair" }
+  matches .unknown _
+#guard solve ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ { limits with engine := some "cover" } matches .unsat
+#guard solve ⟨#[p, ⟨.not, [0]⟩], #[0, 1]⟩ limits matches .unsat
 
 /-! ## Added terms -/
 

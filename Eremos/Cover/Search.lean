@@ -720,6 +720,7 @@ def firstLimit : Nat := 30
 the terms can cost more than the search. -/
 def engine : Engine where
   name := "cover"
+  first := 400000
   run p limits :=
     let first := min limits.steps (firstLimit * p.nodes.size)
     match attempt p { size := p.nodes.size, index := {} } first with
