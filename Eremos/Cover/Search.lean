@@ -77,7 +77,9 @@ structure Context where
   with quantifiers, most terms do not matter in most cells. -/
   justify : Bool := false
   /-- Whether terms may be added. -/
-  grows : Bool
+  rich : Bool
+  /-- Whether terms may be added for functions and quantifiers. -/
+  grows : Bool := rich
 
 /-- Terms to add. -/
 inductive Request where
@@ -90,6 +92,19 @@ inductive Request where
   | unfold (x c : Nat)
   /-- The product of two integers. -/
   | product (a b : Nat)
+  /-- A position at which the sides of a false equation differ. -/
+  | witness (e : Nat)
+  /-- The highest position at which the sides of the comparison `i` differ. -/
+  | order (i : Nat)
+  /-- The bit of `u` at the position `j`, because of the node `i`. -/
+  | bit (i u j : Nat)
+  /-- What the bit that the node `n` stands for is in the term `t`, which is built from the one
+  that has it. -/
+  | lift (t n : Nat)
+  /-- The bit of the other side of the equation `e` at the position of the node `n`. -/
+  | transfer (e n : Nat)
+  /-- Whether the positions of two bits of one term are equal. -/
+  | collide (n m : Nat)
 deriving Inhabited
 
 /-- What was added to the search at one time. -/
@@ -307,9 +322,10 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
 
 /-- A term that keeps changing between two splits is no longer followed after this
 many changes, so that `x < y ∧ y < x` does not run forever. It is followed once more before
-the next split. For integers, the simplex finds what many small steps would, so there are few. -/
+the next split. For numbers, the simplex finds what many small steps would, so there are few.
+That a bit becomes known does not count: there are only so many. -/
 def maxChanges : Option Srt → Nat
-  | some (.word w) => 30 + w
+  | some (.word _) => 8
   | some .int => 2
   | _ => 30
 
@@ -350,8 +366,10 @@ def assign (t : Nat) (d : Dom) (reason : Option Reason) : SearchM Bool := do
     return s
   modify fun s => Id.run do
     let n := s.changes[t]!
-    let mut s := { s with changes := s.changes.set! t (n + 1) }
-    if n == 0 then s := { s with changed := s.changed.push t }
+    let mut s := s
+    if new.bits == old.bits then
+      s := { s with changes := s.changes.set! t (n + 1) }
+      if n == 0 then s := { s with changed := s.changed.push t }
     if n > maxChanges sort then return s
     return notify ctx s t
   return true
@@ -674,8 +692,15 @@ def follow : SearchM Bool := do
 
 /-- Split a cell: assume a fact, and return to its opposite if that is refuted. -/
 def guess (t : Nat) (d : Dom) : SearchM Unit := do
-  modify fun s => { s with levels := s.levels.push s.trail.size, followed := false }
-  let _ ← assign t d none
+  let ctx ← read
+  let old := (← get).doms.getD t .any
+  if (old.meet d).isEmpty then
+    -- That refutes nothing. The bits and the bounds of a term that is no longer followed can
+    -- contradict each other, so look at it again.
+    modify fun s => notify ctx { s with work := s.work + 1 } t
+  else
+    modify fun s => { s with levels := s.levels.push s.trail.size, followed := false }
+    let _ ← assign t d none
 
 /-- The Boolean term with the highest score that has no value yet. -/
 partial def nextBoolean : SearchM (Option Nat) := do
@@ -1206,6 +1231,200 @@ def mismatchedWord (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run 
         (computed.getD (.word w (wordFrom w d (suggestion ctx.arithmetic s i).floor)))
   return none
 
+/-- The most equations between bit-vectors to look at together. -/
+def maxLines : Nat := 500
+
+/-- A cover that fails in the cell, because the equations between bit-vectors that hold there
+imply one that does not, or are contradictory. Each one is solved modulo `2 ^ w` for a term with
+an odd coefficient, which is replaced in those that follow. -/
+def combine (ctx : Context) (s : Search) : Option (Cover × Axiom) := Id.run do
+  let g := ctx.graph
+  let mut lines : Array (Nat × Nat × Linear) := #[]
+  let mut goals : Array (Nat × Nat × Linear) := #[]
+  for i in ctx.words do
+    let ⟨.eq, [a, b]⟩ := g.nodes[i]! | continue
+    let some (.word w) := g.sorts[a]! | continue
+    let x := (g.sums[a]!.sub g.sums[b]!).wrap w
+    let d := s.doms[i]!.itv
+    if x.terms.isEmpty then continue
+    if d.isTrue then lines := lines.push (i, w, x)
+    else if d.isFalse then goals := goals.push (i, w, x)
+  if lines.isEmpty || lines.size > maxLines then return none
+  -- For each term that was solved for, when that was, its equation, and what it is a sum of.
+  let mut solved : Std.HashMap (Nat × Nat) (Nat × Linear × Linear) := {}
+  let reduce (solved : Std.HashMap (Nat × Nat) (Nat × Linear × Linear)) (i w : Nat)
+      (x : Linear) : Linear × Linear := Id.run do
+    let mut (x, from_) := (x, Linear.term i)
+    for _ in [0:maxLines + 1] do
+      let mut first : Option (Nat × Int × Linear × Linear) := none
+      for (t, k) in x.terms do
+        if let some (time, y, z) := solved[(w, t)]? then
+          if first.all (time < ·.1) then first := some (time, k, y, z)
+      let some (_, k, y, z) := first | break
+      x := (x.sub (y.scale k)).wrap w
+      from_ := (from_.sub (z.scale k)).wrap w
+    return (x, from_)
+  let cover (i w : Nat) (d : Bool) (from_ : Linear) : Cover × Axiom :=
+    let others := (from_.sub (.term i)).terms.map fun (j, k) => (j, -k)
+    ((i, .bool d) :: others.map fun (j, _) => (j, .bool false), .combine w i others)
+  for (i, w, x) in lines do
+    let (y, from_) := reduce solved i w x
+    if y.terms.isEmpty then
+      if y.const % (2 ^ w : Nat) != 0 then return some (cover i w false from_)
+    else if let some (t, k) := y.terms.find? (·.2 % 2 != 0) then
+      let k : Int := inverse w (k % (2 ^ w : Nat)).toNat
+      solved := solved.insert (w, t) (solved.size, (y.scale k).wrap w, (from_.scale k).wrap w)
+  for (i, w, x) in goals do
+    let (y, from_) := reduce solved i w x
+    if y.terms.isEmpty && y.const % (2 ^ w : Nat) == 0 then return some (cover i w true from_)
+  return none
+
+/-- The most positions for one term. -/
+def maxPositions : Nat := 24
+
+/-- The most nodes that stand for bits if no term is shifted by another. Then there is also a
+number for each position, so this is only for what a few positions show. -/
+def maxPlainBits : Nat := 300
+
+/-- The most false equations to find a position for. If a term is none of many numbers, then its
+value says more than a position for each of these. -/
+def maxDifferent : Nat := 8
+
+/-- What the bits at positions need in the cell: something to split on, or more terms. This is
+for a cell in which it matters by how much something is shifted, and that is not known, and for
+equations between bitwise terms that are false. -/
+def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request := Id.run do
+  let g := ctx.graph
+  -- Whether a node is one of the problem or of an instance, and decides about it in the cell.
+  let matter (i : Nat) : Bool :=
+    !g.synthetic.contains i && if ctx.justify then s.relevant[i]! else i < ctx.added
+  let truth (t : Nat) : Option Bool := s.doms[t]!.point?.map (· != 0)
+  let shifts := g.uses.shifts.filter fun i =>
+    matter i &&
+      ((g.nodes[i]!.args[1]?).all fun o => s.doms[o]!.point?.isNone)
+  if shifts.isEmpty && g.bits.size > maxPlainBits then return (none, [])
+  let isWord (t : Nat) : Bool := g.sorts[t]! matches some (.word _)
+  let bitwise (t : Nat) : Bool := g.nodes[t]!.op matches
+    .wordBinary .and _ | .wordBinary .or _ | .wordBinary .xor _
+  -- Positions to start from.
+  let mut requests : List Request := []
+  for i in g.uses.shifts do
+    if !matter i then continue
+    if let ⟨op, [u, o]⟩ := g.nodes[i]! then
+      if s.doms[o]!.point?.isSome then continue
+      let u := if op matches .wordBinary .lshr _ then u else i
+      unless g.asked.contains (i, o) do requests := .bit i u o :: requests
+      if u == i then
+        for t in g.uses.all[i]! do
+          if bitwise t then
+            if matter t && !g.asked.contains (t, o) then
+              requests := .bit t t o :: requests
+  let mut equations : Array Nat := #[]
+  let mut different := 0
+  for i in ctx.words do
+    if let ⟨.eq, [a, _]⟩ := g.nodes[i]! then
+      if isWord a && matter i then
+        match truth i with
+        | some false =>
+          if !shifts.isEmpty || g.nodes[i]!.args.any bitwise then
+            different := different + 1
+            unless g.asked.contains (i, i) do requests := .witness i :: requests
+        | some true => equations := equations.push i
+        | none => pure ()
+  if different > maxDifferent then return (none, [])
+  -- The terms that depend on a shift by a term.
+  let mut symbolic : Std.HashSet Nat := {}
+  let mut todo := shifts.toList
+  while !todo.isEmpty do
+    let t := todo.headD 0
+    todo := todo.tail
+    if symbolic.contains t then continue
+    symbolic := symbolic.insert t
+    for i in g.uses.all[t]! do
+      if matter i then
+        if isWord i then todo := i :: todo
+        else if equations.contains i then todo := g.nodes[i]!.args ++ todo
+  for i in ctx.words do
+    if let ⟨.wordLt, args⟩ := g.nodes[i]! then
+      if args.any symbolic.contains && matter i &&
+          !g.asked.contains (i, i) && (truth i).isSome then
+        requests := .order i :: requests
+  unless requests.isEmpty do return (none, requests)
+  -- The bits that matter.
+  let mut seen : Std.HashSet Nat := {}
+  let mut active : Array Nat := #[]
+  let mut stack := (g.roots.toList.filter fun (i, _) => matter i).map (·.2)
+  let mut fuel := 4 * Graph.maxBits
+  while !stack.isEmpty && fuel > 0 do
+    fuel := fuel - 1
+    let n := stack.headD 0
+    stack := stack.tail
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some b := g.bits[n]? | continue
+    active := active.push n
+    for t in b.tests do
+      if truth t == none then
+        let value : Bool := match g.nodes[t]! with
+          | ⟨.wordLt, [x, y]⟩ => suggestion ctx.arithmetic s x < suggestion ctx.arithmetic s y
+          | _ => s.phase[t]!
+        return (some (t, .bool value), [])
+    if b.guard.all fun (t, v) => truth t == some v then stack := b.parts ++ stack
+    stack := b.also ++ stack
+    for (e, m) in g.same.getD n [] do
+      if truth e == some true then stack := m :: stack
+  -- Equations say the same of both sides.
+  let mut sides : Std.HashMap Nat (List Nat) := {}
+  for e in equations do
+    for t in g.nodes[e]!.args do sides := sides.insert t (e :: sides.getD t [])
+  for n in active do
+    if let some b := g.bits[n]? then
+      -- A number is part of too many terms.
+      if g.linears[b.term]!.terms.isEmpty then continue
+      for e in sides.getD b.term [] do
+        let other := (g.nodes[e]!.args.find? (· != b.term)).getD b.term
+        if !g.asked.contains (e, n) && (g.positions.getD other []).length < maxPositions then
+          requests := .transfer e n :: requests
+      -- Terms that are built from this one.
+      for t in g.uses.all[b.term]! do
+        let node := g.nodes[t]!
+        let lifts := bitwise t || node.op matches .wordUnary .not _ | .wordUnary .neg _ ||
+          node.args[0]? == some b.term &&
+            node.op matches .wordBinary .urem _ | .wordBinary .shl _ | .wordBinary .lshr _
+        if lifts && (matter t || (g.compared[t]?).any matter) && !g.asked.contains (t, n) &&
+            (g.positions.getD t []).length < maxPositions then
+          requests := .lift t n :: requests
+  unless requests.isEmpty do return (none, requests)
+  let bit (n : Nat) : Option Bool :=
+    let b := s.doms[n]!.bits
+    if b.ones % 2 == 1 then some true else if b.zeros % 2 == 1 then some false else none
+  for n in active do
+    if (bit n).isNone && s.doms[n]!.point?.isNone then return (some (n, .num .top ⟨0, 1⟩), [])
+  -- One position has one bit.
+  let mut leaves : Std.HashMap (Nat × Int) (List Nat) := {}
+  for n in active do
+    let some b := g.bits[n]? | continue
+    unless b.parts.isEmpty do continue
+    let v := (s.doms[b.position]!.point?).getD (suggestion ctx.arithmetic s b.position).floor
+    let others := leaves.getD (b.term, v) []
+    for m in others do
+      if bit m != bit n then
+        let some c := g.bits[m]? | continue
+        if c.position == b.position then continue
+        let e := g.index[(⟨.eq, [c.position, b.position]⟩ : Node)]? <|>
+          g.index[(⟨.eq, [b.position, c.position]⟩ : Node)]?
+        match e with
+        | none => return (none, [.collide n m])
+        | some e =>
+          if !g.asked.contains (n, m) && !g.asked.contains (m, n) then return (none, [.collide n m])
+          if truth e == none then return (some (e, .bool true), [])
+          for (j, k) in [(c.position, b.position), (b.position, c.position)] do
+            let t : Node := ⟨.wordLt, [j, k]⟩
+            if let some t := g.index[t]? then
+              if truth t == none then return (some (t, .bool true), [])
+    leaves := leaves.insert (b.term, v) (n :: others)
+  return (none, [])
+
 /-- Restarts come after 100 times these numbers of conflicts. -/
 partial def luby (i : Nat) : Nat :=
   let rec size (k : Nat) : Nat := if 2 ^ k - 1 ≥ i then k else size (k + 1)
@@ -1284,9 +1503,26 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if ← learn conflict then return .done .unsat
       return ← loop limit restarts nextRestart
     let s ← get
+    if let some (c, a) := combine ctx s then
+      modify fun s => Id.run do
+        let batch := { level := s.levels.size, covers := #[s.covers.size] }
+        let s := (s.addAxiom c a).look ctx batch
+        return if s.levels.isEmpty then s else { s with batches := s.batches.push batch }
+      return ← loop limit restarts nextRestart
     if let some (t, d) := undecidedDivisor ctx s then
       guess t d
       return ← loop limit restarts nextRestart
+    unless ctx.grows do
+      for suggest in if ctx.linear then [true] else [true, false] do
+        let m := candidate ctx.problem a s suggest
+        modify fun s => { s with work := s.work + ctx.problem.nodes.size }
+        if ctx.problem.holds m then return .done (.sat m)
+    if ctx.rich then
+      let (split, bits) := positions ctx s
+      if let some (t, d) := split then
+        guess t d
+        return ← loop limit restarts nextRestart
+      unless bits.isEmpty do return .grow bits
     if ctx.grows then
       if ctx.linear then
         if let some (t, x) := fractional a s then
@@ -1330,10 +1566,6 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
           return ← loop limit restarts nextRestart
       unless requests.isEmpty do return .grow requests
     else
-      for suggest in if ctx.linear then [true] else [true, false] do
-        let m := candidate ctx.problem a s suggest
-        modify fun s => { s with work := s.work + ctx.problem.nodes.size }
-        if ctx.problem.holds m then return .done (.sat m)
       if ctx.linear then
         if let some (t, x) := fractional a s then
           guess t (.num (.atMost x.floor))
@@ -1486,6 +1718,55 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := max g.generation[a]! g.generation[b]! })
       let _ ← Graph.add ⟨.mul, [a, b]⟩
+    | .witness e =>
+      let g ← get
+      modify ({ · with current := g.generation[e]!, asked := g.asked.insert (e, e) })
+      if let ⟨.eq, [a, b]⟩ := g.nodes[e]! then
+        if let some (.word w) := g.sorts[a]! then
+          let z ← Graph.add ⟨.wordBinary .xor w, [a, b]⟩
+          let c ← Graph.lowestOf w z
+          Graph.root e (← Graph.bitOf w z c)
+    | .order i =>
+      let g ← get
+      modify ({ · with current := g.generation[i]!, asked := g.asked.insert (i, i) })
+      if let ⟨.wordLt, [a, b]⟩ := g.nodes[i]! then
+        if let some (.word w) := g.sorts[a]! then
+          let z ← Graph.add ⟨.wordBinary .xor w, [a, b]⟩
+          let c ← Graph.highestOf w z
+          Graph.root i (← Graph.bitOf w z c)
+          let n ← Graph.bitOf w a c
+          let m ← Graph.bitOf w b c
+          modify fun g => { g with
+            pending := g.pending.push (.order i n m), compared := g.compared.insert z i }
+    | .bit i u j =>
+      let g ← get
+      modify ({ · with current := g.generation[i]!, asked := g.asked.insert (i, j) })
+      if let some (.word w) := g.sorts[u]! then Graph.root i (← Graph.bitOf w u j)
+    | .lift t n =>
+      let g ← get
+      modify ({ · with current := g.generation[t]!, asked := g.asked.insert (t, n) })
+      if let (some (.word w), some bit) := (g.sorts[t]!, g.bits[n]?) then
+        let j ← match g.nodes[t]! with
+          | ⟨.wordBinary .shl _, [_, o]⟩ => Graph.shift w bit.position o true
+          | ⟨.wordBinary .lshr _, [_, o]⟩ => Graph.shift w bit.position o false
+          | _ => pure bit.position
+        Graph.root t (← Graph.bitOf w t j)
+    | .transfer e n =>
+      let g ← get
+      modify ({ · with current := g.generation[e]!, asked := g.asked.insert (e, n) })
+      if let (⟨.eq, [a, b]⟩, some bit) := (g.nodes[e]!, g.bits[n]?) then
+        if let some (.word w) := g.sorts[a]! then
+          let m ← Graph.bitOf w (if a == bit.term then b else a) bit.position
+          Graph.agree n m e
+    | .collide n m =>
+      let g ← get
+      modify ({ · with asked := g.asked.insert (n, m) })
+      if let (some x, some y) := (g.bits[n]?, g.bits[m]?) then
+        let node : Node := ⟨.eq, [x.position, y.position]⟩
+        let isNew := !(← get).index.contains node
+        let e ← Graph.add node
+        if isNew then modify fun g => { g with synthetic := g.synthetic.insert e }
+        Graph.agree n m e
   return covers
 
 /-- Search in larger and larger graphs. The nodes from `start` on and the covers `new` have
@@ -1499,6 +1780,7 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
       { g with patterns := g.patterns.insert i (g.choosePatterns i) }
     else g
   let axioms := g.axioms { p with nodes := g.nodes } start
+  let g := { g with pending := #[] }
   let comparisons := axioms.filterMap fun
     | ([(i, _), (j, _), (k, _)], _) => some (i, j, k)
     | _ => none
@@ -1529,7 +1811,7 @@ added. -/
 def attempt (p : Problem) (rich : Bool) (limit : Nat) : Result :=
   if (initial p).empty then .unknown "an assertion that is not Boolean"
   else
-    let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, grows := rich }
+    let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich }
     let (result, g, steps) := rounds p limit (Graph.ofProblem p) 0 #[] ctx {} rich
     match result with
     | .unsat =>

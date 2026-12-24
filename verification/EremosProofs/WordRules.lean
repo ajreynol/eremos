@@ -160,6 +160,44 @@ theorem wordNeg_sound (ha : f a = x) (hx : x < 2 ^ w) (hi : f i = ((2 ^ w - x) %
     · rw [Nat.mod_eq_of_lt (show 2 ^ w - x < 2 ^ w by omega),
         show 2 ^ w - (2 ^ w - x) = x by omega, Nat.mod_eq_of_lt hx]] at this
 
+theorem wordLowest_sound (ha : f a = x) (hx : x < 2 ^ w) (hi : f i = (lowestFrom x 0 w : Nat)) :
+    ∀ z ∈ impliedWord get i (.wordUnary .lowest w) [a], z.2.Allows (f z.1) := by
+  have ha' := hf a
+  rw [ha] at ha'
+  simp only [impliedWord, List.forall_mem_append, forall_mem_given, List.mem_cons,
+    List.not_mem_nil, or_false, forall_eq, hi]
+  refine ⟨⟨?_, ?_⟩, fun h => ?_⟩
+  · split
+    · next n h =>
+      obtain rfl := Dom.eq_of_point? ha' h
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hi, Int.toNat_natCast]
+      exact Dom.allows_itv.2 (mem_point.2 rfl)
+    · simp
+  · have := lowestFrom_le x w 0
+    exact Dom.allows_itv.2 (mem_atMost.2 (by omega))
+  · have := one_le_of_isTrue ha'.itv h
+    have := lowestFrom_lt hx (by omega)
+    exact Dom.allows_itv.2 (mem_atMost.2 (by omega))
+
+theorem wordHighest_sound (ha : f a = x) (hx : x < 2 ^ w) (hi : f i = (x.log2 : Nat)) :
+    ∀ z ∈ impliedWord get i (.wordUnary .highest w) [a], z.2.Allows (f z.1) := by
+  have ha' := hf a
+  rw [ha] at ha'
+  simp only [impliedWord, List.forall_mem_append, List.mem_cons, List.not_mem_nil, or_false,
+    forall_eq, hi]
+  refine ⟨?_, ?_⟩
+  · split
+    · next n h =>
+      obtain rfl := Dom.eq_of_point? ha' h
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hi, Int.toNat_natCast]
+      exact Dom.allows_itv.2 (mem_point.2 rfl)
+    · simp
+  · refine Dom.allows_itv.2 (mem_atMost.2 ?_)
+    by_cases h : x = 0
+    · simp [h]
+    · have := (Nat.log2_lt h).2 hx
+      omega
+
 omit hf in
 theorem mem_tighter_min {I J : Itv} {n : Int} (h : ∀ u, I.hi = some u → n ≤ u)
     (h' : ∀ u, J.hi = some u → n ≤ u) : ∀ u, tighter min I.hi J.hi = some u → n ≤ u := by

@@ -79,7 +79,7 @@ An answer is as good as:
   [compared with another solver](docs/maintenance.md#testing-the-reader) on random
   scripts.
 - **The meaning of a problem**, [`Problem.toSmt`](verification/EremosProofs/Meaning.lean),
-  which translates it to a Logos term in about 100 lines.
+  which translates it to a Logos term in about 130 lines.
 - **Lean's kernel**, which checks the proofs. They use only Lean's three standard
   axioms.
 - **Logos's semantics**, which says what the theorems mean. It differs from the

@@ -486,18 +486,49 @@ answer, but let the search look for instances in cells that were already contrad
 One file needs only the first of these, and takes 0.1 seconds instead of more than 15. After
 them, the first check finds nothing in 318 files, where it found something in 20 before.
 
+**Shifts by terms, and masks (done).** `x & ~((1 << s) - 1) = (x >> s) << s` is about all shifts
+`s` at once, and at width 64 there are too many values to try. Four parts deal with that:
+
+- **A bit at a position that is a term.** Bit `j` of `u` is the lowest bit of the node `u >> j`.
+  An [axiom](../Eremos/Cover/Axioms.lean) says what an operator does to it. For example, bit `j` of
+  `x << s` is `0` if `j < s`, and otherwise bit `j - s` of `x`. So one cover holds for all
+  positions, and the simplex reasons about `j` and `s`.
+- **A position that says why.** If `a ≠ b`, the operator `lowest` gives the first position where
+  they differ, which is that of the lowest one of `a xor b`. For `a < b`, `highest` gives the last.
+  The search asks for the bits of the terms there, and at the positions that it already knows. No
+  script has these two operators.
+- **Equations modulo `2 ^ w` together.** The simplex does not know that sums wrap. If a cell has no
+  other conflict, elimination over its equations of bit-vectors looks for a sum of them that
+  contradicts it, and that sum is one cover.
+- **Sums of bitwise operators.** `(a | b) + (a & b) = a + b` and `(a xor b) + 2 * (a & b) = a + b`
+  are axioms for terms that the problem has.
+
+Two samples of the files with bit-vectors and nonlinear arithmetic (UFBVDTNIA) show the effect, in
+4 seconds. Of the one that guided the work, 266 of 267 are solved instead of 252. Of the one that
+did not, it is 265 of 268 instead of 257. What was learned:
+
+- **Few positions are enough.** With no limit on them, files without shifts by terms got slower, and
+  two files of QF_BV with a model were lost. The search now tries a model first.
+- **If a term is none of many numbers, positions do not help.** One file excludes 64 powers of two.
+  Asking where the term differs from each of them took more than 10 seconds instead of 1.
+- **Bounds of bit-vectors creep too.** With 8 changes after a split instead of more than 64, a small
+  problem takes 0.06 seconds instead of 2.1, which were spent on explaining a conflict.
+- **A split must leave something.** The bits and the bounds of a term that is no longer followed can
+  contradict each other. A split outside of the bounds looked like a refutation, and the checker
+  rejected it.
+
 **The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
 seconds and with 14 at a time:
 
 | | Files | cvc5 | Eremos | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 802 | 643 | 714 | 73 | 2 |
+| UFDTLIA | 802 | 643 | 712 | 71 | 2 |
 | UFDTNIA | 115 | 90 | 101 | 14 | 3 |
 | UFBVDTLIA | 11 | 11 | 11 | 0 | 0 |
-| UFBVDTNIA | 72 | 72 | 64 | 0 | 8 |
-| All | 1000 | 816 | 890 | 87 | 13 |
+| UFBVDTNIA | 72 | 72 | 71 | 0 | 1 |
+| All | 1000 | 816 | 895 | 85 | 6 |
 
-For the 803 files that both refute, Eremos takes 70 seconds and cvc5 375. cvc5 runs with its
+For the 810 files that both refute, Eremos takes 73 seconds and cvc5 375. cvc5 runs with its
 default options. No refutation was rejected.
 
 **Still to do:**
@@ -505,13 +536,12 @@ default options. No refutation was rejected.
 1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
    each round matches all patterns again. In files with hundreds of rounds, that takes about a
    third of the time.
-2. **Bit-vectors with nonlinear arithmetic.** cvc5 refutes all files of UFBVDTNIA in the sample,
-   and Eremos misses one in nine.
+2. **Bits of sums.** `a + b` is `a | b` if no bit is one in both. Without that, Eremos does not
+   refute `(x & m) + (x & ~m) ≠ x` for a mask `m` of `s` ones, or `x & (x - 1) ≠ x - (x & -x)`.
+   Carries at a position would say more.
 3. **A build that checks its own cells.** The two checks above are not part of the repository yet.
 4. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 5. **Models with datatypes,** which `sat` needs.
-6. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover
-   says anything about such a shift until `n` and `o` have values.
 
 ## Measuring success
 

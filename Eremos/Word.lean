@@ -13,6 +13,11 @@ namespace Eremos
 inductive WordUnary where
   | not
   | neg
+  /-- The position of the lowest bit that is one, or the width if there is none. No script has
+  this operator, but the search uses it. -/
+  | lowest
+  /-- The same for the highest bit that is one, or `0` if there is none. -/
+  | highest
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-- Operators on two bit-vectors of one width that keep it. -/
@@ -28,9 +33,16 @@ inductive WordBinary where
   | lshr
 deriving DecidableEq, Repr, Hashable, Inhabited
 
+/-- The position of the lowest bit from `k` on that is one, among the next `n`, or else `k + n`. -/
+def lowestFrom (x k : Nat) : Nat → Nat
+  | 0 => k
+  | n + 1 => if x.testBit k then k else lowestFrom x (k + 1) n
+
 def WordUnary.apply (w x : Nat) : WordUnary → Nat
   | .not => 2 ^ w - 1 - x
   | .neg => 2 ^ w - x
+  | .lowest => lowestFrom x 0 w
+  | .highest => x.log2
 
 /-- Division by zero gives the greatest number, and the remainder is then `x`. -/
 def WordBinary.apply (w x y : Nat) : WordBinary → Nat

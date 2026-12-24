@@ -1,4 +1,5 @@
 import Eremos.Cover.Axioms
+import Eremos.WordRules
 
 /-!
 # A problem that grows
@@ -41,13 +42,16 @@ structure Uses where
   applications : Array Nat := #[]
   /-- The divisions by terms. -/
   divisions : Array Nat := #[]
+  /-- The shifts by terms. -/
+  shifts : Array Nat := #[]
   /-- Whether there are no products of terms. -/
   linear : Bool := true
 deriving Inhabited
 
-/-- Take note of a ground node. `sorts` has the sort of every node up to it, and `product`
-says whether it is a product of terms. -/
-def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (product : Bool) : Uses :=
+/-- Take note of a ground node. `sorts` has the sort of every node up to it, `product` says
+whether it is a product of terms, and `shift` whether it is a shift by a term. -/
+def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (product shift : Bool) :
+    Uses :=
   let args := n.args.eraseDups
   let use (a : Array (Array Nat)) (l : List Nat) := l.foldl (fun a t => a.modify t (·.push i)) a
   let isWord (t : Nat) : Bool := sorts[t]! matches some (.word _)
@@ -58,6 +62,7 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
     datatypes := match sorts[i]! with
       | some (.datatype d) => u.datatypes.push (i, d)
       | _ => u.datatypes
+    shifts := if shift then u.shifts.push i else u.shifts
     linear := u.linear && !product }
   match n with
   | ⟨.const .., _⟩ => if sorts[i]! matches some .int then { u with constants := u.constants.push i } else u
@@ -74,6 +79,19 @@ structure Made where
   terms : List Nat
   result : Nat
   witness : Bool
+deriving Inhabited
+
+/-- What the bit of a term at a position depends on. -/
+structure Bit where
+  term : Nat
+  position : Nat
+  /-- Comparisons of positions that have to be known first. -/
+  tests : List Nat := []
+  /-- The bits that it depends on, if the test, if any, has this value. -/
+  parts : List Nat := []
+  guard : Option (Nat × Bool) := none
+  /-- Bits that matter in any case. -/
+  also : List Nat := []
 deriving Inhabited
 
 structure Graph where
@@ -115,6 +133,25 @@ structure Graph where
   instances : Std.HashMap Nat (Array Made) := {}
   /-- Equations to split on, although the problem does not have them. -/
   shared : Std.HashSet Nat := {}
+  /-- What the search knows of each node that stands for a bit at a position. -/
+  bits : Std.HashMap Nat Bit := {}
+  /-- The positions at which there is a node for a bit of a term, and these nodes. -/
+  positions : Std.HashMap Nat (List (Nat × Nat)) := {}
+  /-- The nodes for bits, and the equations of positions, that nothing else has made. -/
+  synthetic : Std.HashSet Nat := {}
+  /-- The bits that were asked for, each with the node that it was asked for. -/
+  roots : Array (Nat × Nat) := #[]
+  /-- What the search has asked for. -/
+  asked : Std.HashSet (Nat × Nat) := {}
+  /-- For the node of a bit, equations and the nodes of the bits that are the same because of
+  them. -/
+  same : Std.HashMap Nat (List (Nat × Nat)) := {}
+  /-- What says where the sides of a comparison differ, with the comparison. -/
+  compared : Std.HashMap Nat Nat := {}
+  /-- Terms for sums that are positions. -/
+  sumsOf : Std.HashMap Linear Nat := {}
+  /-- Axioms about positions that are new. -/
+  pending : Array Position := #[]
 deriving Inhabited
 
 abbrev GraphM := StateM Graph
@@ -184,7 +221,11 @@ def push (g : Graph) (n : Node) : Graph :=
   let u := { u with
     all := u.all.push #[], functions := u.functions.push #[]
     equations := u.equations.push #[], branches := u.branches.push #[] }
-  { g with uses := if free.isEmpty then u.add g.sorts i n product else u }
+  let shift := match n with
+    | ⟨.wordBinary .shl _, [_, o]⟩ | ⟨.wordBinary .lshr _, [_, o]⟩ =>
+      !g.linears[o]!.terms.isEmpty
+    | _ => false
+  { g with uses := if free.isEmpty then u.add g.sorts i n product shift else u }
 
 /-- Whether a node is a product of terms that are not constant. -/
 def isProduct (g : Graph) (i : Nat) : Bool := g.nodes[i]!.op matches .mul && g.linears[i]! == .term i
@@ -246,7 +287,8 @@ def relateProduct (i : Nat) : GraphM Unit := do
 
 /-- Whether a node is a sum of its arguments modulo `2 ^ w`. -/
 def isSum : Op → Bool
-  | .wordUnary _ _ | .wordBinary .add _ | .wordBinary .mul _ | .wordBinary .shl _ => true
+  | .wordUnary .not _ | .wordUnary .neg _
+  | .wordBinary .add _ | .wordBinary .mul _ | .wordBinary .shl _ => true
   | _ => false
 
 /-- Add `a mod k`, with the terms that its axiom needs. -/
@@ -298,6 +340,13 @@ def addTerms (start : Nat) : GraphM Unit := do
         let _ ← add ⟨.wordLt, [b, a]⟩
         let _ ← add ⟨.wordBinary .xor w, [a, b]⟩
       | _ => pure ()
+    | ⟨.wordBinary .and w, [a, b]⟩ | ⟨.wordBinary .or w, [a, b]⟩ | ⟨.wordBinary .xor w, [a, b]⟩ =>
+      if let some n := g.index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? then
+        for op in [WordBinary.or, .xor] do
+          if let some r := g.index[(⟨.wordBinary op w, [a, b]⟩ : Node)]? then
+            let rest ← if op == .or then pure n else add ⟨.wordBinary .add w, [n, n]⟩
+            let sum ← add ⟨.wordBinary .add w, [a, b]⟩
+            let _ ← add ⟨.eq, [← add ⟨.wordBinary .add w, [r, rest]⟩, sum]⟩
     | ⟨.mod k, [a]⟩ => let _ ← addMod k a
     | ⟨.quotient, [a, b]⟩ | ⟨.remainder, [a, b]⟩ => addDivision a b
     | ⟨.mul, _⟩ => relateProduct i
@@ -308,11 +357,185 @@ def addTerms (start : Nat) : GraphM Unit := do
           let m ← addMod (2 ^ w : Nat) (← addLinear x)
           let _ ← add ⟨.eq, [← add ⟨.wordToInt, [i]⟩, m]⟩
 
+/-! ## Bits at a position -/
+
+/-- The most nodes that stand for bits. -/
+def maxBits : Nat := 3000
+
+/-- A bit-vector of width `w` with this value. `build` adds it if there is none. -/
+def ofSum (w : Nat) (x : Linear) (build : GraphM Nat) : GraphM Nat := do
+  let x := x.wrap w
+  let g ← get
+  let plain : Option Nat := match x with
+    | ⟨0, [(t, 1)]⟩ => if g.sorts[t]! == some (.word w) then some t else none
+    | _ => none
+  if x.terms.isEmpty then add ⟨.word w (x.const % (2 ^ w : Nat)).toNat, []⟩
+  else if let some t := plain then return t
+  else if let some t := g.sumsOf[x]? then return t
+  else
+    let t ← build
+    modify fun g => { g with sumsOf := g.sumsOf.insert x t }
+    return t
+
+/-- The sum of two positions, or their difference. -/
+def shift (w : Nat) (j o : Nat) (up : Bool) : GraphM Nat := do
+  let g ← get
+  let (x, y) := (g.sums[j]!, g.sums[o]!)
+  ofSum w (if up then x.add y else x.sub y) do
+    add ⟨.wordBinary .add w, [j, ← if up then pure o else add ⟨.wordUnary .neg w, [o]⟩]⟩
+
+/-- The exponent, if a node is a power of two. -/
+def powerOf (g : Graph) (w m : Nat) : Option Nat :=
+  let x := g.linears[m]!
+  if x.terms.isEmpty then (exponent? x.const).filter (· < w) else none
+
+mutual
+
+/-- Add the node for the bit of `u` at the position `j`, with those that it depends on. -/
+partial def bitOf (w u j : Nat) : GraphM Nat := do
+  let node : Node := ⟨.wordBinary .lshr w, [u, j]⟩
+  let isNew := !(← get).index.contains node
+  let n ← add node
+  if isNew then modify fun g => { g with synthetic := g.synthetic.insert n }
+  if (← get).bits.contains n || (← get).bits.size ≥ maxBits then return n
+  modify fun g => { g with
+    bits := g.bits.insert n { term := u, position := j }
+    positions := g.positions.insert u ((j, n) :: g.positions.getD u []) }
+  let say (axiomParts : List Nat) (b : Bit) : GraphM Unit := modify fun g => { g with
+    bits := g.bits.insert n { b with term := u, position := j }
+    pending := g.pending.push (.bit n axiomParts) }
+  let less (a b : Nat) : GraphM Nat := add ⟨.wordLt, [a, b]⟩
+  let g ← get
+  if let some c := g.index[(⟨.wordUnary .lowest w, [u]⟩ : Node)]? then
+    let lt ← less j c
+    modify fun g => { g with pending := g.pending.push (.below n c lt) }
+  if let some c := g.index[(⟨.wordUnary .highest w, [u]⟩ : Node)]? then
+    let lt ← less c j
+    modify fun g => { g with pending := g.pending.push (.above n c lt) }
+  let sum := g.sums[u]!
+  let both (a b : Nat) : GraphM Unit := do
+    let parts := [← bitOf w a j, ← bitOf w b j]
+    say parts { term := u, position := j, parts }
+  -- The bits of `-1 - a`.
+  let inverted (a : Nat) : GraphM Unit := do
+    let x ← bitOf w a j
+    say [x] { term := u, position := j, parts := [x] }
+  -- The bits of `a * 2 ^ k`.
+  let scaled (a k : Nat) : GraphM Unit := do
+    let o ← add ⟨.word w k, []⟩
+    let x ← bitOf w a (← shift w j o false)
+    let lt ← less j o
+    say [x, lt, o]
+      { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, false) }
+  -- The bits of `a - 1` or `-a`.
+  let below (a : Nat) : GraphM Unit := do
+    let c ← lowestOf w a
+    let x ← bitOf w a j
+    let lt ← less j c
+    let gt ← less c j
+    let also := [← bitOf w a c]
+    say [x, c, lt, gt]
+      { term := u, position := j, tests := [lt, gt], parts := [x], guard := some (gt, true), also }
+  if g.linears[u]!.terms.isEmpty then say [] { term := u, position := j }
+  else match g.nodes[u]! with
+    | ⟨.wordBinary .and _, [a, b]⟩ | ⟨.wordBinary .or _, [a, b]⟩
+    | ⟨.wordBinary .xor _, [a, b]⟩ => both a b
+    | ⟨.ite, [c, a, b]⟩ =>
+      let parts := [← bitOf w a j, ← bitOf w b j]
+      say parts { term := u, position := j, tests := [c], parts }
+    | ⟨.wordBinary .lshr _, [a, o]⟩ =>
+      let d ← shift w j o true
+      let x ← bitOf w a d
+      let lt ← less d j
+      say [x, lt]
+        { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, false) }
+    | ⟨.wordBinary .urem _, [a, m]⟩ =>
+      if let some k := g.powerOf w m then
+        let o ← add ⟨.word w k, []⟩
+        let x ← bitOf w a j
+        let lt ← less j o
+        say [x, lt, o]
+          { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, true) }
+    | ⟨.wordBinary .udiv _, [a, m]⟩ =>
+      if let some k := g.powerOf w m then
+        let o ← add ⟨.word w k, []⟩
+        let d ← shift w j o true
+        let x ← bitOf w a d
+        let lt ← less d j
+        say [x, lt, o]
+          { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, false) }
+    | ⟨.wordUnary .not _, [a]⟩ => inverted a
+    | ⟨.wordUnary .neg _, [a]⟩ => below a
+    | ⟨.wordBinary .shl _, [a, o]⟩ =>
+      let amount := g.linears[o]!
+      if amount.terms.isEmpty then
+        if amount.const < w then scaled a amount.const.toNat
+      else
+        let x ← bitOf w a (← shift w j o false)
+        let lt ← less j o
+        say [x, lt]
+          { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, false) }
+    | ⟨op, args⟩ =>
+      -- What the sum says that it is, or a sum or product with a constant.
+      let withConstant (a b : Nat) : GraphM Unit := do
+        let y := g.sums[b]!
+        if op matches .wordBinary .add _ then
+          if (y.sub { const := -1 }).wrap w == {} then below a
+        else if op matches .wordBinary .mul _ then
+          if let some k := exponent? (y.const % (2 ^ w : Nat)) then scaled a k
+      match sum with
+      | ⟨c, [(t, k)]⟩ =>
+        if t == u || g.sorts[t]! != some (.word w) then pure ()
+        else if c == -1 && k == -1 then inverted t
+        else if (c == -1 && k == 1) || (c == 0 && k == -1) then below t
+        else if c == 0 then
+          if let some e := exponent? (k % (2 ^ w : Nat)) then scaled t e
+      | _ =>
+        if let [a, b] := args then
+          if g.sums[b]!.terms.isEmpty then withConstant a b
+          else if g.sums[a]!.terms.isEmpty then withConstant b a
+  return n
+
+/-- Add the position of the lowest bit of `a`, and the bit there. -/
+partial def lowestOf (w a : Nat) : GraphM Nat := do
+  let node : Node := ⟨.wordUnary .lowest w, [a]⟩
+  if let some c := (← get).index[node]? then return c
+  let c ← add node
+  for (j, n) in (← get).positions.getD a [] do
+    let lt ← add ⟨.wordLt, [j, c]⟩
+    modify fun g => { g with pending := g.pending.push (.below n c lt) }
+  let _ ← bitOf w a c
+  return c
+
+end
+
+/-- The same for the highest bit. -/
+def highestOf (w a : Nat) : GraphM Nat := do
+  let node : Node := ⟨.wordUnary .highest w, [a]⟩
+  if let some c := (← get).index[node]? then return c
+  let c ← add node
+  for (j, n) in (← get).positions.getD a [] do
+    let lt ← add ⟨.wordLt, [c, j]⟩
+    modify fun g => { g with pending := g.pending.push (.above n c lt) }
+  let _ ← bitOf w a c
+  return c
+
+/-- Say that two nodes stand for the same bit if an equation `e` holds, of the terms or of the
+positions. -/
+def agree (n m e : Nat) : GraphM Unit :=
+  modify fun g => { g with
+    pending := g.pending.push (.agree n m e)
+    same := (g.same.insert n ((e, m) :: g.same.getD n [])).insert m ((e, n) :: g.same.getD m []) }
+
+/-- Ask for a bit because of the node `i`. -/
+def root (i n : Nat) : GraphM Unit := modify fun g => { g with roots := g.roots.push (i, n) }
+
 /-- The axioms about the nodes from `start` on. `p` has the nodes of the graph. -/
 def axioms (g : Graph) (p : Problem) (start : Nat) : Array (Cover × Axiom) :=
   let t : Tables := {
     sorts := g.sorts, linears := g.linears, sums := g.sums, polynomials := g.polynomials
     free := g.free }
+  g.pending.flatMap (fun b => ((b.covers p t).map ((·, .position b))).toArray) ++
   (Array.range' start (g.nodes.size - start)).flatMap fun i =>
     if g.isOpen i then #[]
     else ((axiomsOf p t g.index i g.nodes[i]!).map ((·, .node i))).toArray

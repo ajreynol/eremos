@@ -216,6 +216,40 @@ def dividing (rest : String) (lines : List String) : Bool :=
 #guard outputs "(declare-sort U 0) (assert (forall ((x U)) false)) (check-sat)" ["unsat"]
 #guard outputs "(declare-sort U 0) (assert (forall ((x U)) (= x x))) (check-sat)" ["unknown"]
 
+/-! ## Shifts by terms, and masks -/
+
+/-- A script about bit-vectors that are too wide to try all shifts, with a mask of `n` ones. -/
+def shifts (formula : String) : String :=
+  "(define-sort W () (_ BitVec 64)) (declare-const x W) (declare-const y W) (declare-const s W)
+  (declare-const n W) (declare-const j W) (define-fun zero () W (_ bv0 64))
+  (define-fun one () W (_ bv1 64)) (define-fun w () W (_ bv64 64))
+  (define-fun ones ((n W)) W (bvsub (bvshl one n) one))
+  (assert " ++ formula ++ ") (check-sat)"
+
+#guard outputs (shifts "(and (bvult s w) (= (bvshl one s) zero))") ["unsat"]
+#guard outputs (shifts "(= (bvshl one s) zero)") ["sat"]
+-- A mask that clears the lowest bits, and two shifts that are one.
+#guard outputs (shifts "(and (bvult s w)
+  (distinct (bvand x (bvnot (ones s))) (bvshl (bvlshr x s) s)))") ["unsat"]
+#guard outputs (shifts "(and (bvult zero s) (bvult s w)
+  (distinct (bvlshr x s) (bvlshr (bvlshr x (bvsub s one)) one)))") ["unsat"]
+-- Bit `j` of `n` ones that start at bit `s`. It is one if `s ≤ j < s + n`.
+#guard outputs (shifts "(and (bvule s j) (bvult j w) (bvult n w) (bvult s w) (bvult j (bvadd s n))
+  (distinct (bvand (bvshl (ones n) s) (bvshl one j)) (bvshl one j)))") ["unsat"]
+#guard outputs (shifts "(and (bvult j w) (bvult n w) (bvuge (bvadd j n) w)
+  (= (bvshl one j) (bvand (bvlshr x n) (bvshl one j))))") ["unsat"]
+-- Two words that are the same at every position.
+#guard outputs (shifts "(distinct (bvand x (bvor x y)) x)") ["unsat"]
+#guard outputs (shifts "(distinct (bvand x (bvor x y)) y)") ["sat"]
+-- Without its lowest one, a word has no bit in common with that one.
+#guard outputs (shifts "(distinct (bvand x (bvsub (bvand x (bvneg x)) one)) zero)") ["unsat"]
+#guard outputs (shifts "(distinct (bvadd (bvor x y) (bvand x y)) (bvadd x y))") ["unsat"]
+#guard outputs (shifts "(distinct (bvadd (bvxor x y) (bvmul (_ bv2 64) (bvand x y)))
+  (bvadd x y))") ["unsat"]
+-- Three equations together, modulo `2 ^ 64`.
+#guard outputs (shifts "(and (= y (bvsub n one)) (= j (bvadd s one)) (= s (bvor x y))
+  (distinct (bvadd x (bvsub n (bvand x y))) j))") ["unsat"]
+
 /-! ## What Eremos does not support -/
 
 #guard outputs "(declare-const x Real) (check-sat)" ["unknown"]

@@ -1,5 +1,6 @@
 import Eremos.Cover.Axioms
 import EremosProofs.Bridge
+import EremosProofs.Cover.Position
 import EremosProofs.Linear
 import EremosProofs.Polynomial
 import EremosProofs.Quantifier
@@ -43,9 +44,6 @@ theorem true_extend {p : Problem} (hp : p.wellFormed = true) (nodes : Array Node
   exact h a ha
 
 /-! ## Axioms -/
-
-/-- Some term has a value in its domain. -/
-def Holds (c : Cover) (v : Nat → SmtValue) : Prop := ∃ l ∈ c, v l.1 ∈ l.2
 
 section
 
@@ -235,6 +233,100 @@ theorem division_sound {index : Index} {a b q t r e : Nat} {x y z : Int}
   rw [he, SmtValue.Boolean.injEq, hiff, ht, hz hy, hw hy, SmtValue.Numeral.injEq]
   exact (Int.mul_ediv_add_emod _ _).symm
 
+/-- What the line of an equation is. -/
+theorem lineAt_spec {w i : Nat} {x : Linear} (h : lineAt p p.tables w i = some x) :
+    ∃ b, p.den M i = .Boolean b ∧
+      (b = true ↔ x.eval (numOf (p.den M)) ≡ 0 [ZMOD (2 ^ w : Nat)]) := by
+  unfold lineAt Problem.tables at h
+  split at h
+  · next a b hi =>
+    split at h
+    · next ha =>
+      simp only [Option.some.injEq] at h
+      subst h
+      obtain ⟨u, v, c, hargs, hc, hiff⟩ := spec_eq (spec_node hp hM hi)
+      have hs := spec_eq_typeof (spec_node hp hM hi)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      have ht := Problem.typeof_den hM ha
+      obtain ⟨x, hx, hax⟩ := eq_wordValue_of_typeof ht
+      obtain ⟨y, hy, hby⟩ := eq_wordValue_of_typeof (hs.symm.trans ht)
+      refine ⟨c, hc, ?_⟩
+      rw [hiff, ← hargs.1, ← hargs.2, hax, hby, Linear.eval_sub]
+      have key := (sum_spec hp hM hx hax).sub (sum_spec hp hM hy hby)
+      constructor
+      · intro h
+        obtain ⟨_, rfl⟩ := wordValue_inj h
+        simpa using key
+      · intro h
+        have h := key.symm.trans h
+        rw [eq_of_modEq hx hy (by simpa using h.add_right (y : Int))]
+    · simp at h
+  · simp at h
+
+theorem combined_spec {w : Nat} {others : List (Nat × Int)} {x : Linear}
+    (h : combined p p.tables w others = some x) :
+    x.eval (numOf (p.den M)) ≡ 0 [ZMOD (2 ^ w : Nat)] ∨
+      Holds (others.map fun (i, _) => (i, Dom.bool false)) (p.den M) := by
+  induction others generalizing x with
+  | nil =>
+    simp only [combined, Option.some.injEq] at h
+    subst h
+    exact .inl (by simp [Linear.eval_of_terms])
+  | cons l rest ih =>
+    obtain ⟨i, k⟩ := l
+    simp only [combined, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨y, hy, z, hz, rfl⟩ := h
+    obtain ⟨b, hb, hiff⟩ := lineAt_spec hp hM hy
+    rw [List.map_cons, holds_cons]
+    cases b
+    · exact .inr (.inl (by rw [hb]; exact Dom.mem_bool.2 rfl))
+    · rcases ih hz with h | h
+      · left
+        rw [Linear.eval_add, Linear.eval_scale]
+        simpa using ((hiff.1 rfl).mul_left k).add h
+      · exact .inr (.inr h)
+
+theorem combineCovers_sound {w e : Nat} {others : List (Nat × Int)} :
+    ∀ c ∈ combineCovers p p.tables w e others, Holds c (p.den M) := by
+  unfold combineCovers
+  split
+  · next x y hx hy =>
+    obtain ⟨b, hb, hiff⟩ := lineAt_spec hp hM hx
+    have key := Linear.eval_wrap (f := numOf (p.den M)) w (x.sub y)
+    rw [Linear.eval_sub] at key
+    dsimp only
+    split
+    · next h =>
+      rw [h, Linear.eval_const] at key
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, holds_cons, hb,
+        Dom.mem_bool]
+      rcases combined_spec hp hM hy with h | h
+      · exact .inl (hiff.2 (by simpa using key.symm.add h))
+      · exact .inr h
+    · split
+      · next h =>
+        rw [Linear.eval_of_terms _ h.1] at key
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, holds_cons, hb,
+          Dom.mem_bool]
+        rcases combined_spec hp hM hy with h' | h'
+        · refine .inl (Bool.eq_false_iff.2 fun hb => h.2 ?_)
+          have := key.trans ((hiff.1 hb).sub h')
+          simpa [Int.ModEq] using this
+        · exact .inr h'
+      · simp
+  · simp
+
+omit hp hM in
+/-- An equation holds if its sides are equal. -/
+theorem equation_true {e a b : Nat} (he : Op.Spec .eq ([a, b].map (p.den M)) (p.den M e))
+    (h : p.den M a = p.den M b) :
+    ∀ c ∈ ([[(e, .bool true)]] : List Cover), Holds c (p.den M) := by
+  obtain ⟨u, v, c, huv, he, hiff⟩ := spec_eq he
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at huv
+  simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left, he,
+    Dom.mem_bool]
+  rw [hiff, ← huv.1, ← huv.2, h]
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
@@ -366,6 +458,87 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         hbool hi]
       exact decide_eq_decide.2 (by omega)
     · simp
+  · next w a b =>
+    split
+    · next e he =>
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+      obtain ⟨n, hn, u, hu, s, hs, he⟩ := he
+      obtain ⟨x, y, hx, hy, hxy, hi⟩ := spec_wordBinary hspec
+      obtain ⟨x', y', _, _, hxy', hn⟩ := spec_wordBinary (spec_find hp hM hn)
+      obtain ⟨r, m, _, _, hrm, hu⟩ := spec_wordBinary (spec_find hp hM hu)
+      obtain ⟨x'', y'', _, _, hxy'', hs⟩ := spec_wordBinary (spec_find hp hM hs)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy hxy' hxy'' hrm
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hxy'.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hxy'.2)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hxy''.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hxy''.2)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hi.symm.trans hrm.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hn.symm.trans hrm.2)
+      refine equation_true (spec_find hp hM he) ?_
+      simp only [hu, hs, WordBinary.apply, Nat.add_mod_mod, Nat.mod_add_mod, or_add_and]
+    · simp
+  · next w a b =>
+    split
+    · next e he =>
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+      obtain ⟨n, hn, d, hd, u, hu, s, hs, he⟩ := he
+      obtain ⟨x, y, hx, hy, hxy, hi⟩ := spec_wordBinary hspec
+      obtain ⟨x', y', _, _, hxy', hn⟩ := spec_wordBinary (spec_find hp hM hn)
+      obtain ⟨m, m', _, _, hmm, hd⟩ := spec_wordBinary (spec_find hp hM hd)
+      obtain ⟨r, m'', _, _, hrm, hu⟩ := spec_wordBinary (spec_find hp hM hu)
+      obtain ⟨x'', y'', _, _, hxy'', hs⟩ := spec_wordBinary (spec_find hp hM hs)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy hxy' hxy'' hrm hmm
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hxy'.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hxy'.2)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hxy''.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hxy''.2)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hn.symm.trans hmm.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hn.symm.trans hmm.2)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hi.symm.trans hrm.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hd.symm.trans hrm.2)
+      refine equation_true (spec_find hp hM he) ?_
+      simp only [hu, hs, WordBinary.apply, Nat.add_mod_mod, Nat.mod_add_mod, xor_add_and]
+    · simp
+  -- The lowest bit that is one, and the highest one.
+  · next w a =>
+    split
+    · next n hn =>
+      obtain ⟨x, hx, hargs, hi⟩ := spec_wordUnary hspec
+      obtain ⟨x', y, _, hy, hxy, hn⟩ := spec_wordBinary (spec_find hp hM hn)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hxy
+      obtain ⟨_, rfl⟩ := wordValue_inj (hargs.symm.trans hxy.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hi.symm.trans hxy.2)
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, holds_cons, holds_nil,
+        mem_point_word hx hargs, mem_isBit (Nat.mod_lt _ (Nat.two_pow_pos w)) hn]
+      by_cases h0 : x = 0
+      · simp [h0]
+      · right
+        have hlt := lowestFrom_lt hx h0
+        have hw := Nat.lt_two_pow_self (n := w)
+        rw [WordUnary.apply, WordBinary.apply, Nat.mod_eq_of_lt (a := lowestFrom x 0 w) (by omega),
+          ite_eq_left hlt, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self ..) hx),
+          Nat.testBit_div_two_pow, Nat.zero_add]
+        exact testBit_lowestFrom x w 0 (by omega)
+    · simp
+  · next w a =>
+    split
+    · next n hn =>
+      obtain ⟨x, hx, hargs, hi⟩ := spec_wordUnary hspec
+      obtain ⟨x', y, _, hy, hxy, hn⟩ := spec_wordBinary (spec_find hp hM hn)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hxy
+      obtain ⟨_, rfl⟩ := wordValue_inj (hargs.symm.trans hxy.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hi.symm.trans hxy.2)
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, holds_cons, holds_nil,
+        mem_point_word hx hargs, mem_isBit (Nat.mod_lt _ (Nat.two_pow_pos w)) hn]
+      by_cases h0 : x = 0
+      · simp [h0]
+      · right
+        rw [WordUnary.apply, WordBinary.apply, Nat.mod_eq_of_lt (log2_lt_two_pow hx),
+          ite_eq_left ((Nat.log2_lt h0).2 hx),
+          Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self ..) hx),
+          Nat.testBit_div_two_pow, Nat.zero_add]
+        exact Nat.testBit_log2 h0
+    · simp
   · next k a =>
     split
     · next e he =>
@@ -482,6 +655,8 @@ theorem Axiom.covers_sound {index : Index} (a : Axiom) :
     obtain ⟨c, hc, rfl⟩ := hc
     obtain ⟨l, hl, hval⟩ := i.covers_sound hp hM c hc
     exact ⟨(l.1, .bool l.2), List.mem_map_of_mem hl, by rw [hval]; exact Dom.mem_bool.2 rfl⟩
+  | position b => exact b.covers_sound hp hM
+  | combine w e others => exact combineCovers_sound hp hM
 
 end
 

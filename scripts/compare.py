@@ -441,6 +441,54 @@ class Generator:
         self.lines.append(f"(define-fun {name} ({listed}) {sort} {body})")
         self.functions.append((name, [s for _, s in params], sort))
 
+    def masks(self):
+        """A formula about masks, and shifts by terms."""
+        rng = self.rng
+        sort = rng.choice(self.words())
+        width = width_of(sort)
+        one = f"(_ bv1 {width})"
+
+        def term(depth):
+            if depth == 0 or rng.random() < 0.15:
+                return self.leaf(sort, self.names)
+            a, o = term(depth - 1), self.leaf(sort, self.names)
+            power = f"(_ bv{2 ** rng.randrange(width)} {width})"
+            return rng.choice([
+                lambda: f"(bvshl {one} {o})",
+                lambda: f"(bvsub (bvshl {one} {o}) {one})",
+                lambda: f"(bvshl (bvnot (_ bv0 {width})) {o})",
+                lambda: f"({rng.choice(['bvshl', 'bvlshr'])} {a} {o})",
+                lambda: f"({rng.choice(['bvshl', 'bvlshr'])} {a} (_ bv{rng.randrange(width)} {width}))",
+                lambda: f"({rng.choice(['bvand', 'bvor', 'bvxor'])} {a} {term(depth - 1)})",
+                lambda: f"({rng.choice(['bvand', 'bvor', 'bvxor'])} {a} {term(depth - 1)})",
+                lambda: f"({rng.choice(['bvnot', 'bvneg'])} {a})",
+                lambda: f"(bvsub {a} {one})",
+                lambda: f"(bvand {a} (bvneg {a}))",
+                lambda: f"({rng.choice(['bvurem', 'bvudiv', 'bvmul'])} {a} {power})",
+                lambda: f"(ite {self.leaf('Bool', self.names)} {a} {term(depth - 1)})",
+            ])()
+
+        def atom():
+            op = rng.choice(["=", "=", "distinct", "bvult", "bvule"])
+            return f"({op} {term(rng.randint(1, 3))} {term(rng.randint(0, 2))})"
+
+        def identity():
+            a, b, o = term(1), term(1), self.leaf(sort, self.names)
+            mask = f"(bvsub (bvshl {one} {o}) {one})"
+            return rng.choice([
+                f"(= (bvand {a} (bvnot {mask})) (bvshl (bvlshr {a} {o}) {o}))",
+                f"(= (bvadd (bvand {a} {mask}) (bvand {a} (bvnot {mask}))) {a})",
+                f"(= (bvadd (bvor {a} {b}) (bvand {a} {b})) (bvadd {a} {b}))",
+                f"(= (bvlshr (bvand {a} {b}) {o}) (bvand (bvlshr {a} {o}) (bvlshr {b} {o})))",
+                f"(= (bvand {a} (bvsub {a} {one})) (bvsub {a} (bvand {a} (bvneg {a}))))",
+                f"(=> (bvule {a} {mask}) (= (bvand {a} {mask}) {a}))",
+                f"(= (= (bvand {a} (bvshl {one} {o})) (_ bv0 {width})) "
+                f"(= ((_ extract 0 0) (bvlshr {a} {o})) #b0))",
+            ])
+
+        atoms = [identity() if rng.random() < 0.3 else atom() for _ in range(rng.randint(1, 3))]
+        return atoms[0] if len(atoms) == 1 else f"(and {' '.join(atoms)})"
+
     def script(self):
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
@@ -496,6 +544,7 @@ class Generator:
                     self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
         closed = [self.closed() for _ in range(12 if self.quantifiers else 0)]
         closed += [self.structural() for _ in range(20 if self.datatypes else 0)]
+        closed += [self.masks() for _ in range(12 if self.words() else 0)]
         for formula in closed:
             for t in (formula, f"(not {formula})"):
                 self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]

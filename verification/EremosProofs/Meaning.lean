@@ -44,9 +44,27 @@ def Srt.toSmt : Srt → SmtType
   | .declared id => .USort id
   | .datatype d => .Datatype (native_string_lit d.name) d.block.toSmt
 
-def WordUnary.toSmt : WordUnary → SmtTerm → SmtTerm
+/-- Whether bit `k` of a term is one. -/
+def bitTerm (a : SmtTerm) (k : Nat) : SmtTerm :=
+  .eq (.extract (.Numeral k) (.Numeral k) a) (.Binary 1 1)
+
+/-- The position of the lowest bit from `k` on that is one, among the next `n`, or else `k + n`.
+No script has this operator or the next one. The search uses them. -/
+def lowestTerm (w : Nat) (a : SmtTerm) (k : Nat) : Nat → SmtTerm
+  | 0 => .Binary w k
+  | n + 1 => .ite (bitTerm a k) (.Binary w k) (lowestTerm w a (k + 1) n)
+
+/-- The position of the highest bit that is one among the lowest `n`, or else `0`. -/
+def highestTerm (w : Nat) (a : SmtTerm) : Nat → SmtTerm
+  | 0 => .Binary w 0
+  | n + 1 => .ite (bitTerm a n) (.Binary w n) (highestTerm w a n)
+
+/-- An operator on bit-vectors of width `w`. -/
+def WordUnary.toSmt (w : Nat) : WordUnary → SmtTerm → SmtTerm
   | .not => .bvnot
   | .neg => .bvneg
+  | .lowest => fun a => lowestTerm w a 0 w
+  | .highest => fun a => highestTerm w a w
 
 def WordBinary.toSmt : WordBinary → SmtTerm → SmtTerm → SmtTerm
   | .and => .bvand
@@ -96,7 +114,7 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .quotient, [a, b] => .div a b
   | .remainder, [a, b] => .mod a b
   | .word w n, [] => .Binary w n
-  | .wordUnary f _, [a] => f.toSmt a
+  | .wordUnary f w, [a] => f.toSmt w a
   | .wordBinary f _, [a, b] => f.toSmt a b
   | .wordLt, [a, b] => .bvult a b
   | .concat _, [a, b] => .concat a b

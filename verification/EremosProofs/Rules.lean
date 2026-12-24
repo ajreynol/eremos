@@ -495,6 +495,14 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
       rw [WordUnary.apply, Nat.mod_eq_of_lt (by have := Nat.two_pow_pos w; omega)] at h1
       exact wordNot_sound hm h2.symm hx h1.symm
     | neg => exact wordNeg_sound hm h2.symm hx h1.symm
+    | lowest =>
+      have := lowestFrom_le x w 0
+      have := Nat.lt_two_pow_self (n := w)
+      rw [WordUnary.apply, Nat.mod_eq_of_lt (by omega)] at h1
+      exact wordLowest_sound hm h2.symm hx h1.symm
+    | highest =>
+      rw [WordUnary.apply, Nat.mod_eq_of_lt (log2_lt_two_pow hx)] at h1
+      exact wordHighest_sound hm h2.symm hx h1.symm
   | extract hl _ hx =>
     obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
     have ha := congrArg num? ha; have hi := congrArg num? hi

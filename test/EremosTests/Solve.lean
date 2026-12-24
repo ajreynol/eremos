@@ -488,6 +488,22 @@ def shifted (k n : Nat) : Problem := { nodes := #[u, v, word k, word n,
 #guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 7)]) (.node 9) == []
 #guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 6)]) (.node 8) == []
 
+/-! ## Splitting -/
+
+/-- The number of levels after a split of a word that has the domain `d`, if there is no
+conflict. -/
+def split (d by_ : Dom) : Option Nat :=
+  let problem : Problem := { nodes := #[u] }
+  let ctx : Context := { problem, added := 1, rich := true, sorts := problem.sorts, users := #[#[]] }
+  let s := ((guess 0 by_).run ctx |>.run { ({} : Search) with
+    doms := #[d], root := #[d], last := #[0], changes := #[0], waiting := #[false] }).2
+  if s.conflict.isNone then some s.levels.size else none
+
+#guard split (.num ⟨some 1, some 9⟩) (.num (.atMost 4)) == some 1
+-- The bits say that the word is 1, and the bounds that it is at least 2. A split outside of the
+-- bounds refutes nothing.
+#guard split (.num ⟨some 2, some 9⟩ ⟨1, 2 ^ 65 - 2⟩) (.num (.atMost 0)) == some 0
+
 /-! ## Bounds of a variable in the simplex -/
 
 /-- A variable with `1 ≤ x`, and then with `x ≤ h` too. -/

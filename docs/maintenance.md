@@ -98,6 +98,11 @@ a rule must not report a zero bit above the width: use `Dom.narrow`. A rule must
 monotone: smaller domains for the arguments must not give a larger result, because
 explanations repeat the rule with larger ones.
 
+If an operator does something simple to each bit, also say what its bit at a position is, for
+positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)
+adds the nodes, and one of `bitCovers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean) has the
+cover, which [`Cover/Position.lean`](../verification/EremosProofs/Cover/Position.lean) proves.
+
 A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
 which prepares the evaluator's equations once. Otherwise each file that unfolds it
 takes about 15 seconds longer to build.

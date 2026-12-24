@@ -121,8 +121,9 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
            · exact absurd rfl (hvar _ _))
         | (simp [Op.binds] at hbinds; done)
         | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply, hMN.select]; done)
+        | exact WordUnary.eval_congr _ h
         | (rename_i f w; cases f <;>
-            simp only [Op.toSmt, WordUnary.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
+            simp only [Op.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
 
 namespace Parents
 

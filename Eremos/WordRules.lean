@@ -77,6 +77,17 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
   | .word w n, [] => [(i, .num (.point n) (.exact (w + 1) n))]
   | .wordUnary .not w, [a] => [(i, (get a).invert w), (a, (get i).invert w)]
   | .wordUnary .neg w, [a] => [(i, (get a).negate w), (a, (get i).negate w)]
+  | .wordUnary .lowest w, [a] =>
+    let x := get a
+    let value := match x.point? with
+      | some n => [(i, .num (.point (lowestFrom n.toNat 0 w)))]
+      | none => []
+    value ++ [(i, .num (.atMost w))] ++ given x.itv.isTrue [(i, .num (.atMost (w - 1)))]
+  | .wordUnary .highest w, [a] =>
+    let value := match (get a).point? with
+      | some n => [(i, .num (.point n.toNat.log2))]
+      | none => []
+    value ++ [(i, .num (.atMost (w - 1 : Nat)))]
   | .wordBinary .and _, [a, b] =>
     let (r, x, y) := (get i, get a, get b)
     [(i, .num ⟨none, Itv.tighter min x.itv.hi y.itv.hi⟩ (x.bits.and y.bits)),

@@ -56,6 +56,9 @@ abbrev Index := Std.HashMap Node Nat
 def find (p : Problem) (index : Index) (n : Node) : Option Nat :=
   index[n]?.filter fun i => p.nodes[i]? == some n
 
+/-- The lowest bit of a node is `b`. -/
+def isBit (b : Bool) (n : Nat) : Nat × Dom := (n, .num .top (if b then ⟨1, 0⟩ else ⟨0, 1⟩))
+
 /-- The number that a node is, if it is a literal other than `0`. -/
 def literalAt (p : Problem) (i : Nat) : Option Int :=
   match p.nodes[i]? with
@@ -113,6 +116,27 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     if (difference a b).terms = [] then [[(i, .bool (0 ≤ (difference a b).const))]] else []
   | ⟨.wordLt, [a, b]⟩ =>
     if (difference a b).terms = [] then [[(i, .bool (0 < (difference a b).const))]] else []
+  -- `(a | b) + (a & b) = a + b`, and `(a ^ b) + 2 * (a & b) = a + b`.
+  | ⟨.wordBinary .or w, [a, b]⟩ =>
+    let sum := do
+      let u ← find ⟨.wordBinary .add w, [i, ← find ⟨.wordBinary .and w, [a, b]⟩]⟩
+      find ⟨.eq, [u, ← find ⟨.wordBinary .add w, [a, b]⟩]⟩
+    match sum with
+    | some e => [[(e, .bool true)]]
+    | none => []
+  | ⟨.wordBinary .xor w, [a, b]⟩ =>
+    let sum := do
+      let n ← find ⟨.wordBinary .and w, [a, b]⟩
+      let u ← find ⟨.wordBinary .add w, [i, ← find ⟨.wordBinary .add w, [n, n]⟩]⟩
+      find ⟨.eq, [u, ← find ⟨.wordBinary .add w, [a, b]⟩]⟩
+    match sum with
+    | some e => [[(e, .bool true)]]
+    | none => []
+  -- The lowest and the highest bit that is one is one, if there is any.
+  | ⟨.wordUnary .lowest w, [a]⟩ | ⟨.wordUnary .highest w, [a]⟩ =>
+    match find ⟨.wordBinary .lshr w, [a, i]⟩ with
+    | some n => [[(a, .num (.point 0)), isBit true n]]
+    | none => []
   | ⟨.mod k, [a]⟩ =>
     let sum := do
       let u ← find ⟨.mul, [← find ⟨.int (-k), []⟩, ← find ⟨.div k, [a]⟩]⟩
@@ -155,17 +179,243 @@ where
     | some e => [[(e, .bool true)]]
     | none => []
 
+/-! ## Bits at a position
+
+Bit `j` of a bit-vector `u` is the lowest bit of `u >> j`, where `j` can be any term. So what an
+operator does to its bits is a cover about such nodes, for all positions at once. Positions are
+numbers, which linear arithmetic compares. -/
+
+/-- A fact about the bit of a node, and nodes that the covers about it are made of. -/
+inductive Position where
+  /-- What the bit is that the node `n` stands for, from the bits of the arguments. -/
+  | bit (n : Nat) (parts : List Nat)
+  /-- All bits below the lowest one are zero: `lt` says that the position of `n` is below `c`. -/
+  | below (n c lt : Nat)
+  /-- All bits above the highest one are zero: `lt` says that the position of `n` is above `c`. -/
+  | above (n c lt : Nat)
+  /-- The bits of `a` and `b` at the highest position at which they differ say whether `a < b`. -/
+  | order (lt n m : Nat)
+  /-- The nodes `n` and `m` stand for the same bit if the equation `e` holds. -/
+  | agree (n m e : Nat)
+deriving Repr, Inhabited, BEq
+
+/-- The width, the bit-vector and the position, if the node stands for a bit. -/
+def bitAt (p : Problem) (n : Nat) : Option (Nat × Nat × Nat) :=
+  match p.nodes[n]? with
+  | some ⟨.wordBinary .lshr w, [u, j]⟩ => some (w, u, j)
+  | _ => none
+
+/-- The positions from `l` to `h - 1` at which the bits of `c` are all `b`. -/
+def isRun (c l h : Nat) (b : Bool) : Bool :=
+  (c / 2 ^ l) % 2 ^ (h - l) == if b then 2 ^ (h - l) - 1 else 0
+
+/-- Where the bits of a number change. -/
+def runs (w c : Nat) : List (Nat × Nat × Bool) :=
+  let start : List (Nat × Nat × Bool) × Nat := ([], 0)
+  let go := (List.range w).foldl (init := start) fun (found, l) k =>
+    let b := c.testBit k
+    if k + 1 < w && c.testBit (k + 1) == b then (found, l) else ((l, k + 1, b) :: found, k + 1)
+  go.1
+
+def constantCovers (w c n j : Nat) : List Cover :=
+  ((runs w c).filter fun (l, h, b) => l < h && isRun c l h b).map fun (l, h, b) =>
+    isBit b n :: (if l = 0 then [] else [(j, .num (.atMost (l - 1 : Nat)))]) ++
+      (if !b ∧ w ≤ h then [] else [(j, .num (.atLeast h))])
+
+/-- The covers that say what the bit is that the node `n` stands for. -/
+def bitCovers (p : Problem) (t : Tables) (n : Nat) (parts : List Nat) : List Cover :=
+  match bitAt p n with
+  | none => []
+  | some (w, u, j) =>
+    let sum (a : Nat) : Linear := t.sums.getD a (.term a)
+    -- The number `a` is `x` modulo `2 ^ w`.
+    let equals (a : Nat) (x : Linear) : Bool := ((sum a).sub x).wrap w = {}
+    let less (lt a b : Nat) : Bool := p.nodes[lt]? == some ⟨.wordLt, [a, b]⟩
+    let literal (k : Nat) : Option Nat :=
+      let x := t.linears.getD k (.term k)
+      if x.terms = [] ∧ 0 ≤ x.const then some x.const.toNat else none
+    -- It is the bit of `x` if `lt` has the value `b`, and else zero.
+    let guarded (lt : Nat) (b : Bool) (x : Nat) : List Cover :=
+      [[(lt, .bool !b), isBit false n, isBit true x], [(lt, .bool b), isBit false n],
+        [(lt, .bool !b), isBit true n, isBit false x]]
+    match literal u, p.nodes[u]?, parts with
+    | some c, _, [] => constantCovers w c n j
+    | _, some ⟨.wordBinary .and _, [a, b]⟩, [x, y] =>
+      if bitAt p x = some (w, a, j) ∧ bitAt p y = some (w, b, j) then
+        [[isBit false n, isBit true x], [isBit false n, isBit true y],
+          [isBit true n, isBit false x, isBit false y]]
+      else []
+    | _, some ⟨.wordBinary .or _, [a, b]⟩, [x, y] =>
+      if bitAt p x = some (w, a, j) ∧ bitAt p y = some (w, b, j) then
+        [[isBit true n, isBit false x], [isBit true n, isBit false y],
+          [isBit false n, isBit true x, isBit true y]]
+      else []
+    | _, some ⟨.wordBinary .xor _, [a, b]⟩, [x, y] =>
+      if bitAt p x = some (w, a, j) ∧ bitAt p y = some (w, b, j) then
+        [[isBit true n, isBit false x, isBit true y], [isBit true n, isBit true x, isBit false y],
+          [isBit false n, isBit true x, isBit true y],
+          [isBit false n, isBit false x, isBit false y]]
+      else []
+    | _, some ⟨.ite, [c, a, b]⟩, [x, y] =>
+      if bitAt p x = some (w, a, j) ∧ bitAt p y = some (w, b, j) then
+        [[(c, .bool false), isBit false n, isBit true x],
+          [(c, .bool false), isBit true n, isBit false x],
+          [(c, .bool true), isBit false n, isBit true y],
+          [(c, .bool true), isBit true n, isBit false y]]
+      else []
+    | _, some ⟨.wordBinary .shl _, [a, o]⟩, [x, lt] =>
+      match bitAt p x with
+      | some (w', a', d) =>
+        if w' = w ∧ a' = a ∧ equals d ((sum j).sub (sum o)) ∧ less lt j o then
+          -- A position from the width on has no bit.
+          [[(lt, .bool true), isBit false n, isBit true x], [(lt, .bool false), isBit false n],
+            [(lt, .bool true), isBit true n, isBit false x, (j, .num (.atLeast w))]]
+        else []
+      | none => []
+    | _, some ⟨.wordBinary .lshr _, [a, o]⟩, [x, lt] =>
+      match bitAt p x with
+      | some (w', a', d) =>
+        -- The sum of the positions is too large if it is less than one of them.
+        if w' = w ∧ a' = a ∧ equals d ((sum j).add (sum o)) ∧ less lt d j then
+          guarded lt false x
+        else []
+      | none => []
+    | _, some ⟨.wordBinary .urem _, [a, m]⟩, [x, lt, k] =>
+      match literal m, literal k with
+      | some m, some k' =>
+        if m = 2 ^ k' ∧ bitAt p x = some (w, a, j) ∧ less lt j k then guarded lt true x else []
+      | _, _ => []
+    | _, some ⟨.wordBinary .udiv _, [a, m]⟩, [x, lt, k] =>
+      match literal m, literal k, bitAt p x with
+      | some m, some k', some (w', a', d) =>
+        if m = 2 ^ k' ∧ w' = w ∧ a' = a ∧ equals d ((sum j).add { const := k' }) ∧
+            less lt d j then
+          guarded lt false x
+        else []
+      | _, _, _ => []
+    | _, _, [x] =>
+      match bitAt p x with
+      | some (w', a, j') =>
+        if w' = w ∧ j' = j ∧ equals u (({ const := -1 } : Linear).sub (sum a)) then
+          [[isBit false n, isBit false x], [isBit true n, isBit true x, (j, .num (.atLeast w))]]
+        else []
+      | none => []
+    | _, _, [x, lt, k] =>
+      match literal k, bitAt p x with
+      | some k', some (w', a, d) =>
+        if k' < w ∧ w' = w ∧ equals u ((sum a).scale (2 ^ k' : Nat)) ∧
+            equals d ((sum j).sub { const := k' }) ∧ less lt j k then
+          [[(lt, .bool true), isBit false n, isBit true x], [(lt, .bool false), isBit false n],
+            [(lt, .bool true), isBit true n, isBit false x, (j, .num (.atLeast w))]]
+        else []
+      | _, _ => []
+    | _, _, [x, c, lt, gt] =>
+      match bitAt p x with
+      | some (w', a, j') =>
+        if w' = w ∧ j' = j ∧ p.nodes[c]? = some ⟨.wordUnary .lowest w, [a]⟩ ∧
+            less lt j c ∧ less gt c j then
+          if equals u ((sum a).sub { const := 1 }) then
+            [[(lt, .bool false), isBit true n], [(lt, .bool true), (gt, .bool true), isBit false n],
+              [(gt, .bool false), isBit false n, isBit true x],
+              [(gt, .bool false), isBit true n, isBit false x]]
+          else if equals u ((sum a).scale (-1)) then
+            [[(lt, .bool false), isBit false n],
+              [(lt, .bool true), (gt, .bool true), isBit true n, (j, .num (.atLeast w))],
+              [(gt, .bool false), isBit false n, isBit false x],
+              [(gt, .bool false), isBit true n, isBit true x, (j, .num (.atLeast w))]]
+          else []
+        else []
+      | none => []
+    | _, _, _ => []
+
+def Position.covers (p : Problem) (t : Tables) : Position → List Cover
+  | .bit n parts => bitCovers p t n parts
+  | .below n c lt =>
+    match bitAt p n with
+    | some (w, u, j) =>
+      if p.nodes[c]? = some ⟨.wordUnary .lowest w, [u]⟩ ∧
+          p.nodes[lt]? = some ⟨.wordLt, [j, c]⟩ then
+        [[(lt, .bool false), isBit false n]]
+      else []
+    | none => []
+  | .above n c lt =>
+    match bitAt p n with
+    | some (w, u, j) =>
+      if p.nodes[c]? = some ⟨.wordUnary .highest w, [u]⟩ ∧
+          p.nodes[lt]? = some ⟨.wordLt, [c, j]⟩ then
+        [[(lt, .bool false), isBit false n]]
+      else []
+    | none => []
+  | .order lt n m =>
+    match bitAt p n, bitAt p m with
+    | some (w, a, c), some (w', b, c') =>
+      match p.nodes[c]? with
+      | some ⟨.wordUnary .highest v, [z]⟩ =>
+        if w = w' ∧ c = c' ∧ v = w ∧ p.nodes[z]? = some ⟨.wordBinary .xor w, [a, b]⟩ ∧
+            p.nodes[lt]? = some ⟨.wordLt, [a, b]⟩ then
+          [[(lt, .bool false), isBit true m], [(lt, .bool false), isBit false n],
+            [(lt, .bool true), isBit true n, (z, .num (.point 0))],
+            [(lt, .bool true), isBit false m, (z, .num (.point 0))]]
+        else []
+      | _ => []
+    | _, _ => []
+  | .agree n m e =>
+    match bitAt p n, bitAt p m with
+    | some (w, u, j), some (w', v, k) =>
+      let same (a b : Nat) : Bool :=
+        a == b || p.nodes[e]? == some ⟨.eq, [a, b]⟩ || p.nodes[e]? == some ⟨.eq, [b, a]⟩
+      if w = w' ∧ same u v ∧ same j k then
+        [[isBit false n, isBit true m, (e, .bool false)],
+          [isBit true n, isBit false m, (e, .bool false)]]
+      else []
+    | _, _ => []
+
+/-! ## Equations of bit-vectors together -/
+
+/-- The difference between the sides of an equation of bit-vectors of width `w`. -/
+def lineAt (p : Problem) (t : Tables) (w i : Nat) : Option Linear :=
+  match p.nodes[i]? with
+  | some ⟨.eq, [a, b]⟩ =>
+    if t.sorts.getD a none = some (.word w) then
+      some ((t.sums.getD a (.term a)).sub (t.sums.getD b (.term b)))
+    else none
+  | _ => none
+
+/-- The sum of the lines of some equations, each times a number. -/
+def combined (p : Problem) (t : Tables) (w : Nat) : List (Nat × Int) → Option Linear
+  | [] => some {}
+  | (i, k) :: rest => do some (((← lineAt p t w i).scale k).add (← combined p t w rest))
+
+/-- The equation `e` holds if the others do, or it does not, because of what it says modulo
+`2 ^ w` without a multiple of each of them. -/
+def combineCovers (p : Problem) (t : Tables) (w e : Nat) (others : List (Nat × Int)) :
+    List Cover :=
+  match lineAt p t w e, combined p t w others with
+  | some x, some y =>
+    let rest := (x.sub y).wrap w
+    let fails := others.map fun (i, _) => (i, Dom.bool false)
+    if rest = {} then [(e, .bool true) :: fails]
+    else if rest.terms = [] ∧ rest.const % (2 ^ w : Nat) ≠ 0 then [(e, .bool false) :: fails]
+    else []
+  | _, _ => []
+
 /-- Why a cover holds. -/
 inductive Axiom where
   /-- What the node with this index means. -/
   | node (i : Nat)
   | instance (i : Instance)
+  /-- What is known of a bit at a position. -/
+  | position (b : Position)
+  /-- What equations of bit-vectors of width `w` say together about the equation `e`. -/
+  | combine (w e : Nat) (others : List (Nat × Int))
 deriving Repr, Inhabited
 
 def Axiom.covers (p : Problem) (t : Tables) (index : Index) : Axiom → List Cover
   | .node i => match p.nodes[i]? with
     | some n => axiomsOf p t index i n
     | none => []
+  | .position b => b.covers p t
+  | .combine w e others => combineCovers p t w e others
   | .instance i => (i.covers p t.sorts t.free).map (·.map fun (j, b) => (j, .bool b))
 
 end Cover
