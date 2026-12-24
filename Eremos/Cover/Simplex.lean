@@ -220,13 +220,16 @@ partial def solve (s : Simplex) (fuel : Nat) (count : Nat := 0) : Outcome × Sim
   let s := (s.pivot r x).setValue v target
   solve s fuel (count + 1)
 
-/-- Replace a bound, and move the variable to within it if it is not basic. -/
+/-- Replace a bound, and move the variable to within it if it is not basic. If its bounds then
+contradict each other, it stays, so that it is within the older one when this one is removed. -/
 def setBound (s : Simplex) (v : Nat) (lower : Bool) (b : Int) : Simplex :=
   let s := if lower then { s with lo := s.lo.set! v (some b) }
     else { s with hi := s.hi.set! v (some b) }
   if !s.outOfBounds v then s
   else if s.rowOf[v]!.isSome then { s with suspects := s.suspects.push v }
-  else s.setValue v b
+  else match s.lo[v]!, s.hi[v]! with
+    | some l, some h => if h < l then s else s.setValue v b
+    | _, _ => s.setValue v b
 
 end Simplex
 

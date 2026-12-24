@@ -71,8 +71,8 @@ its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort t
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
 [`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`.
-An inequality that depends on bounds must name them in its `Source`, as `corner` does, so
-that it also holds in every smaller cell.
+An inequality that depends on bounds must name them in its `Source`, as `bound` and `corner` do,
+so that it also holds in every smaller cell.
 Congruence holds for every operator without a binder, by `Op.eval_congr` in
 [`Equality.lean`](../verification/EremosProofs/Equality.lean), which has a case for each.
 The search uses it for the operators in `Op.isFunction`. If an operator makes other terms
@@ -131,6 +131,11 @@ comparison fails when the new code is wrong.
 `unknown` with "the refutation was rejected" is a bug in the search or in a rule that
 is not monotone. It is not a wrong answer, but `scripts/compare.py` counts it as
 unknown, so look at the reasons that Eremos prints.
+
+When the search asks for instances, no deduction may be left in its cell, and the facts of the
+cell without quantifiers should have a model. A mistake there costs no wrong answer, only
+strength, so no test fails. The [plan](plan.md#milestone-4-verification-conditions) says which
+ones there were.
 
 To measure a change, compare two builds on SMT-LIB files:
 

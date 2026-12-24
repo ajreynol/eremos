@@ -111,6 +111,13 @@ def structural (rest : String) : String :=
 #guard outputs (structural "(assert ((_ is node) a)) (assert ((_ is node) b)) (assert (= (label a) 1))
   (assert (= (label b) (- 2 (label a)))) (assert (= (kids a) (kids b)))
   (assert (not (= (g a) (g b))))") ["unsat"]
+-- The fields are equal because of two inequalities. No assertion needs the only equation between
+-- the values, so the search has to ask for it.
+#guard outputs "(declare-datatype K ((k (v Int)))) (declare-sort U 0) (declare-fun f (K) U)
+  (declare-fun g (U) U) (declare-const a K) (declare-const b K) (declare-const p Bool)
+  (assert (forall ((x U)) (! (= (g x) x) :pattern ((g x))))) (assert p) (assert (or p (= b a)))
+  (assert (<= (v a) (v b))) (assert (<= (v b) (v a))) (assert (not (= (f a) (f b)))) (check-sat)"
+  ["unsat"]
 -- A function of a value that is one of several.
 #guard outputs (structural "(assert (and (= (f red) 1) (= (f green) 1) (= (f blue) 1)))
   (assert (not (= (f u) 1)))") ["unsat"]

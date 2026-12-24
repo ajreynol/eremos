@@ -376,12 +376,12 @@ def check (s : Bounds) (a : Arithmetic) (doms : Array Dom) (fuel : Nat) :
       let b := a.bounded[k.index]!
       let I := (doms.getD b.node .any).itv
       let upper := (0 < b.scale) != low
-      weights := (w, .bound b.node upper) :: weights
       let steps := if slack ≤ 0 then 0 else slack / w
       slack := slack - steps * w
       let far := steps * b.scale.natAbs
-      let fact : Itv := if upper then .atMost (I.hi.getD 0 + far) else .atLeast (I.lo.getD 0 - far)
-      facts := (b.node, .num fact) :: facts
+      let bound := if upper then I.hi.getD 0 + far else I.lo.getD 0 - far
+      weights := (w, .bound b.node bound upper) :: weights
+      facts := (b.node, .num (if upper then .atMost bound else .atLeast bound)) :: facts
   return (some { facts, reason := .linear weights }, s)
 
 /-- The variable for an expression that is not constant, and its scale. All its terms have
@@ -436,10 +436,10 @@ def factorsIn (a : Arithmetic) (doms : Array Dom) (others : Array Nat) :
     let I := doms[t]!.itv
     if let some l := I.lo then
       known := known.push
-        (.bound t false, [(t, .num (.atLeast l))], (Linear.term t).sub { const := l })
+        (.bound t l false, [(t, .num (.atLeast l))], (Linear.term t).sub { const := l })
     if let some h := I.hi then
       known := known.push
-        (.bound t true, [(t, .num (.atMost h))], ({ const := h } : Linear).sub (.term t))
+        (.bound t h true, [(t, .num (.atMost h))], ({ const := h } : Linear).sub (.term t))
   for k in others do
     let b := a.bounds[k]!
     match b.condition with

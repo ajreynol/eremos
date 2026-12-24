@@ -139,6 +139,8 @@ structure Search where
   /-- How often each term has changed since the last split. -/
   changes : Array Nat := #[]
   changed : Array Nat := #[]
+  /-- `follow` was done in this cell, with these terms. -/
+  followed : Bool := false
   conflict : Option Conflict := none
   heap : Heap := .ofSize 0
   bump : Float := 1
@@ -304,10 +306,11 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
 /-! ## Shrinking domains -/
 
 /-- A term that keeps changing between two splits is no longer followed after this
-many changes, so that `x < y ∧ y < x` does not run forever. The next split follows it
-again. -/
+many changes, so that `x < y ∧ y < x` does not run forever. It is followed once more before
+the next split. For integers, the simplex finds what many small steps would, so there are few. -/
 def maxChanges : Option Srt → Nat
   | some (.word w) => 30 + w
+  | some .int => 2
   | _ => 30
 
 /-- Look at everything that depends on a term's domain. -/
@@ -519,7 +522,7 @@ def backtrack (target : Nat) : SearchM Unit := do
     let start := s.levels[target]!
     -- Take the arrays out of the state, so that they are updated in place.
     let mut (doms, trail, last) := (s.doms, s.trail, s.last)
-    let mut s := { s with doms := #[], trail := #[], last := #[] }
+    let mut s := { s with doms := #[], trail := #[], last := #[], followed := false }
     while trail.size > start do
       let entry := trail.back!
       let t := entry.term
@@ -654,8 +657,10 @@ def learn (conflict : Conflict) : SearchM Bool := do
 
 /-! ## Splitting -/
 
-/-- Look again at the terms that were no longer followed. Returns whether there were any. -/
+/-- Look again at the terms that were no longer followed. Returns whether there were any. It does
+so only once in a cell, because bounds can change without end. -/
 def follow : SearchM Bool := do
+  if (← get).followed then return false
   let ctx ← read
   modifyGet fun s => Id.run do
     let mut s := s
@@ -665,12 +670,11 @@ def follow : SearchM Bool := do
         s := notify ctx s u
         found := true
       s := { s with changes := s.changes.set! u 0 }
-    return (found, { s with changed := #[] })
+    return (found, { s with changed := #[], followed := true })
 
 /-- Split a cell: assume a fact, and return to its opposite if that is refuted. -/
 def guess (t : Nat) (d : Dom) : SearchM Unit := do
-  let _ ← follow
-  modify fun s => { s with levels := s.levels.push s.trail.size }
+  modify fun s => { s with levels := s.levels.push s.trail.size, followed := false }
   let _ ← assign t d none
 
 /-- The Boolean term with the highest score that has no value yet. -/
@@ -929,6 +933,11 @@ def wrongFactors (ctx : Context) (s : Search) : Std.HashSet Nat := Id.run do
         found := (found.insert s.classes.root[q.a]!).insert s.classes.root[q.b]!
   return found
 
+/-- Whether the cell has to agree with the value of a node: an assertion needs it, or it is an
+equation that was asked for. -/
+def matters (ctx : Context) (s : Search) (i : Nat) : Bool :=
+  !ctx.justify || s.relevant[i]! || ctx.graph.shared.contains i
+
 /-- A comparison to split on, because two integers have to be different, and
 
 * they are equal in the solution of the simplex, or
@@ -940,7 +949,7 @@ def separate (ctx : Context) (s : Search) : Option Nat :=
   ctx.comparisons.findSome? fun (i, j, k) =>
     if !s.doms[i]!.itv.isFalse || !undecided j || !undecided k then none
     else if ctx.sorts[ctx.graph.nodes[i]!.args.headD 0]! != some .int then none
-    else if ctx.justify && !s.relevant[i]! && !ctx.graph.shared.contains i then none
+    else if !matters ctx s i then none
     else match ctx.graph.nodes[i]!.args with
       | [a, b] =>
         let x := ctx.linears[a]!.sub ctx.linears[b]!
@@ -953,11 +962,9 @@ def separate (ctx : Context) (s : Search) : Option Nat :=
 /-- What terms of a datatype need, because they have to be different or have few values: a
 constructor to split on for one that can have several, or else to be what theirs builds. -/
 def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request := Id.run do
-  let matters (i : Nat) : Bool :=
-    !ctx.justify || s.relevant[i]! || ctx.graph.shared.contains i
-  let mut terms := ctx.enumerated.toList.filter matters
+  let mut terms := ctx.enumerated.toList.filter (matters ctx s)
   for i in ctx.structural do
-    if !matters i || !s.doms[i]!.itv.isFalse then continue
+    if !matters ctx s i || !s.doms[i]!.itv.isFalse then continue
     if let [a, b] := ctx.graph.nodes[i]!.args then
       if !s.doms[a]!.disjoint s.doms[b]! then terms := a :: b :: terms
   let mut seen : Std.HashSet Nat := {}
@@ -1033,12 +1040,11 @@ different. -/
 def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
   let g := ctx.graph
   if ctx.equations.numbers.isEmpty && ctx.structural.isEmpty then return []
-  let matters (i : Nat) : Bool := !ctx.justify || s.relevant[i]! || g.shared.contains i
   let differ (a b : Nat) : Bool := s.classes.root[a]! != s.classes.root[b]!
   let mut codes : Codes := {}
   let mut found := []
   for i in ctx.structural do
-    if !matters i || !s.doms[i]!.itv.isFalse then continue
+    if !matters ctx s i || !s.doms[i]!.itv.isFalse then continue
     if let [a, b] := g.nodes[i]!.args then
       let (x, codes') := (codeOf ctx s a).run codes
       let (y, codes') := (codeOf ctx s b).run codes'
@@ -1209,16 +1215,31 @@ partial def luby (i : Nat) : Nat :=
 /-- The most instances to add in one round. -/
 def maxInstances : Nat := 100
 
+/-- Where to look for instances. -/
+inductive Scope where
+  /-- Match the patterns with terms that matter in the cell. -/
+  | relevant
+  /-- Match the patterns with all terms. -/
+  | ground
+  /-- Take all terms that matter, whatever the patterns say. -/
+  | sorts
+deriving BEq
+
 /-- Instances that say something new in the cell. Returns whether some have to wait. -/
-def findInstances (usePatterns : Bool) : SearchM (List Request × Bool) := do
+def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
   let ctx ← read
   let s ← get
+  let usePatterns := scope != .sorts
   let marked := s.marks.map (·.2)
   let quantifiers := marked.filter (ctx.graph.nodes[·]!.op matches .forall ..)
   let heads := quantifiers.foldl (init := ({} : Std.HashSet Nat)) fun m q =>
     if !usePatterns then m else (ctx.graph.patterns.getD q []).foldl (init := m) fun m pattern =>
       pattern.foldl (init := m) fun m t => m.insert ctx.graph.head[t]!
-  let v := View.ofCell ctx.graph s.doms s.classes s.relevant marked s.byHead heads
+  let g := ctx.graph
+  let (matter, byHead) := if scope != .ground then (s.relevant, s.byHead) else
+    (Array.replicate g.nodes.size true, g.ground.foldl (init := Array.replicate g.nodes.size #[])
+      fun byHead i => byHead.modify g.head[i]! (·.push i))
+  let v := View.ofCell g s.doms s.classes matter marked byHead heads
   let mut requests := []
   let mut found : Array Match := #[]
   let mut matching : Matching := {}
@@ -1248,6 +1269,9 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
   else if (← get).conflicts ≥ nextRestart then
     backtrack 0
     loop limit (restarts + 1) ((← get).conflicts + 100 * luby (restarts + 1))
+  else if ← follow then
+    -- This comes before the next split, so that going back does not lose what follows.
+    loop limit restarts nextRestart
   else if let some (t, first) ← nextSplit then
     guess t (.bool first)
     loop limit restarts nextRestart
@@ -1283,18 +1307,21 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       modify fun s => { s with work := s.work + ctx.graph.nodes.size }
       let equation (a b : Nat) : Option Nat :=
         ctx.graph.index[(⟨.eq, [a, b]⟩ : Node)]? <|> ctx.graph.index[(⟨.eq, [b, a]⟩ : Node)]?
+      -- An equation of the problem can be false in the cell without being looked at.
+      let missing (a b : Nat) : Bool := (equation a b).all (!matters ctx s ·)
       -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
       if let some i := pairs.findSome? fun (a, b) => (equation a b).filter (s.doms[·]!.point?.isNone) then
         guess i (.bool true)
         return ← loop limit restarts nextRestart
       let mut requests := pairs.filterMap fun (a, b) =>
-        if (equation a b).isNone then some (.equation a b) else none
+        if missing a b then some (.equation a b) else none
       requests := unfolds ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
       if ctx.justify then
-        let mut (instances, waiting) ← findInstances true
-        -- Try all terms when the patterns find nothing more.
-        if requests.isEmpty && instances.isEmpty && !waiting then
-          (instances, waiting) ← findInstances false
+        let mut (instances, waiting) ← findInstances .relevant
+        -- Look further when there is nothing more to find.
+        for scope in [Scope.ground, .sorts] do
+          if requests.isEmpty && instances.isEmpty && !waiting then
+            (instances, waiting) ← findInstances scope
         requests := requests ++ instances
         if requests.isEmpty && waiting then
           modify fun s => { s with generation := s.generation + 1 }
@@ -1379,7 +1406,8 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
     doms := if start == 0 then (initial problem).doms else s.doms ++ fresh
     root := if start == 0 then (initial problem).doms else s.root ++ fresh
     last := grow s.last 0, watches := grow s.watches #[], waiting := grow s.waiting false
-    changes := grow s.changes 0, phase := grow s.phase false, relevant := grow s.relevant false
+    changes := grow s.changes 0, phase := grow s.phase false
+    relevant := grow s.relevant false, followed := false
     byHead := grow s.byHead #[]
     heap := splits.foldr (fun t h => h.insert t) (heap.extend (n - start))
     added := s.added ++ added }
@@ -1446,7 +1474,9 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
         let c ← add i true
         covers := covers.push (c, .instance i)
     | .equation a b =>
-      let i ← Graph.add ⟨.eq, [a, b]⟩
+      let i ← match (← get).index[(⟨.eq, [b, a]⟩ : Node)]? with
+        | some i => pure i
+        | none => Graph.add ⟨.eq, [a, b]⟩
       modify fun g => { g with shared := g.shared.insert i }
     | .unfold x c =>
       let g ← get

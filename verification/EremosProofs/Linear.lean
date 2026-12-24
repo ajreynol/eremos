@@ -60,6 +60,9 @@ theorem evalTerms_merge (as bs : List (Nat × Int)) :
       | cons a as ih => simp only [List.map_cons, evalTerms, ih]; ring
     simp only [eval, this]; ring
 
+theorem eval_of_terms {x : Linear} (h : x.terms = []) : x.eval f = x.const := by
+  simp [eval, h, evalTerms]
+
 @[simp] theorem eval_sub (x y : Linear) : (x.sub y).eval f = x.eval f - y.eval f := by
   simp only [sub, eval_add, eval_scale]; ring
 
@@ -652,14 +655,15 @@ theorem simpleInequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
         omega
       · cases h
     · cases h
-  · next i upper =>
+  · next i k upper =>
     split at h
-    · next hhi =>
-      have := (numOf_mem hv (i := i) (by rintro h; simp [h, Itv.top] at hhi)).2 _ hhi
-      cases h; simp only [Linear.eval_sub, Linear.eval_const, hl]; omega
-    · next hlo =>
-      have := (numOf_mem hv (i := i) (by rintro h; simp [h, Itv.top] at hlo)).1 _ hlo
-      cases h; simp only [Linear.eval_sub, Linear.eval_const, hl]; omega
+    · next hk =>
+      have := Itv.of_within (numOf_mem hv (i := i) (by
+        intro ht; rw [ht] at hk; cases upper <;> cases hk)) hk
+      cases h
+      cases upper <;> simp only [Bool.false_eq_true, ite_false, ite_true] at this <;>
+        simp only [Linear.compare, Bool.false_eq_true, ite_false, ite_true, Linear.eval_sub,
+          Linear.eval_const, hl] <;> omega
     · cases h
   · next i k m upper₁ upper₂ =>
     split at h

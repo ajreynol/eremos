@@ -116,10 +116,11 @@ def Problem.sums (p : Problem) (linears : Array Linear) : Array Linear :=
   Nat.fold p.nodes.size (init := Array.mkEmpty p.nodes.size) fun i _ done =>
     done.push (p.nodes[i].sum exact (fun a => done.getD a (exact a)) i)
 
-/-- Where an inequality comes from. -/
+/-- Where an inequality comes from. It is the same one in every smaller cell, because the search
+can find it in a larger one than the checker. So numbers from domains are given here. -/
 inductive Source where
-  /-- A bound of the domain of a node: the upper or the lower one. -/
-  | bound (node : Nat) (upper : Bool)
+  /-- The domain of a node says that it is at most `k` if `upper`, and at least `k` if not. -/
+  | bound (node : Nat) (k : Int) (upper : Bool)
   /-- What a node's operator says about its arguments. It can say two things: an upper and
   a lower bound, or one for each argument. -/
   | relation (node : Nat) (upper : Bool)
@@ -189,11 +190,8 @@ def simpleInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array
     | some ⟨.wordBinary .urem _, [a, _]⟩ | some ⟨.wordBinary .lshr _, [a, _]⟩ =>
       if upper then some ((linear a).sub (linear i)) else none
     | _ => none
-  | .bound i upper =>
-    match upper, (get i).itv.lo, (get i).itv.hi with
-    | true, _, some h => some ({ const := h : Linear }.sub (linear i))
-    | false, some l, _ => some ((linear i).sub { const := l })
-    | _, _, _ => none
+  | .bound i k upper =>
+    if (get i).itv.within k upper then some (.compare upper (linear i) { const := k }) else none
   | .corner i k m upper₁ upper₂ =>
     match p.nodes[i]? with
     | some ⟨.mul, [a, b]⟩ =>

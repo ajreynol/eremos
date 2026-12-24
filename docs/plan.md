@@ -361,16 +361,19 @@ Logos's `choice`. The [matching](../Eremos/Cover/Match.lean) finds instances:
   assertions hold in the cell. The search splits only on those.
 - **Each instance is evaluated in the cell first.** If it is true there, it is left out. If
   it is false there, it refutes the cell, and nothing else is added.
-- **When no pattern matches any more,** all terms of the right sorts are tried.
+- **When no pattern matches any more,** the patterns are matched with all terms, also those that
+  do not matter in the cell. After that, all terms of the right sorts are tried. The first of
+  these solves 3 of 1,500 files in under 2 seconds that otherwise take more than 15. Smaller
+  samples had not shown that.
 
 Of random files from SMT-LIB that are marked `unsat`, in 4 seconds:
 
 | | Files | cvc5 | Eremos | Only Eremos |
 | --- | --- | --- | --- | --- |
-| UF | 40 | 34 | 31 | 4 |
+| UF | 40 | 34 | 32 | 4 |
 | UFLIA | 40 | 35 | 33 | 0 |
 | UFIDL | 12 | 12 | 12 | 0 |
-| UFNIA | 20 | 14 | 9 | 0 |
+| UFNIA | 20 | 14 | 13 | 1 |
 
 **Datatypes (done).** Constructors, selectors and testers are functions for the closure, with
 two more kinds of links: a selector of what its constructor builds is an argument, and
@@ -390,9 +393,9 @@ Of random files from SMT-LIB, with and without a known answer, in 3 seconds:
 | --- | --- | --- | --- | --- |
 | QF_DT | 35 | 19 | 19 | 15 |
 | QF_UFDT | 25 | 0 | 0 | 4 |
-| UFDT | 40 | 18 | 20 | 0 |
-| UFDTLIA | 40 | 28 | 23 | 0 |
-| UFDTNIA | 20 | 7 | 4 | 0 |
+| UFDT | 40 | 18 | 19 | 0 |
+| UFDTLIA | 40 | 28 | 35 | 0 |
+| UFDTNIA | 20 | 7 | 15 | 0 |
 
 **A deduction must rest on one entry for each fact.** The search finds out which entry
 of its trail made a fact true. That failed for sets of constructors at first, because one entry can
@@ -458,19 +461,56 @@ the function took up to 40 million tries for half a million matches. An index fr
 of its arguments and a class to the applications gives the same matches, in half the time for files
 that spend most of it on matching.
 
-**The samples of the target.** In 5 seconds, Eremos refutes 85 of the 96 files and cvc5 82, all of
-which Eremos refutes too. These files have guided the work. Of 150 random files that have not,
-Eremos refutes 125 and cvc5 124: five only by Eremos, and four only by cvc5. For the 120 that both
-refute, Eremos takes 47 seconds and cvc5 81.
+**Bounds that creep.** Without sums, `x < y` and `y < x` raise the bounds of `x` and `y` step by
+step without end, so a term is only followed for some changes after each split. For integers,
+these small steps were 90% of all deductions in the target, and the simplex finds what they
+would. With 2 changes instead of 30, 200 of 216 files are solved in 3 seconds instead of 195.
+
+**Cells that only look complete.** When the search asks for instances, the facts of its cell
+without quantifiers should have a model. Two checks test that: one repeats every deduction in
+the cell, and one gives these facts to another solver. Both found mistakes that cost no wrong
+answer, but let the search look for instances in cells that were already contradictory:
+
+- **A comparison whose terms cancel out,** as in `f x < f x + 1`, had no bound and no rule. It is
+  now an axiom.
+- **An equation can be false in a cell without mattering there.** Two values of a datatype had
+  equal fields, but the search did not ask for the equation between them, because the problem
+  had it already.
+- **A term must be followed again before a split, not after it.** Otherwise what follows belongs
+  to the new level, and is lost when the search goes back.
+- **A variable of the simplex must not move when its bounds contradict each other.** When the
+  newer bound was removed, the value still violated the older one, and nothing looked at it again.
+- **A product of two inequalities needs the bound that the search used.** The checker has better
+  bounds sometimes, and with these the terms no longer cancel, so it rejected a refutation.
+
+One file needs only the first of these, and takes 0.1 seconds instead of more than 15. After
+them, the first check finds nothing in 318 files, where it found something in 20 before.
+
+**The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
+seconds and with 14 at a time:
+
+| | Files | cvc5 | Eremos | Only Eremos | Only cvc5 |
+| --- | --- | --- | --- | --- | --- |
+| UFDTLIA | 802 | 643 | 714 | 73 | 2 |
+| UFDTNIA | 115 | 90 | 101 | 14 | 3 |
+| UFBVDTLIA | 11 | 11 | 11 | 0 | 0 |
+| UFBVDTNIA | 72 | 72 | 64 | 0 | 8 |
+| All | 1000 | 816 | 890 | 87 | 13 |
+
+For the 803 files that both refute, Eremos takes 70 seconds and cvc5 375. cvc5 runs with its
+default options. No refutation was rejected.
 
 **Still to do:**
 
 1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
    each round matches all patterns again. In files with hundreds of rounds, that takes about a
    third of the time.
-2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
-3. **Models with datatypes,** which `sat` needs.
-4. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover
+2. **Bit-vectors with nonlinear arithmetic.** cvc5 refutes all files of UFBVDTNIA in the sample,
+   and Eremos misses one in nine.
+3. **A build that checks its own cells.** The two checks above are not part of the repository yet.
+4. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
+5. **Models with datatypes,** which `sat` needs.
+6. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover
    says anything about such a shift until `n` and `o` have values.
 
 ## Measuring success

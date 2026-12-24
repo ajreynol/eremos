@@ -123,6 +123,31 @@ theorem eq_of_sums {a b w : Nat} (ha : p.sortOf a = some (.word w))
     rwa [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hx),
       Int.emod_eq_of_lt (by omega) (by exact_mod_cast hy), Int.natCast_inj] at this]
 
+/-- Two bit-vectors differ if their sums differ by a number other than `0`. -/
+theorem ne_of_sums {a b w : Nat} (ha : p.sortOf a = some (.word w))
+    (hterms : ((((p.sums p.linears).getD a (.term a)).sub
+      ((p.sums p.linears).getD b (.term b))).wrap w).terms = [])
+    (hconst : ((((p.sums p.linears).getD a (.term a)).sub
+      ((p.sums p.linears).getD b (.term b))).wrap w).const % (2 ^ w : Nat) ≠ 0) :
+    p.den M a ≠ p.den M b := by
+  intro hab
+  have hall := fun i hi => p.spec hp hM (i := i) hi
+  have ht := Problem.typeof_den hM ha
+  obtain ⟨x, hx, hax⟩ := eq_wordValue_of_typeof ht
+  have key := Linear.eval_wrap (f := numOf (p.den M)) w
+    (((p.sums p.linears).getD a (.term a)).sub ((p.sums p.linears).getD b (.term b)))
+  rw [Linear.eval_sub, Linear.eval_of_terms _ hterms] at key
+  have hsub := (sums_sound hall a w x hax hx).sub (sums_sound hall b w x (hab ▸ hax) hx)
+  rw [sub_self] at hsub
+  exact hconst (key.trans hsub)
+
+/-- What the second of two numbers is more than the first. -/
+theorem difference_eq {t : Tables} (ht : t.linears = p.linears) (a b : Nat) :
+    (axiomsOf.difference t a b).eval (numOf (p.den M)) =
+      numOf (p.den M) b - numOf (p.den M) a := by
+  have hall := fun i hi => p.spec hp hM (i := i) hi
+  rw [axiomsOf.difference, ht, Linear.eval_sub, linears_sound hall, linears_sound hall]
+
 /-- Integers with the same polynomial are equal. -/
 theorem eq_of_polynomial {a b : Nat} (ha : p.sortOf a = some .int) (hb : p.sortOf b = some .int)
     (h : p.polynomials.getD a (.term a) = p.polynomials.getD b (.term b)) :
@@ -270,7 +295,15 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
           hbool he, hiff, ← hargs.1, ← hargs.2]
         exact eq_of_sums hp hM hw (spec_eq_typeof hspec) h
-      · simp
+      · split
+        · next h =>
+          obtain ⟨u, v, e, hargs, he, hiff⟩ := spec_eq hspec
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+            hbool he]
+          rw [← Bool.not_eq_true, hiff, ← hargs.1, ← hargs.2]
+          exact ne_of_sums hp hM hw h.1 h.2
+        · simp
     · simp
     · next x m s ha hb =>
       split
@@ -292,13 +325,46 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
         hbool he, hiff, ← hargs.1, ← hargs.2]
       exact eq_of_polynomial hp hM h.1 h.2.1 h.2.2
-    · simp
+    · split
+      · next h =>
+        obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+          hbool he]
+        rw [← Bool.not_eq_true, hiff, ← hargs.1, ← hargs.2]
+        intro hab
+        have := Linear.eval_of_terms (numOf (p.den M)) h.2.1
+        rw [difference_eq hp hM rfl, numOf, numOf, hab, sub_self] at this
+        exact h.2.2 this.symm
+      · simp
     · next hb =>
       split
       · next h =>
         simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]
         exact unfold_sound hp hM hspec hb h
       · simp
+    · simp
+  · next a b =>
+    split
+    · next h =>
+      obtain ⟨x, y, hxy, hi⟩ := spec_le hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+      have := Linear.eval_of_terms (numOf (p.den M)) h
+      rw [difference_eq hp hM rfl, numOf_numeral hxy.1, numOf_numeral hxy.2] at this
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+        hbool hi]
+      exact decide_eq_decide.2 (by omega)
+    · simp
+  · next a b =>
+    split
+    · next h =>
+      obtain ⟨w, x, y, hx, hy, hxy, hi⟩ := spec_wordLt hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+      have := Linear.eval_of_terms (numOf (p.den M)) h
+      rw [difference_eq hp hM rfl, numOf_word hxy.1 hx, numOf_word hxy.2 hy] at this
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+        hbool hi]
+      exact decide_eq_decide.2 (by omega)
     · simp
   · next k a =>
     split

@@ -529,6 +529,8 @@ def answers(command, script, timeout=60):
         run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return ["timeout"]
+    if run.returncode:
+        return [f"exit code {run.returncode}: {run.stderr[-200:]}"]
     lines = run.stdout.decode(errors="replace").split("\n")
     return [line for line in lines if line.strip()] or [f"no output: {run.stderr[:200]}"]
 

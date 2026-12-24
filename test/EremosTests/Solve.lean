@@ -129,7 +129,7 @@ def satisfiable : Problem :=
 #guard !check satisfiable {} #[.shrink (.cover 0), .shrink (.cover 7), .shrink (.node 99)]
 -- x - y is at most 0 when x ≤ y, which contradicts nothing.
 #guard !check satisfiable {} #[.learn [] [.node 1, .node 5, .linear [(1, .relation 4 true)]]]
-#guard !check satisfiable {} #[.shrink (.linear [(1, .relation 4 true), (1, .bound 2 true)])]
+#guard !check satisfiable {} #[.shrink (.linear [(1, .relation 4 true), (1, .bound 2 0 true)])]
 -- Inequalities about a product x * y with 2 ≤ x and y ≤ 3: (x - 2) * (y - 3) ≤ 0.
 def product : Problem := { nodes := #[x, y, ⟨.mul, [0, 1]⟩] }
 def ofProduct (s : Source) : Option Linear :=
@@ -150,13 +150,19 @@ def ofProduct (s : Source) : Option Linear :=
 #guard inequality product product.sorts product.linears (#[.any, .num (.point 5)].getD · .any)
   (.multiple 2 5 false false) == some ⟨0, [(0, -5), (2, 1)]⟩
 -- The product of two inequalities: (x - 2) * (3 - y) ≥ 0. It needs the product of x and y.
-#guard ofProduct (.times (.bound 0 false) (.bound 1 true) [2]) == some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
-#guard ofProduct (.times (.bound 1 true) (.bound 0 false) [2]) == some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
-#guard ofProduct (.times (.bound 0 false) (.bound 1 true) []) == none
-#guard ofProduct (.times (.bound 0 false) (.bound 1 true) [0, 1]) == none
-#guard ofProduct (.times (.bound 0 false) (.bound 0 false) [2]) == none
--- Both have to hold: x has no upper bound.
-#guard ofProduct (.times (.bound 0 true) (.bound 1 true) [2]) == none
+#guard ofProduct (.times (.bound 0 2 false) (.bound 1 3 true) [2]) ==
+  some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
+#guard ofProduct (.times (.bound 1 3 true) (.bound 0 2 false) [2]) ==
+  some ⟨-6, [(0, 3), (1, 2), (2, -1)]⟩
+#guard ofProduct (.times (.bound 0 2 false) (.bound 1 3 true) []) == none
+#guard ofProduct (.times (.bound 0 2 false) (.bound 1 3 true) [0, 1]) == none
+#guard ofProduct (.times (.bound 0 2 false) (.bound 0 2 false) [2]) == none
+-- Both have to hold: x has no upper bound, and can be 2.
+#guard ofProduct (.times (.bound 0 2 true) (.bound 1 3 true) [2]) == none
+#guard ofProduct (.times (.bound 0 3 false) (.bound 1 3 true) [2]) == none
+-- The bound is the one that is given, also if the domain has a better one: (x - 1) * (4 - y) ≥ 0.
+#guard ofProduct (.times (.bound 0 1 false) (.bound 1 4 true) [2]) ==
+  some ⟨-4, [(0, 4), (1, 1), (2, -1)]⟩
 -- A cover that does hold can be learned, but refutes nothing.
 #guard !check satisfiable {} #[.learn [(0, .bool false)] [.node 1], .shrink (.cover 0)]
 #guard check { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } {} #[.shrink (.node 1)]
@@ -481,5 +487,34 @@ def shifted (k n : Nat) : Problem := { nodes := #[u, v, word k, word n,
   [[(8, .bool true), (7, .num (.atLeast 1))], [(8, .bool false), (7, .num (.point 0))]]
 #guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 7)]) (.node 9) == []
 #guard coversOf (shifted 1 2) (.ofList [(⟨.wordBinary .xor 64, [0, 1]⟩, 6)]) (.node 8) == []
+
+/-! ## Bounds of a variable in the simplex -/
+
+/-- A variable with `1 ≤ x`, and then with `x ≤ h` too. -/
+def bounded (h : Int) : Simplex := (({} : Simplex).addVar.2.setBound 0 true 1).setBound 0 false h
+
+#guard (bounded 5).value[0]! == 1
+-- The bounds contradict each other. The value still has to be right for the first one, because
+-- nothing looks at it again when the second one is removed.
+#guard !{ bounded 0 with hi := #[none] }.outOfBounds 0
+#guard ((bounded 5).setBound 0 true 3).value[0]! == 3
+
+/-! ## Comparisons whose terms cancel out -/
+
+/-- `x + 1`, `1 + x` and `x + 3`, and the same for a bit-vector, with a relation. -/
+def cancelled (n : Node) : Problem := { nodes := #[⟨.const "x" .int, []⟩, ⟨.int 1, []⟩, ⟨.int 3, []⟩,
+  ⟨.add, [0, 1]⟩, ⟨.add, [1, 0]⟩, ⟨.add, [0, 2]⟩,
+  u, word 1, word 3, ⟨.wordBinary .add 64, [6, 7]⟩, ⟨.wordBinary .add 64, [6, 8]⟩, n] }
+
+#guard coversOf (cancelled ⟨.le, [3, 4]⟩) {} (.node 11) == [[(11, .bool true)]]
+#guard coversOf (cancelled ⟨.le, [3, 5]⟩) {} (.node 11) == [[(11, .bool true)]]
+#guard coversOf (cancelled ⟨.le, [5, 3]⟩) {} (.node 11) == [[(11, .bool false)]]
+#guard coversOf (cancelled ⟨.eq, [3, 4]⟩) {} (.node 11) == [[(11, .bool true)]]
+#guard coversOf (cancelled ⟨.eq, [3, 5]⟩) {} (.node 11) == [[(11, .bool false)]]
+#guard coversOf (cancelled ⟨.le, [0, 1]⟩) {} (.node 11) == []
+#guard coversOf (cancelled ⟨.wordLt, [6, 6]⟩) {} (.node 11) == [[(11, .bool false)]]
+#guard coversOf (cancelled ⟨.eq, [9, 10]⟩) {} (.node 11) == [[(11, .bool false)]]
+-- `u + 1 < u + 3` depends on whether a sum wraps.
+#guard coversOf (cancelled ⟨.wordLt, [9, 10]⟩) {} (.node 11) == []
 
 end EremosTests.Solve

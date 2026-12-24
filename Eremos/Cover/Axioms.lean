@@ -13,6 +13,7 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
   splits on comparisons also covers `a ≠ b`.
 * Two bit-vectors are equal if `a xor b` is `0`. So a search that splits on a bit of that
   covers `a ≠ b` bit by bit.
+* A comparison has a fixed value if the terms of its sides cancel out, as in `x < x + 1`.
 * `a mod k` is `a - k * (a div k)`.
 * Two bit-vectors are equal if they are the same sum modulo `2 ^ w`.
 * Two integers are equal if they are the same polynomial. This is how a product is
@@ -83,8 +84,9 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     | _ => []) ++
     (match t.sorts.getD a none with
     | some (.word w) =>
-      if ((t.sums.getD a (.term a)).sub (t.sums.getD b (.term b))).wrap w = {} then
-        [[(i, .bool true)]]
+      let x := ((t.sums.getD a (.term a)).sub (t.sums.getD b (.term b))).wrap w
+      if x = {} then [[(i, .bool true)]]
+      else if x.terms = [] ∧ x.const % (2 ^ w : Nat) ≠ 0 then [[(i, .bool false)]]
       else []
     | _ => []) ++
     (match p.nodes[a]?, p.nodes[b]? with
@@ -98,6 +100,8 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     | _, _ => []) ++
     (if t.sorts.getD a none = some .int ∧ t.sorts.getD b none = some .int ∧
         t.polynomials.getD a (.term a) = t.polynomials.getD b (.term b) then [[(i, .bool true)]]
+      else if t.sorts.getD a none = some .int ∧ (difference a b).terms = [] ∧
+        (difference a b).const ≠ 0 then [[(i, .bool false)]]
       else []) ++
     (match p.nodes[b]? with
     | some ⟨.construct d c, args⟩ =>
@@ -105,6 +109,10 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
         [[(i, .bool true), (a, .oneOf d.size (Bits.diff (Bits.mask d.size) (2 ^ c)))]]
       else []
     | _ => [])
+  | ⟨.le, [a, b]⟩ =>
+    if (difference a b).terms = [] then [[(i, .bool (0 ≤ (difference a b).const))]] else []
+  | ⟨.wordLt, [a, b]⟩ =>
+    if (difference a b).terms = [] then [[(i, .bool (0 < (difference a b).const))]] else []
   | ⟨.mod k, [a]⟩ =>
     let sum := do
       let u ← find ⟨.mul, [← find ⟨.int (-k), []⟩, ← find ⟨.div k, [a]⟩]⟩
@@ -138,6 +146,9 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
       | none => [])
   | _ => []
 where
+  /-- What the second number is more than the first. -/
+  difference (a b : Nat) : Linear :=
+    (t.linears.getD b (.term b)).sub (t.linears.getD a (.term a))
   /-- The node equals another one, if there is a node that says so. -/
   equation (other : Option Nat) : List Cover :=
     match other.bind fun j => find p index ⟨.eq, [i, j]⟩ with
