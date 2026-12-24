@@ -3,6 +3,7 @@ import EremosProofs.Bridge
 import EremosProofs.Cover.Axioms
 import EremosProofs.Equality
 import EremosProofs.LinearReal
+import EremosProofs.Products
 import EremosProofs.Rules
 
 /-!
@@ -136,6 +137,16 @@ theorem deduce_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c
     · next h =>
       exact absurd (combineReal_sound (p.num_of_sorts hM) (fun i hi => p.spec hp hM hi) hv
         (links_sound hp hM hv) weights) (Positive.not_holds h)
+    · simp
+  | product weights =>
+    simp only [deduce]
+    have hall := fun i hi => p.spec hp hM (i := i) hi
+    split
+    · next h =>
+      exact absurd (combineSigns_sound (p.num_of_sorts hM)
+        (fractions_sound (p.num_of_sorts hM) hall)
+        (realInequality_sound (p.num_of_sorts hM) hall hv (links_sound hp hM hv)) weights)
+        (Sign.not_holds h)
     · simp
   | equal ls goal => exact goal.implied_sound hp hM hv ls
 

@@ -114,6 +114,16 @@ structure Arithmetic where
   varOf : Std.HashMap Nat Nat := {}
   /-- The products and quotients of real numbers that are not linear. -/
   realProducts : Array Nat := #[]
+  /-- Inequalities between real numbers that are false because of the products in them. Their
+  conditions cannot hold. -/
+  absurd : Array (RealSource × Option (Nat × Bool)) := #[]
+  /-- The products of real terms, each with its factors, and all ways to split one in two. -/
+  powers : Array (Nat × Monomial) := #[]
+  factorings : Array (Nat × Nat × Nat) := #[]
+  /-- The product of a term by itself, for the terms that have one. -/
+  squares : Std.HashMap Nat Nat := {}
+  /-- Products that no term and no inequality is about. They only matter if they are in a cut. -/
+  spare : Std.HashSet Nat := {}
   rows : Std.HashMap (List (Nat × Int)) Nat := {}
   simplex : Simplex := {}
 deriving Inhabited
@@ -182,12 +192,17 @@ def addRealBound (a : Arithmetic) (p : Problem) (g : Graph) (source : RealSource
   | none => a
   | some x =>
     let { sum := x, strict } := x.round g.sorts
-    if x.terms.isEmpty then a
+    let x := g.flattenSum x
+    if x.terms.isEmpty then
+      if x.const < 0 || x.const == 0 && strict then { a with absurd := a.absurd.push (source, condition) }
+      else a
     else
       let (var, scale, a) := a.row g.sorts x
       let (lower, value) := if a.simplex.isReal[var]! then realBoundOf scale x.const strict
         else boundOf scale x.const
-      { a with bounds := a.bounds.push { source, condition, var, lower, value, expression := x } }
+      { a with
+        bounds := a.bounds.push { source, condition, var, lower, value, expression := x }
+        spare := x.terms.foldl (fun s (t, _) => s.erase t) a.spare }
 
 /-- Let the domain of the node `t`, which is a sum, bound that sum. -/
 def bindSum (a : Arithmetic) (sorts : Array (Option Srt)) (linears : Array Linear) (t : Nat) :
@@ -195,13 +210,15 @@ def bindSum (a : Arithmetic) (sorts : Array (Option Srt)) (linears : Array Linea
   let (var, scale, a) := a.row sorts linears[t]!
   { a with bounded := a.bounded.push { node := t, var, scale, const := linears[t]!.const } }
 
-/-- The same for a real number. -/
-def bindReal (a : Arithmetic) (g : Graph) (t : Nat) : Arithmetic :=
-  let { sum, den } := g.quotients[t]!
-  if sum.terms.isEmpty then a
-  else
-    let (var, scale, a) := a.row g.sorts sum
-    { a with bounded := a.bounded.push { node := t, var, scale, const := sum.const, den } }
+/-- All ways to split a product in two, of which there are nodes for both. Each comes once. -/
+def factoringsOf (g : Graph) (i : Nat) (m : Monomial) : List (Nat × Nat × Nat) :=
+  let powers := m.eraseDups.map fun t => (t, m.count t)
+  let parts : List (Monomial × Monomial) := powers.foldr (init := [([], [])]) fun (t, n) parts =>
+    (List.range (n + 1)).flatMap fun k => parts.map fun (u, w) =>
+      (List.replicate k t ++ u, List.replicate (n - k) t ++ w)
+  parts.filterMap fun (u, w) => do
+    guard (!u.isEmpty && !w.isEmpty && compare u w != .gt)
+    return (i, ← g.monomial? u, ← g.monomial? w)
 
 /-- Add everything that the nodes from `start` on say about linear arithmetic. `p` has the nodes
 of the graph, and `shared` are numbers that can turn out to be equal because of functions. Also
@@ -260,9 +277,21 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
       if g.quotients[i]! == .term i then
         a := { a with realProducts := a.realProducts.push i }
         for t in i :: p.nodes[i]!.args do
-          for (u, _) in g.quotients[t]!.sum.terms do a := (a.term u (sorts[u]! == some .real)).2
+          for (u, _) in (g.flatten g.quotients[t]!).sum.terms do
+            a := (a.term u (sorts[u]! == some .real)).2
     let several := !(linears[i]!.terms matches [] | [_])
     if several && isNumber i then a := { a with sums := a.sums.push i }
+  if a.powers.size < g.powers.size then
+    let factorings := g.powers.flatMap fun (i, m) => (factoringsOf g i m).toArray
+    a := { a with
+      powers := g.powers, factorings
+      squares := factorings.foldl (init := {}) fun s (i, u, w) => if u == w then s.insert u i else s
+      spare := g.completed.fold (init := {}) fun s i =>
+        if a.varOf.contains i && !a.spare.contains i then s else s.insert i }
+    for (i, m) in g.powers do
+      for t in i :: m do a := (a.term t (sorts[t]! == some .real)).2
+    for (_, u, w) in a.factorings do
+      for t in [u, w] do a := (a.term t (sorts[t]! == some .real)).2
   for i in g.splits.extract a.splits do a := a.bindSum sorts linears i
   a := { a with splits := g.splits.size }
   let factors := a.factors.size
@@ -285,7 +314,9 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
     a := { a with aboutFactors, sumsOfFactors }
   for t in shared do
     if sorts[t]! == some .real then
-      for (u, _) in g.quotients[t]!.sum.terms do a := (a.term u (sorts[u]! == some .real)).2
+      for (u, _) in (g.flatten g.quotients[t]!).sum.terms do
+        a := (a.term u (sorts[u]! == some .real)).2
+        a := { a with spare := a.spare.erase u }
     else for (u, _) in linears[t]!.terms do a := (a.term u).2
   for v in [variables:a.termOf.size] do
     if let some t := a.termOf[v]! then
@@ -455,7 +486,7 @@ def refuteReal (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom)
       | .real S =>
         let l := (if upper then S.hi else S.lo).getD { value := 0 }
         let x := (Positive.compare upper g.quotients[b.node]! (.const l.value) l.strict).round g.sorts
-        sources := (w, x.sum.divisor, .bound b.node l upper) :: sources
+        sources := (w, (g.flattenSum x.sum).divisor, .bound b.node l upper) :: sources
         facts := (b.node, .real (if upper then ⟨none, some l⟩ else ⟨some l, none⟩)) :: facts
       | d =>
         let bound := (if upper then d.itv.hi else d.itv.lo).getD 0
@@ -466,7 +497,12 @@ def refuteReal (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom)
     | (_, .integer _) => 1
     | (d, _) => max d 1
   let all := sources.foldl (init := 1) fun n (_, d) => n.lcm (factor d)
-  return { facts, reason := .real (sources.map fun (w, d) => (w * (all / factor d), d.2)) }
+  let weights := sources.map fun (w, d) => (w * (all / factor d), d.2)
+  -- With products, the terms may only cancel out in the polynomials.
+  let linear := g.powers.isEmpty ||
+    (combineReal { nodes := g.nodes, asserts := #[] } g.sorts g.linears g.quotients (doms.getD · .any)
+      weights).isFalse
+  return { facts, reason := if linear then .real weights else .product weights }
 
 /-- Whether the inequalities have a solution, with at most `fuel` pivots. -/
 def check (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (fuel : Nat) :
@@ -554,14 +590,16 @@ def realValueOf (s : Bounds) (a : Arithmetic) (x : Quotient) : Rat := s.valueOf 
 /-- The most cuts to keep. -/
 def maxCuts : Nat := 5000
 
-/-- Add an inequality, `e ≥ 0`, if the solution of the simplex `before` violates it. Returns
-whether it does. -/
+/-- Add an inequality, `e ≥ 0`, or `e > 0` if `strict`, if the solution of the simplex `before`
+violates it. Returns whether it does. -/
 def addCut (s : Bounds) (a : Arithmetic) (before : Bounds) (source : RealSource)
-    (facts : List (Nat × Dom)) (e : Linear) (time : Nat) (size : Nat := 1) : Bool × Bounds :=
-  if e.terms.isEmpty || 0 ≤ before.valueOf a e then (false, s)
+    (facts : List (Nat × Dom)) (e : Linear) (time : Nat) (size : Nat := 1)
+    (strict : Bool := false) : Bool × Bounds :=
+  let value := before.valueOf a e
+  if e.terms.isEmpty || 0 < value || value == 0 && !strict then (false, s)
   else
     let (var, scale, s) := s.row a e
-    let (lower, value) := if s.simplex.isReal[var]! then Arithmetic.realBoundOf scale e.const false
+    let (lower, value) := if s.simplex.isReal[var]! then Arithmetic.realBoundOf scale e.const strict
       else Arithmetic.boundOf scale e.const
     let k := Cause.of .cut s.cuts.size
     let s := { s with
@@ -691,7 +729,7 @@ def cutReal (s : Bounds) (a : Arithmetic) (p : Problem) (g : Graph) (doms : Arra
     for upper in [true, false] do
       let source : RealSource := .multiple i k first upper
       let some x := realInequality p g.sorts g.linears g.quotients get source | continue
-      let (new, s') := s.addCut a before source facts x.sum time
+      let (new, s') := s.addCut a before source facts (g.flattenSum x.sum) time
       s := s'
       found := found || new
   return (found, s)

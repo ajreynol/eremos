@@ -28,7 +28,7 @@ structure Engine.Sound (e : Engine) : Prop where
 
 /-- The nodes that the search adds can be any at all: what follows from them is checked. -/
 theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
-    (h : attempt p rich limit = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+    {completes : Bool} (h : attempt p rich limit completes = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
   intro M hM
   unfold attempt at h
   dsimp only at h
@@ -46,7 +46,7 @@ theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Boo
     · simp at h
 
 theorem Cover.attempt_sat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
-    {m : Model} (h : attempt p rich limit = .sat m) : ∃ M, model_wf M ∧ p.True M := by
+    {completes : Bool} {m : Model} (h : attempt p rich limit completes = .sat m) : ∃ M, model_wf M ∧ p.True M := by
   unfold attempt at h
   dsimp only at h
   split at h
@@ -64,15 +64,13 @@ theorem Cover.engine_sound : Cover.engine.Sound where
   unsat p limits hp h := by
     unfold Cover.engine at h
     dsimp only at h
-    split at h
-    · exact attempt_unsat hp h
-    · split at h <;> exact attempt_unsat hp h
+    repeat' split at h
+    all_goals exact attempt_unsat hp h
   sat p limits m hp h := by
     unfold Cover.engine at h
     dsimp only at h
-    split at h
-    · exact attempt_sat hp h
-    · split at h <;> exact attempt_sat hp h
+    repeat' split at h
+    all_goals exact attempt_sat hp h
 
 /-- This engine only suggests models. -/
 theorem Repair.engine_sound : Repair.engine.Sound := by

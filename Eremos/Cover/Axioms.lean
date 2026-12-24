@@ -1,6 +1,5 @@
 import Eremos.Dom
-import Eremos.LinearReal
-import Eremos.Polynomial
+import Eremos.Products
 import Eremos.Quantifier
 
 /-!
@@ -24,6 +23,7 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
 * A value of a datatype is what a constructor builds from its fields, or another
   constructor builds it.
 * A quantifier is false, or its instance is true.
+* A real number `a` is `b * (a / b)`, or `b` is `0`.
 
 Other covers hold in the models that agree with one that is given (`Known`): a term has the value
 that it has there, an application has the one that its table says, and a term of a declared sort
@@ -39,14 +39,17 @@ structure Tables where
   quotients : Array Quotient
   sums : Array Linear
   polynomials : Array Polynomial
+  /-- These are only needed for refutations with products of real numbers. -/
+  fractions : Thunk (Array Fraction)
   free : Array (List (Nat × Srt))
 deriving Inhabited
 
 def Problem.tables (p : Problem) : Tables :=
   let sorts := p.sorts
   let linears := p.linears
-  { sorts, linears, quotients := p.quotients sorts linears, sums := p.sums linears
-    polynomials := p.polynomials, free := p.free }
+  let polynomials := p.polynomials
+  { sorts, linears, quotients := p.quotients sorts linears, sums := p.sums linears, polynomials
+    fractions := .mk fun _ => p.fractions sorts polynomials, free := p.free }
 
 /-- The problem with more nodes. -/
 def Problem.extend (p : Problem) (nodes : Array Node) : Problem :=
@@ -253,6 +256,13 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
       match sum with
       | some e => [[(b, .num (.atMost 0)), (e, .bool true)], [(b, .num (.atLeast 0)), (e, .bool true)]]
       | none => []
+  -- `b` is `0`, or `a = b * (a / b)`.
+  | ⟨.realDiv, [a, b]⟩ =>
+    match do find ⟨.eq, [a, ← find ⟨.realMul, [b, i]⟩]⟩ with
+    | some e =>
+      [[(b, .real ⟨none, some { value := 0 }⟩), (e, .bool true)],
+        [(b, .real ⟨some { value := 0 }, none⟩), (e, .bool true)]]
+    | none => []
   | ⟨.remainder, [a, b]⟩ =>
     match literalAt p b with
     | some k => equation (find ⟨.mod k, [a]⟩)

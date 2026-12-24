@@ -11,12 +11,14 @@ namespace Eremos
 
 namespace Polynomial
 
+variable {R : Type} [CommRing R]
+
 /-- The value of a polynomial, given that of the terms. -/
-def eval (f : Nat → Int) : Polynomial → Int
+def eval (f : Nat → R) : Polynomial → R
   | [] => 0
   | (m, a) :: x => a * (m.map f).prod + eval f x
 
-variable (f : Nat → Int)
+variable (f : Nat → R)
 
 theorem eval_term (i : Nat) : eval f (term i) = f i := by simp [term, eval]
 
@@ -27,8 +29,8 @@ theorem eval_add (x y : Polynomial) : eval f (add x y) = eval f x + eval f y := 
   | case3 a xs m b ys h ih =>
     have : b = -a := by omega
     subst this
-    simp only [eval, ih]; ring
-  | case4 a xs m b ys h ih => simp only [eval, ih]; ring
+    simp only [eval, ih]; push_cast; ring
+  | case4 a xs m b ys h ih => simp only [eval, ih]; push_cast; ring
   | case5 m a xs n b ys _ _ ih => simp only [eval] at ih ⊢; rw [ih]; ring
   | case6 m a xs n b ys _ _ ih => simp only [eval] at ih ⊢; rw [ih]; ring
 
@@ -41,7 +43,7 @@ theorem eval_scale (m : Monomial) (a : Int) (x : Polynomial) :
     rw [List.map_cons, List.foldr_cons, eval_add, ih]
     simp only [eval]
     rw [((List.mergeSort_perm (m ++ t.1) _).map f).prod_eq, List.map_append, List.prod_append]
-    ring
+    push_cast; ring
 
 theorem eval_mul (x y : Polynomial) : eval f (mul x y) = eval f x * eval f y := by
   unfold mul

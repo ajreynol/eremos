@@ -206,6 +206,17 @@ structure Graph where
   heads : Std.HashMap Op Nat := {}
   /-- A node for each product of terms that has one. -/
   products : Std.HashMap Monomial Nat := {}
+  /-- Real terms as polynomials (`fraction`), where that was needed. -/
+  fractions : Std.HashMap Nat Fraction := {}
+  /-- The node for each product of real terms, and these products in order. -/
+  monomials : Std.HashMap Monomial Nat := {}
+  powers : Array (Nat × Monomial) := #[]
+  /-- Whether to add all products of a low degree (`completePowers`), and those that only this
+  needed. -/
+  completes : Bool := false
+  completed : Std.HashSet Nat := {}
+  /-- The products that are sums of these, or another node for one. -/
+  flats : Std.HashSet Nat := {}
   /-- Patterns of quantifiers, as in `Problem`. -/
   patterns : Std.HashMap Nat (List (List Nat)) := {}
   plans : Std.HashMap Nat (List Plan) := {}
@@ -451,6 +462,109 @@ def relateProduct (i : Nat) : GraphM Unit := do
   let g ← get
   if g.linears[i]! == .term i && g.polynomials[i]! != .term i then
     addPolynomial i g.polynomials[i]!
+
+/-- A term as a polynomial, as in `Problem.fractions`. -/
+partial def fraction (g : Graph) (i : Nat) : Fraction :=
+  match g.fractions[i]? with
+  | some x => x
+  | none => g.nodes[i]!.fraction g.sorts (g.polynomials[·]!) g.fraction i
+
+/-- The node for a product of terms, if there is one. -/
+def monomial? (g : Graph) (m : Monomial) : Option Nat :=
+  match m with
+  | [t] => some t
+  | _ => g.monomials[m]? <|> g.products[m]?
+
+/-- A polynomial as a sum of nodes, if there is one for each product. -/
+def linearOf (g : Graph) (x : Polynomial) : Option Linear := do
+  let mut const := 0
+  let mut terms := []
+  for (m, a) in x do
+    if m.isEmpty then const := a else terms := (← g.monomial? m, a) :: terms
+  return { const, terms := terms.mergeSort fun s t => s.1 ≤ t.1 }
+
+/-- An expression as one over single terms and the nodes for their products. -/
+def flatten (g : Graph) (x : Quotient) : Quotient :=
+  if g.flats.isEmpty || !x.sum.terms.any fun (t, _) => g.flats.contains t then x
+  else
+    let y := x.sum.substitute g.fraction
+    match g.linearOf y.sum with
+    | some sum => { sum, den := x.den * y.den }
+    | none => x
+
+/-- The same without the denominator, for an expression that is compared with `0`. -/
+def flattenSum (g : Graph) (x : Linear) : Linear := (g.flatten { sum := x }).sum
+
+/-- With more products than this, those that only divide others are left out. -/
+def maxDivisors : Nat := 200
+
+/-- Add a product of real terms, and products that divide it. -/
+partial def addPower (m : Monomial) : GraphM Nat := do
+  if let some i := (← get).monomial? m then return i
+  let real (t : Nat) : GraphM Nat := do
+    if (← get).sorts[t]! == some .real then return t else add ⟨.toReal, [t]⟩
+  let first ← real (← addPower m.dropLast)
+  let i ← add ⟨.realMul, [first, ← real (m.getLastD 0)]⟩
+  modify fun g => { g with monomials := g.monomials.insert m i, powers := g.powers.push (i, m) }
+  addDivisors m
+  return i
+where
+  addDivisors (m : Monomial) : GraphM Unit := do
+    if m.length > 2 then
+      for t in m.eraseDups do
+        if (← get).powers.size < maxDivisors then let _ ← addPower (m.erase t)
+
+/-- With more products than this, those that no term has are left out. -/
+def maxCompleted : Nat := 60
+
+/-- All products of `n` of these terms or less, without the empty one. -/
+def productsOf (terms : List Nat) (n : Nat) : List Monomial :=
+  (List.range n).foldl (init := ([], [[]])) (fun (all, last) _ =>
+    -- Each factor is at least the last one, so that every product comes once.
+    let next := last.flatMap fun (m : Monomial) =>
+      (terms.filter fun t => m.getLast?.all (· ≤ t)).map (m ++ [·])
+    (all ++ next, next)) |>.1
+
+/-- Add all products of the factors up to a degree, if they are not many. The product of two
+inequalities can have some that are in no term, and cancel out later. -/
+def completePowers : GraphM Unit := do
+  let powers := (← get).powers
+  if powers.isEmpty || !(← get).completes then return
+  let old := powers.size
+  let factors := ((powers.toList.flatMap (·.2)).eraseDups).mergeSort
+  let degree := powers.foldl (fun n (_, m) => max n m.length) 2
+  let count (n : Nat) : Nat := Id.run do
+    -- The number of products of at most `n` out of `k` factors: `n + k` choose `k`.
+    let mut c := 1
+    for i in [1:n + 1] do c := c * (factors.length + i) / i
+    return c
+  for n in [degree + 1, degree, 2].eraseDups do
+    if count n ≤ maxCompleted then
+      for m in productsOf factors n do
+        if m.length ≥ 2 then let _ ← addPower m
+      modify fun g => { g with
+        completed := g.powers.foldl (start := old) (fun s (i, _) => s.insert i) g.completed }
+      return
+
+/-- Relate a product of real terms to the products in its polynomial. -/
+def relatePower (i : Nat) : GraphM Unit := do
+  -- Do not keep the graph in a variable, since its arrays would be copied.
+  unless (← get).quotients[i]! == .term i do return
+  let x := (← get).fraction i
+  modify fun g => { g with fractions := g.fractions.insert i x }
+  match x with
+  | ⟨[(m, 1)], 1⟩ =>
+    if m.length < 2 then return
+    match (← get).monomial? m with
+    | some j => if i != j then modify fun g => { g with flats := g.flats.insert i }
+    | none =>
+      modify fun g => { g with monomials := g.monomials.insert m i, powers := g.powers.push (i, m) }
+      let _ ← addPower m.dropLast
+      addPower.addDivisors m
+  | _ =>
+    for (m, _) in x.sum do
+      if m.length ≥ 2 then let _ ← addPower m
+    modify fun g => { g with flats := g.flats.insert i }
 
 /-- Whether a node is a sum of its arguments modulo `2 ^ w`. -/
 def isSum : Op → Bool
@@ -699,12 +813,18 @@ def addTerms (start : Nat) : GraphM Unit := do
     | ⟨.mod k, [a]⟩ => let _ ← addMod k a
     | ⟨.quotient, [a, b]⟩ | ⟨.remainder, [a, b]⟩ => addDivision a b
     | ⟨.mul, _⟩ => relateProduct i
+    | ⟨.realMul, _⟩ => relatePower i
+    | ⟨.realDiv, [a, b]⟩ =>
+      let m ← add ⟨.realMul, [b, i]⟩
+      relatePower m
+      let _ ← add ⟨.eq, [a, m]⟩
     | ⟨op, _⟩ =>
       if let some (.word w) := g.sorts[i]! then
         let x := g.sums[i]!
         if isSum op && used[i]! && x != .term i && x != g.linears[i]! then
           let m ← addMod (2 ^ w : Nat) (← addLinear x)
           let _ ← add ⟨.eq, [← add ⟨.wordToInt, [i]⟩, m]⟩
+  completePowers
 
 /-! ## Bits at a position -/
 
@@ -902,7 +1022,7 @@ def root (i n : Nat) : GraphM Unit := modify fun g => { g with roots := g.roots.
 def axioms (g : Graph) (p : Problem) (start : Nat) : Array (Cover × Axiom) :=
   let t : Tables := {
     sorts := g.sorts, linears := g.linears, quotients := g.quotients, sums := g.sums
-    polynomials := g.polynomials, free := g.free }
+    polynomials := g.polynomials, fractions := .mk fun _ => #[], free := g.free }
   let known := g.model.map fun model => { model, values := g.values }
   g.pending.flatMap (fun a => ((a.covers p t g.index known).map ((·, a))).toArray) ++
   (Array.range' start (g.nodes.size - start)).flatMap fun i =>

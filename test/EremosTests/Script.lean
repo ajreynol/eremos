@@ -284,6 +284,31 @@ def real (assertions : String) : List String := Script.output (
 #guard real "(assert (= x 2.0)) (assert (= (* x y) 3.0)) (assert (> y 1.5))" == ["unsat"]
 #guard real "(assert (= (/ x y) 3.0)) (assert (= y 2.0)) (assert (distinct x 6.0))" == ["unsat"]
 #guard real "(assert (< (* x x) 0))" == ["unsat"]
+-- Products of terms: signs, bounds and roots of squares.
+#guard real "(assert (<= x 0)) (assert (>= y 0)) (assert (> (* x y) 0))" == ["unsat"]
+#guard real "(assert (<= x 0)) (assert (>= y 0)) (assert (>= (* x y) 0))" == ["sat"]
+#guard real "(assert (> x 2)) (assert (> y 3)) (assert (<= (* x y) 6))" == ["unsat"]
+#guard real "(assert (> x 2)) (assert (> y 3)) (assert (<= (* x y) 6.01))" == ["sat"]
+#guard real "(assert (= (* x x) 4)) (assert (> x 0)) (assert (distinct (f x) (f 2.0)))" == ["unsat"]
+#guard real "(assert (< 1.99 (* x x) 2)) (assert (> x 0))" == ["sat"]
+-- Squares of sums, and products of two inequalities.
+#guard real "(assert (< (+ (* x x) (* y y)) (* 2 x y)))" == ["unsat"]
+#guard real "(assert (<= (+ (* x x) (* y y)) (* 2 x y))) (assert (> x 1))" == ["sat"]
+#guard real "(assert (> x y 0)) (assert (<= (* x x) (* y y)))" == ["unsat"]
+-- An equation times a term.
+#guard real "(assert (= (* x y) 1)) (assert (= (* x z) 1)) (assert (distinct y z))" == ["unsat"]
+-- The same polynomial.
+#guard real "(assert (distinct (* (+ x y) (- x y)) (- (* x x) (* y y))))" == ["unsat"]
+-- A point on a circle, and a model with products.
+#guard real "(assert (= (+ (* x x) (* y y)) 1)) (assert (< x y)) (assert (> x 0.5))" == ["sat"]
+-- Quotients: one by `0` can have any value.
+#guard real "(assert (distinct y 0)) (assert (distinct (* y (/ x y)) x))" == ["unsat"]
+#guard real "(assert (distinct (* y (/ x y)) x))" == ["sat"]
+#guard real "(assert (> (/ x y) 1)) (assert (> y 0)) (assert (<= x y))" == ["unsat"]
+-- Integers among them.
+#guard real "(assert (> (* x (to_real n)) 0)) (assert (< x 0)) (assert (>= n 0))" == ["unsat"]
+#guard real "(assert (forall ((v Real)) (> (* v v) x))) (assert (> x 0))" == ["unsat"]
+#guard real "(assert (forall ((v Real)) (>= (* v v) x)))" == ["sat"]
 -- Quantifiers.
 #guard real "(assert (forall ((z Real)) (< z x)))" == ["unsat"]
 #guard real "(assert (forall ((z Real)) (=> (< x z) (< y z)))) (assert (< x y))" == ["unsat"]

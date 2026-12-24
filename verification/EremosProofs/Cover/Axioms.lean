@@ -996,6 +996,28 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         · simp [he hy, Dom.mem_bool]
       · simp
   · next a b =>
+    obtain ⟨x, y, z, hxy, hi, hz⟩ := spec_realDiv hspec
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+    split
+    · next e he =>
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+      obtain ⟨m, hm, he⟩ := he
+      obtain ⟨y', z', hyz, hm⟩ := spec_realMul (spec_find hp hM hm)
+      obtain ⟨u, w, c, huw, he, hiff⟩ := spec_eq (spec_find hp hM he)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hyz huw
+      obtain rfl := SmtValue.Real.inj (hxy.2.symm.trans hyz.1)
+      obtain rfl := SmtValue.Real.inj (hi.symm.trans hyz.2)
+      have he : y ≠ 0 → p.den M e = .Boolean true := fun hy => by
+        rw [he, hiff.2 (by rw [← huw.1, ← huw.2, hxy.1, hm, hz hy, mul_div_cancel₀ _ hy])]
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+        exists_eq_or_imp, exists_eq_left, hxy.2]
+      by_cases hy : y = 0
+      · subst hy
+        exact ⟨.inl (Dom.mem_real_of (Span.mem_upper (by simpa using Limit.above_point (q := 0)))),
+          .inl (Dom.mem_real_of (Span.mem_lower (by simpa using Limit.below_point (q := 0))))⟩
+      · simp [he hy, Dom.mem_bool]
+    · simp
+  · next a b =>
     obtain ⟨x, y, z, hxy, hi, hz⟩ := spec_remainder hspec
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
     split

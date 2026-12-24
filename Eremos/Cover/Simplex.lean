@@ -217,7 +217,7 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
     rows := s.rows.set! r new
     rowOf := (s.rowOf.set! x (some r)).set! old none
     cols := (s.cols.set! x #[]).set! old #[r]
-    work := s.work + 1 }
+    work := s.work + 1 + new.den.natAbs.log2 / 64 }
   for i in col do
     if i != r then
       let other := s.rows[i]!
@@ -228,7 +228,8 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
         s := { s with cols := #[] }
         for v in fresh do cols := cols.modify v (·.push i)
         for v in gone do cols := cols.modify v (removeFrom · i)
-        s := { s with rows := s.rows.set! i other, cols, work := s.work + 1 }
+        let work := s.work + 1 + other.den.natAbs.log2 / 64
+        s := { s with rows := s.rows.set! i other, cols, work }
   return s
 
 inductive Outcome where

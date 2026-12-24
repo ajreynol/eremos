@@ -6,7 +6,7 @@ semantics is the only fixed point. Algorithms, architecture and proof methods ar
 open, and work that differs from existing solvers is preferred.
 
 **Current milestone: [5, combination and breadth](#milestones).** The solver works end to
-end for Booleans, integers, linear real arithmetic, bit-vectors, functions, quantifiers and
+end for Booleans, integers, real numbers, bit-vectors, arrays, functions, quantifiers and
 datatypes, with two unrelated engines.
 
 - [Decisions](#decisions)
@@ -235,7 +235,7 @@ Each has a result that would change the plan.
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Verification conditions** | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
-| **5. Combination and breadth** (current) | linear reals and arrays (done), and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
+| **5. Combination and breadth** (current) | real numbers and arrays (done), and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
 
@@ -807,8 +807,8 @@ without real numbers take 0 to 4% more time.
   even with `to_real` around them, it is rounded as before.
 - **The simplex is the same.** A value has a second part, a multiple of a small amount, which
   is how `x < y` is a bound. That amount is chosen at the end, when a model needs numbers.
-- **Division by a literal is a product.** Division by other terms is known where the divisor
-  has one value, and so are products.
+- **Division by a literal is a product.** For products and quotients of terms, see
+  [below](#milestone-5-products-of-real-numbers).
 
 - **An instance for a real variable is a bound that the counterexample has for it,** or the middle
   between two bounds that are both strict, as in Ferrante and Rackoff's quantifier elimination. If
@@ -835,9 +835,57 @@ hundreds of them, the search solved the same problems.
 The gap is in `LRA`, for formulas with up to ten alternations of quantifiers, and in `QF_LRA` and
 `QF_RDL`, where Eremos finds 400 to 900 conflicts a second.
 
-**What is missing:** products of real terms that both have many values, and division by terms. A
-search for a counterexample does not reuse the instances of inner quantifiers that an earlier one
-found, although they could be instances for other values of the outer variables too.
+**What is missing:** a search for a counterexample does not reuse the instances of inner quantifiers
+that an earlier one found, although they could be instances for other values of the outer variables
+too.
+
+### Milestone 5: products of real numbers
+
+**A refutation is a sum of products of inequalities** that is a negative number when it is
+[multiplied out](../Eremos/Products.lean). The factors are inequalities that hold in the cell, and
+any square is one more. By Stengle's Positivstellensatz, that is all that polynomials over the real
+numbers need. So the checker has one new reason with one short proof, and the search can use any
+method that finds the factors. It has these:
+
+- **Each product of terms is a variable of the simplex.** Where the solution gets one wrong, the
+  [search](../Eremos/Cover/Nonlinear.lean) adds an inequality that the solution violates: a product
+  of two ends of domains (McCormick), a square `(x - c)²` or `(x - r * y)²`, an equation times a
+  term, or a product of two other inequalities. If there is none, it splits a factor's domain.
+- **Rules know products of intervals,** what a product says about a factor, and roots of squares.
+- **An unbounded domain is probed first.** If the simplex refutes a large part of it, that part is
+  split off, so that the products have ends to work with.
+- **Only simple numbers are added.** With the exact values of the simplex in the squares, numbers
+  became twice as long in each round, up to 849,000 bits.
+- **Division by a term has an axiom:** `y` is `0`, or `x = y * (x / y)`.
+
+**Models come from two searches.** One gives the factors simple values near those of the simplex,
+one after the other, until everything is linear. The other is a
+[local search](../Eremos/Cover/Sample.lean) that moves one variable at a time to an interval between
+roots, with floating-point numbers. It solves equations for a variable first, or gives the points of
+a circle a parameter. The values that they find are only suggestions, and the checker evaluates the
+problem with rational numbers.
+
+**What did not help:** adding all products of a low degree from the start, so that more products of
+inequalities are sums of known terms. That solved 202 files instead of 207. Some small problems need
+it, such as `x > y > 0` with `x² ≤ y²`, so there is a short second attempt with them.
+
+**Results.** On samples of 329 and 327 files from four logics (`QF_NRA`, `NRA`, `QF_UFNRA`,
+`UFNIRA`), at 5 seconds:
+
+| | Sample used for development | Held-out sample |
+| --- | ---: | ---: |
+| Eremos, only linear | 106 | 115 |
+| Eremos | 206 | 201 |
+| cvc5 1.4.3 (development version), default options | 239 | 256 |
+
+On one held-out file (`UFNIRA`, `problem_U65`), Eremos finds a model although the recorded status is
+`unsat`. In the model, the function is `0` everywhere, and cvc5 confirms it.
+
+**What is missing:** a model with an irrational number, as `x * x = 2` needs. A model has rational
+numbers only, so the answer is `unknown`. In 17 of the 29 satisfiable development files that only
+cvc5 solves, its model has such a number. An answer without a value would do: a polynomial that
+changes its sign between two numbers has a root there. The other gap is in refutations that need
+products of high degree.
 
 ### Milestone 5: arrays
 

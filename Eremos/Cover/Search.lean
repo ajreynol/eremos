@@ -2,6 +2,7 @@ import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
+import Eremos.Cover.Nonlinear
 import Eremos.Cover.Project
 import Eremos.Engine
 
@@ -457,7 +458,7 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
   | .cover j =>
     -- The first member is the one that was implied.
     return s.covers[j]!.toList.tail.map fun (u, d) => (u, (before s u e).1.complement d)
-  | .linear _ | .real _ => return [] -- only used for conflicts
+  | .linear _ | .real _ | .product _ => return [] -- only used for conflicts
   | .equal links goal => return explainEqual (← read).problem links goal t target e s
 
 /-! ## Shrinking domains -/
@@ -508,7 +509,7 @@ def basisOf (ctx : Context) (s : Search) (t : Nat) (reason : Reason) : Nat :=
   match reason with
   | .cover j => s.covers[j]!.foldl (init := start) (start := 1) fun n l => last n l.1
   | .node i => ctx.graph.nodes[i]!.args.foldl last (last start i)
-  | .linear _ | .real _ => s.levels.size
+  | .linear _ | .real _ | .product _ => s.levels.size
   | .equal links goal =>
     let start := match goal with
       | .same a b => last (last start a) b
@@ -520,6 +521,34 @@ def basisOf (ctx : Context) (s : Search) (t : Nat) (reason : Reason) : Nat :=
       | .branch i => last n (ctx.graph.nodes[i]!.args.headD 0)
       | .value a b => last (last n a) b
       | .congruence .. | .product .. | .field .. | .argument .. => n
+
+/-- The most bits in an end of an interval that is not one number. Products of ends would have more
+and more: from `x = x * x` and `x ≥ 2` follows `x ≥ 4`, `x ≥ 16`, and so on. -/
+def maxEndBits : Nat := 512
+
+/-- The end of a slightly larger interval, with a shorter number. A number that is too large or too
+small for that is replaced by a power of two, by `0` or by no end. -/
+def further (l : Limit) (upper : Bool) : Option Limit :=
+  if max l.value.num.natAbs.log2 l.value.den.log2 ≤ maxEndBits then some l
+  -- Look at lower ends only.
+  else if upper then (lower (l.scale (-1))).map (·.scale (-1))
+  else lower l
+where
+  lower (l : Limit) : Option Limit :=
+    let q := l.value
+    let large : Rat := (2 ^ maxEndBits : Nat)
+    if large ≤ q then some { value := large }
+    else if q ≤ -large then none
+    else if 0 < q && q * large ≤ 1 then some ⟨0, true⟩
+    else if q < 0 && -1 ≤ q * large then some { value := -1 / large }
+    else some { l with value := simplest (q - q.abs / 1099511627776) q }
+
+/-- A domain that is a little larger than `new`, if that has long numbers. -/
+def shorten (old new : Dom) : Dom := match new with
+  | .real S =>
+    let T : Span := ⟨S.lo.bind (further · false), S.hi.bind (further · true)⟩
+    if T == S || S.point?.isSome then new else old.meet (.real T)
+  | _ => new
 
 /-- Restrict a term to a domain, for a reason or because of equal terms. Returns whether that
 changed anything. -/
@@ -540,7 +569,8 @@ def assign (t : Nat) (d : Dom) (reason : Option Reason) (goal : Option Goal := n
     return true
   let ctx ← read
   let sort := ctx.sorts.getD t none
-  let new := if sort == some .int then old.clip ctx.greatest new else new
+  let new := if sort == some .int then old.clip ctx.greatest new
+    else if sort == some .real then shorten old new else new
   if new == old then return false
   let lvl := s.levels.size
   -- The links are only worked out here if they show that this holds at a lower level.
@@ -1110,7 +1140,7 @@ def solutionOf (ctx : Context) (s : Search) (x : Linear) : Option Rat :=
 /-- The same for a term that is a number. -/
 def numberIn (ctx : Context) (s : Search) (t : Nat) : Option Rat :=
   if ctx.sorts[t]! == some .real then
-    let x := ctx.graph.quotients[t]!
+    let x := ctx.graph.flatten ctx.graph.quotients[t]!
     (solutionOf ctx s x.sum).map (· / x.den)
   else solutionOf ctx s ctx.linears[t]!
 
@@ -1149,9 +1179,15 @@ def checkLinear : SearchM Unit := do
       let bounds := a.users[t]!.foldl (·.visit a s.doms · (seen + i + 1)) bounds
       (bounds.cutsOf.getD t #[]).foldl (·.visit a s.doms · (seen + i + 1)) bounds
     let bounds := { bounds with seen := size }
-    -- Without sums, the domains say everything.
-    if bounds.rows.isEmpty then { s with bounds } else
-    let (refutation, bounds) := bounds.check a graph s.doms maxPivots
+    -- Without sums and products, the domains say everything.
+    if bounds.rows.isEmpty && a.powers.isEmpty && a.absurd.isEmpty then { s with bounds } else
+    let absurd := a.absurd.find? fun (_, condition) =>
+      condition.all fun (c, b) => s.doms[c]!.itv == .point (if b then 1 else 0)
+    let (refutation, bounds) : Option Refutation × Bounds := match absurd with
+      | some (source, condition) =>
+        let facts := condition.toList.map fun (c, b) => (c, Dom.bool b)
+        (some { facts, reason := .product [(1, source)] }, bounds)
+      | none => bounds.check a graph s.doms maxPivots
     { s with
       work := s.work + (bounds.simplex.work - before), bounds
       conflict := refutation.map fun r => { facts := r.facts, hint := some r.reason } }
@@ -1179,14 +1215,18 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
     let some (u, _) := s.classes.edge[t]! | continue
     if ctx.sorts[t]! == some .real then
       let (x, y) := (ctx.graph.quotients[u]!, ctx.graph.quotients[t]!)
-      let (v, w) := (before.realValueOf ctx.arithmetic x, before.realValueOf ctx.arithmetic y)
+      let value (x : Quotient) : Rat := before.realValueOf ctx.arithmetic (ctx.graph.flatten x)
+      let (v, w) := (value x, value y)
       if v == w then continue
       let links := s.classes.explain ctx.graph [(t, u)]
       let (source, e) : RealSource × Positive :=
         if v < w then (.equal links t u, .between y x) else (.equal links u t, .between x y)
-      let e := (e.round ctx.sorts).sum
+      let sum := (e.round ctx.sorts).sum
+      let e := ctx.graph.flattenSum sum
       let facts := linkFacts ctx.problem links s.trail.size s
-      if e.terms.isEmpty then throw { facts, hint := some (.real [(1, source)]) }
+      if e.terms.isEmpty then
+        let weights := [(1, source)]
+        throw { facts, hint := some (if sum.terms.isEmpty then .real weights else .product weights) }
       let (new, bounds') := bounds.addCut ctx.arithmetic before source facts e s.trail.size
       bounds := bounds'
       found := found || new
@@ -1206,12 +1246,38 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
     found := found || new
   return (found, bounds)
 
+/-- The most pivots for each step on the way to a solution in which products of real terms are right. -/
+def maxDivePivots : Nat := 200
+
+/-- Look for a solution of the simplex in which all products of real terms are right, if there are any
+that are wrong. Returns whether that worked. -/
+def diveIn : SearchM Bool := do
+  let ctx ← read
+  let a := ctx.arithmetic
+  if a.powers.isEmpty then return false
+  modifyGet fun s =>
+    let bounds := s.bounds
+    let s := { s with bounds := default }
+    if (bounds.wrongPowers a).isEmpty then (false, { s with bounds })
+    else
+      let before := bounds.simplex.work
+      let (found, bounds) := bounds.dive a maxDivePivots
+      if found then (found, { s with work := s.work + (bounds.simplex.work - before), bounds })
+      else
+        let different := (ctx.comparisons.filter fun (e, _) => s.doms[e]!.itv.isFalse).map (·.1)
+        let (point, work) := bounds.sample a ctx.graph s.doms different
+        let (found, bounds) := match point with
+          | some hints => bounds.dive a maxDivePivots hints
+          | none => (false, bounds)
+        (found, { s with work := s.work + (bounds.simplex.work - before) + work, bounds })
+
 /-- Add inequalities about products and equal terms until the simplex has a solution that
 meets all that the cell implies, or until there is a contradiction. -/
 def checkCuts : SearchM Unit := do
   let ctx ← read
   settle
   if ctx.linear && ctx.equations.numbers.isEmpty && ctx.arithmetic.realProducts.isEmpty then return
+  if ← diveIn then return
   for _ in [0:maxCutRounds] do
     if (← get).conflict.isSome then return
     let found ← modifyGet fun s =>
@@ -1225,15 +1291,18 @@ def checkCuts : SearchM Unit := do
         let (equal, cut) ← cutClasses ctx s cut cut
         if ctx.arithmetic.realProducts.isEmpty then return (found || equal, cut)
         let (real, cut) := cut.cutReal ctx.arithmetic ctx.problem ctx.graph s.doms s.trail.size
-        return (found || equal || real, cut)
+        if found || equal || real then return (true, cut)
+        return cut.cutPowers ctx.arithmetic ctx.graph s.doms s.trail.size
       match result with
       | .error conflict => (true, { s with bounds, conflict := some conflict })
       | .ok (found, bounds) => (found, { s with
-          work := s.work + (bounds.simplex.work - before) + ctx.arithmetic.products.size, bounds })
+          work := s.work + (bounds.simplex.work - before) + ctx.arithmetic.products.size +
+            ctx.arithmetic.factorings.size, bounds })
     if (← get).conflict.isSome then return
-    if !found then return
+    if !found then break
     checkLinear
     settle
+  if (← get).conflict.isNone then let _ ← diveIn
 
 /-- The most times to cut a cell because of numbers that are not integers. -/
 def maxRowRounds : Nat := 10
@@ -1285,6 +1354,12 @@ def wrongProduct (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run do
 on the side of `0`: with bounds on the other side, the values can grow without end. -/
 def integral (x : Rat) : Dom :=
   .num (if x < 0 then .atLeast x.ceil else .atMost x.floor)
+
+/-- What to do about a product that is wrong in the solution of the simplex. -/
+def wrongValue (ctx : Context) (s : Search) (wrongMultiple : Option ((Nat × Dom) ⊕ Request)) :
+    Option ((Nat × Dom) ⊕ Request) :=
+  wrongMultiple <|>
+    ((wrongProduct ctx s) <|> s.bounds.splitPower ctx.arithmetic s.doms).map .inl
 
 /-- A term with a value that is not an integer, and that value. -/
 def fractional (a : Arithmetic) (s : Search) : Option (Nat × Rat) :=
@@ -2304,7 +2379,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if ctx.justify then
         -- Look further when there is nothing more to find.
         if requests.isEmpty && instances.isEmpty then
-          match wrongMultiple ctx s <|> (wrongProduct ctx s).map .inl with
+          match wrongValue ctx s (wrongMultiple ctx s) with
           | some (.inl (t, d)) =>
             trySum t d
             return ← loop limit restarts nextRestart
@@ -2330,7 +2405,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         else if holds then return .done (.candidate (b.model ctx.graph))
         modify fun s => { s with forProduct := !s.forProduct }
         if s.forProduct then
-          match wrongMultiple ctx s <|> (wrongProduct ctx s).map .inl with
+          match wrongValue ctx s (wrongMultiple ctx s) with
           | some (.inl (t, d)) =>
             trySum t d
             return ← loop limit restarts nextRestart
@@ -2368,7 +2443,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         guess t (.bool s.phase[t]!)
         return ← loop limit restarts nextRestart
     modify fun s => { s with forProduct := !s.forProduct }
-    match (if s.forProduct then wrongMultiple ctx s else none) <|> (wrongProduct ctx s).map .inl with
+    match wrongValue ctx s (if s.forProduct then wrongMultiple ctx s else none) with
     | some (.inl (t, d)) =>
       trySum t d
       return ← loop limit restarts nextRestart
@@ -2424,7 +2499,7 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
       | _ => false
     greatest := 2 ^ 64 * g.greatest
     justify := quantified
-    grows := ctx.grows && (equations.enabled || quantified) }
+    grows := ctx.grows && (equations.enabled || quantified || !g.powers.isEmpty) }
   let grow {α : Type} (a : Array α) (x : α) : Array α := a ++ Array.replicate (n - start) x
   let fresh := (Array.range' start (n - start)).map fun i => domOfSort g.sorts[i]!
   let mut s := s
@@ -2773,11 +2848,11 @@ end
 
 /-- Search for a model or a refutation, and check a refutation. With `rich`, terms may be
 added. -/
-def attempt (p : Problem) (rich : Bool) (limit : Nat) : Claim :=
+def attempt (p : Problem) (rich : Bool) (limit : Nat) (completes : Bool := false) : Claim :=
   if (initial p).empty then .unknown "an assertion that is not Boolean"
   else
     let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich }
-    let (verdict, g, s) := rounds p limit (Graph.ofProblem p) 0 #[] ctx {} rich
+    let (verdict, g, s) := rounds p limit { Graph.ofProblem p with completes } 0 #[] ctx {} rich
     match verdict with
     | .refuted =>
       let q := p.extend (g.nodes.extract p.nodes.size)
@@ -2792,13 +2867,31 @@ def attempt (p : Problem) (rich : Bool) (limit : Nat) : Claim :=
 /-- The limit for the first attempt, for each node. -/
 def firstLimit : Nat := 30
 
-/-- Try without added terms first, unless there are quantifiers. That is enough for many
-problems, and in a large one the terms can cost more than the search. -/
+/-- The limits for the first attempts with products of real terms. -/
+def firstProducts : Nat := 30000
+
+/-- Try without added terms first, unless there are quantifiers or products of real terms. That is
+enough for many problems, and in a large one the terms can cost more than the search.
+
+With products of real terms, a few problems need all products of a low degree, and the others are
+harder with them. So there is one short attempt with these. -/
 def engine : Engine where
   name := "cover"
   first := 400000
   run p limits :=
-    if p.nodes.any (·.op matches .forall ..) then attempt p true limits.steps
+    let isLiteral (a : Nat) : Bool := p.nodes[a]!.op matches .real _
+    let isProduct (n : Node) : Bool := match n.op, n.args with
+      | .realMul, args => !args.any isLiteral
+      | .realDiv, [_, b] => !isLiteral b
+      | _, _ => false
+    if p.nodes.any isProduct then
+      let short := min limits.steps firstProducts
+      match attempt p true short with
+      | .unknown _ => match attempt p true short (completes := true) with
+        | .unknown _ => attempt p true limits.steps
+        | result => result
+      | result => result
+    else if p.nodes.any fun n => n.op matches .forall .. then attempt p true limits.steps
     else match attempt p false (min limits.steps (firstLimit * p.nodes.size)) with
       | .unknown _ => attempt p true limits.steps
       | result => result

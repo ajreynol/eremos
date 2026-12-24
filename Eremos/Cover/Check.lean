@@ -35,6 +35,8 @@ inductive Reason where
   | linear (weights : List (Nat × Source))
   /-- A sum of inequalities between real numbers that is false. -/
   | real (weights : List (Nat × RealSource))
+  /-- A sum of products of inequalities between real numbers that is false. -/
+  | product (weights : List (Nat × RealSource))
   /-- Equations and congruence. -/
   | equal (links : List Link) (goal : Goal)
 deriving Repr, Inhabited, BEq
@@ -66,6 +68,10 @@ def deduce (p : Problem) (t : Tables) (covers : Array Cover) (get : Nat → Dom)
   | .linear weights => (combine p t.sorts t.linears get weights).tighten.implied get
   | .real weights =>
     if (combineReal p t.sorts t.linears t.quotients get weights).isFalse then [(0, .empty)] else []
+  | .product weights =>
+    let inequality := realInequality p t.sorts t.linears t.quotients get
+    let fraction (a : Nat) : Fraction := t.fractions.get.getD a (.term a)
+    if (combineSigns t.sorts fraction inequality weights).isFalse then [(0, .empty)] else []
   | .equal ls goal => goal.implied p get (links p t.sorts get ls)
 
 /-- The domains of the terms by their sorts alone. -/

@@ -511,6 +511,7 @@ theorem realInequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
       cases h
       exact Positive.between_holds (hq a) (hq b) (congrArg SmtValue.real ((hlinks ls).same hab)).le (by simp)
     · cases h
+  all_goals cases h
 
 /-- A sum of inequalities that is false shows that there is no such model. -/
 theorem combineReal_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)

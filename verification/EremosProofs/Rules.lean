@@ -325,29 +325,44 @@ theorem impliedReal_sound {op : Op} {args : List Nat} (h : op.Spec (args.map v) 
     obtain ⟨x, y, hargs, hi⟩ := spec_realMul h
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
     have hr := span hi; have hx := span hargs.1; have hy := span hargs.2
-    have unscale {k z : ℝ} {q : Rat} (hk : k = q) (hq : q ≠ 0) (h : x * y = k * z) :
-        z ∈ (get i).span.scale q⁻¹ := by
-      have hq : (q : ℝ) ≠ 0 := by exact_mod_cast hq
-      convert Span.mem_scale (k := q⁻¹) hr using 1
-      rw [h, hk]; push_cast; field_simp
-    simp only [List.forall_mem_append, forall_mem_given, List.mem_cons, List.not_mem_nil, or_false,
-      forall_eq, beq_iff_eq, hi]
-    refine ⟨⟨⟨Dom.mem_real_of (Span.mem_mul hx hy), ?_⟩, ?_⟩, ?_⟩
-    · rintro rfl
+    have other {z w : ℝ} {S T : Span} (hz : z ∈ S) (hw : w ∈ T) (h : x * y = z * w) (c : Nat)
+        (hc : v c = .Real w) :
+        let S := if (get i).span.isPositive || (get i).span.isNegative then S.inter (S.without 0) else S
+        ∀ d ∈ given ((get i).span.isPositive || (get i).span.isNegative) [(c, Dom.real (T.without 0))] ++
+          given (S.isPositive || S.isNegative) [(c, Dom.real ((get i).span.mul S.inverse))],
+          v d.1 ∈ d.2 := by
+      have hzw (hr0 : ((get i).span.isPositive || (get i).span.isNegative) = true) :
+          z ≠ ((0 : Rat) : ℝ) ∧ w ≠ ((0 : Rat) : ℝ) := by
+        have := Span.ne_zero_of_sign hr0 hr
+        rw [h] at this
+        simpa using mul_ne_zero_iff.1 this
+      intro S'
+      have hz' : z ∈ S' := by
+        dsimp only [S']
+        split
+        · next hr0 => exact Span.mem_inter hz (Span.mem_without hz (hzw hr0).1)
+        · exact hz
+      simp only [List.forall_mem_append, forall_mem_given, List.mem_cons, List.not_mem_nil, or_false,
+        forall_eq, hc]
+      refine ⟨fun hr0 => Dom.mem_real_of (Span.mem_without hw (hzw hr0).2), fun h0 => ?_⟩
+      have hz0 := Span.ne_zero_of_sign h0 hz'
+      refine Dom.mem_real_of ?_
+      convert Span.mem_mul hr (Span.mem_inverse hz') using 1
+      rw [h]; field_simp
+    dsimp only
+    split
+    · next hab =>
+      subst hab
       obtain rfl : x = y := by simpa [hargs.1] using hargs.2
-      exact Dom.mem_real_of (Span.mem_lower ⟨by simpa using mul_self_nonneg x, by simp⟩)
-    · split
-      · next k hk =>
-        simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq,
-          bne_iff_ne, hargs.2]
-        exact fun h0 => Dom.mem_real_of (unscale (Span.eq_of_point? hx hk) h0 rfl)
-      · simp
-    · split
-      · next k hk =>
-        simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq,
-          bne_iff_ne, hargs.1]
-        exact fun h0 => Dom.mem_real_of (unscale (Span.eq_of_point? hy hk) h0 (mul_comm x y))
-      · simp
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi,
+        hargs.1]
+      exact ⟨Dom.mem_real_of (Span.mem_inter (Span.mem_mul hx hx)
+        (Span.mem_lower ⟨by simpa using mul_self_nonneg x, by simp⟩)),
+        Dom.mem_real_of (Span.mem_ofSquare hr hx)⟩
+    · refine List.forall_mem_append.2 ⟨List.forall_mem_append.2 ⟨?_, ?_⟩, ?_⟩
+      · simpa [hi] using Dom.mem_real_of (Span.mem_mul hx hy)
+      · exact other hx hy rfl b hargs.2
+      · exact other hy hx (mul_comm x y) a hargs.1
   · next a b =>
     obtain ⟨x, y, c, hargs, hi, hc⟩ := spec_realLe h
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs

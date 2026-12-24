@@ -97,6 +97,13 @@ inductive RealSource where
   | multiple (node : Nat) (k : Rat) (first upper : Bool)
   /-- `a ≤ b`, because the links say that these terms are equal. -/
   | equal (links : List Link) (a b : Nat)
+  /-- `x * y ≥ 0` for what two other sources say, `x ≥ 0` and `y ≥ 0`. This and the next two are about
+  products of terms, which `Eremos/Products.lean` knows. -/
+  | times (s t : RealSource)
+  /-- `x * x ≥ 0`. -/
+  | square (x : Linear)
+  /-- `y * x ≥ 0`, because two other sources say `y ≥ 0` and `-y ≥ 0`. -/
+  | cancel (s t : RealSource) (x : Linear)
 deriving Repr, Inhabited, BEq, DecidableEq, Hashable
 
 /-- An expression that is not negative, and not `0` either if `strict`. -/
@@ -171,6 +178,7 @@ def realInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array L
     | _ => none
   | .equal ls a b =>
     if (links p sorts get ls).same a b then some (.between (quotient a) (quotient b)) else none
+  | .times .. | .square _ | .cancel .. => none
 
 /-- Add inequalities with weights. -/
 def combineReal (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)

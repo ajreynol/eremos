@@ -233,6 +233,35 @@ class Generator:
         rng.shuffle(terms)
         return ["(push 1)", f"(assert (distinct {' '.join(terms)}))", "(check-sat)", "(pop 1)"]
 
+    def products(self):
+        """Assertions about products of a few real numbers, with small coefficients."""
+        rng = self.rng
+        names = [self.leaf("Real", self.names) for _ in range(rng.randint(1, 3))]
+
+        def product():
+            factors = [rng.choice(names) for _ in range(rng.choice([1, 1, 2, 2, 2, 3]))]
+            text = f"(* {' '.join(factors)})" if len(factors) > 1 else factors[0]
+            if rng.random() < 0.15:
+                text = f"(/ {text} {rng.choice(names)})"
+            return f"(* {rng.choice(['2', '3', '(- 1)', '0.5'])} {text})" if rng.random() < 0.4 else text
+
+        lines = ["(push 1)"]
+        # Often only one point at the end of the domains is a solution.
+        edge = rng.random() < 0.5
+        if edge:
+            bounds = {name: (rng.choice([">=", "<=", ">", "<"]), rng.choice(["0.0", "0.0", "1.0"]))
+                      for name in names}
+            lines += [f"(assert ({relation} {name} {bound}))" for name, (relation, bound) in bounds.items()]
+            total = f"(* {' '.join(rng.choice(names) for _ in range(2))})"
+            lines.append(f"(assert ({rng.choice(['<=', '>=', '='])} {total} {rng.choice(['0.0', '0.0', '1.0'])}))")
+        for _ in range(rng.randint(0, 2) if edge else rng.randint(1, 4)):
+            terms = [product() for _ in range(rng.randint(1, 3))]
+            total = f"(+ {' '.join(terms)})" if len(terms) > 1 else terms[0]
+            other = self.real_literal() if rng.random() < 0.7 else product()
+            relation = rng.choice(["<", "<=", ">", ">=", "=", "distinct"])
+            lines.append(f"(assert ({relation} {total} {other}))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def new_name(self, prefix):
         self.fresh += 1
         name = f"{prefix}{self.fresh}"
@@ -675,6 +704,8 @@ class Generator:
             self.lines += self.renamed()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
+        for _ in range(10 if "Real" in self.sorts else 0):
+            self.lines += self.products()
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
 

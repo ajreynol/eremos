@@ -87,11 +87,13 @@ def impliedReal (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
     [(i, .real (x.add y)), (a, .real (r.add (y.scale (-1)))), (b, .real (r.add (x.scale (-1))))]
   | .realMul, [a, b] =>
     let (r, x, y) := ((get i).span, (get a).span, (get b).span)
-    let byConstant (d : Span) (c : Nat) := match d.point? with
-      | some k => given (k != 0) [(c, .real (r.scale k⁻¹))]
-      | none => []
-    [(i, .real (x.mul y))] ++ given (a == b) [(i, .real ⟨some { value := 0 }, none⟩)] ++
-      byConstant x b ++ byConstant y a
+    -- If the product is not `0`, then neither are the factors.
+    let other (d : Span) (c : Nat) (e : Span) : List (Nat × Dom) :=
+      let d := if r.isPositive || r.isNegative then d.inter (d.without 0) else d
+      given (r.isPositive || r.isNegative) [(c, .real (e.without 0))] ++
+        given (d.isPositive || d.isNegative) [(c, .real (r.mul d.inverse))]
+    if a = b then [(i, .real ((x.mul x).inter ⟨some { value := 0 }, none⟩)), (a, .real (r.ofSquare x))]
+    else [(i, .real (x.mul y))] ++ other x b y ++ other y a x
   | .realLe, [a, b] =>
     let (r, x, y) := ((get i).itv, (get a).span, (get b).span)
     given r.isTrue [(a, .real ⟨none, y.hi⟩), (b, .real ⟨x.lo, none⟩)] ++

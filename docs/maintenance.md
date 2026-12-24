@@ -75,7 +75,8 @@ to [`Rules.lean`](../Eremos/Rules.lean) and its case to [`implied_sound`](../ver
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
 [`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`. For real
-numbers, add it to `Node.quotient` in [`LinearReal.lean`](../Eremos/LinearReal.lean).
+numbers, add it to `Node.quotient` in [`LinearReal.lean`](../Eremos/LinearReal.lean), or to
+`Node.fraction` in [`Products.lean`](../Eremos/Products.lean) if it is a polynomial.
 An inequality that depends on bounds must name them in its `Source`, as `bound` and `corner` do,
 so that it also holds in every smaller cell.
 Congruence holds for every operator without a binder, by `Op.eval_congr` in

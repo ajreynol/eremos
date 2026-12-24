@@ -13,6 +13,7 @@ import EremosProofs.Meaning
 import EremosProofs.Model
 import EremosProofs.Problem
 import EremosProofs.Polynomial
+import EremosProofs.Products
 import EremosProofs.Quantifier
 import EremosProofs.Rules
 import EremosProofs.Semantics
