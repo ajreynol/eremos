@@ -730,6 +730,9 @@ theorem simpleInequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
       simp only [Linear.eval_sub, hl, numOf, this, sub_self, le_refl]
     · cases h
   · cases h
+    simp [Linear.eval, Linear.evalTerms]
+  · cases h
+  · cases h
 
 omit hp in
 /-- The product of two expressions has the product of their values. -/
@@ -791,13 +794,21 @@ theorem productOf_sound {nodes : List Nat} {i j n : Nat}
 theorem inequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
     {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v) {s : Source}
     {x : Linear} (h : inequality p sorts p.linears get s = some x) : 0 ≤ x.eval (numOf v) := by
-  unfold inequality at h
-  split at h
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  induction s generalizing x with
+  | times s t nodes =>
+    simp only [inequality, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨x, hx, y, hy, h⟩ := h
     rw [eval_times (fun _ _ _ => productOf_sound hp) h]
     exact mul_nonneg (simpleInequality_sound hp hv hlinks hx) (simpleInequality_sound hp hv hlinks hy)
-  · exact simpleInequality_sound hp hv hlinks h
+  | add w s t hs ht =>
+    simp only [inequality, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨x, hx, y, hy, rfl⟩ := h
+    have := Linear.tighten_nonneg _ (hs hx)
+    have := ht hy
+    simp only [Linear.eval_add, Linear.eval_scale]
+    positivity
+  | _ => exact simpleInequality_sound hp hv hlinks h
 
 theorem combine_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
     {sorts : Array (Option Srt)} (hlinks : ∀ ls, (links p sorts get ls).Sound v)

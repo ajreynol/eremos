@@ -273,6 +273,18 @@ def answer (script : String) : List String := Script.output s!"{script} (check-s
 #guard answer "(assert (forall ((x Int)) (exists ((y Int)) (forall ((z Int))
   (or (< z x) (> z y) (= z x) (= z y) (< x z))))))" == ["sat"]
 
+/-! Numbers that have no solution because they are integers. No bounds say so. -/
+
+#guard answer "(declare-const a Int) (declare-const b Int) (declare-const z Int)
+  (assert (= z (+ (* 8 a) (* 8 b)))) (assert (distinct (mod z 8) 0))" == ["unsat"]
+#guard answer "(declare-const x Int) (declare-const y Int)
+  (assert (< 0 (- (* 6 x) (* 9 y)) 3))" == ["unsat"]
+#guard answer "(declare-const x Int) (declare-const y Int)
+  (assert (< 0 (- (* 6 x) (* 9 y)) 4))" == ["sat"]
+#guard answer "(declare-const z Int)
+  (assert (exists ((a Int) (b Int)) (= z (+ (* 8 a) (* 8 b)))))
+  (assert (forall ((c Int)) (distinct z (* 8 c))))" == ["unsat"]
+
 /-! Functions, whose tables have a default. -/
 
 #guard answer "(declare-fun f (Int) Int) (assert (forall ((x Int)) (>= (f x) 0)))

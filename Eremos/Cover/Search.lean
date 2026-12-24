@@ -938,6 +938,24 @@ def checkCuts : SearchM Unit := do
     if !found then return
     checkLinear
 
+/-- The most times to cut a cell because of numbers that are not integers. -/
+def maxRowRounds : Nat := 10
+
+/-- Add cuts until the simplex has a solution in integers, or none, or for some time. -/
+def checkRows : SearchM Unit := do
+  let ctx ← read
+  for _ in [0:maxRowRounds] do
+    if (← get).conflict.isSome then return
+    let found ← modifyGet fun s =>
+      let bounds := s.bounds
+      let s := { s with bounds := default }
+      let before := bounds.simplex.work
+      let (found, bounds) := if bounds.cuts.size ≥ Bounds.maxCuts then (false, bounds) else
+        bounds.cutRows ctx.arithmetic ctx.problem ctx.sorts ctx.linears s.doms s.trail.size
+      (found, { s with work := s.work + (bounds.simplex.work - before) + 1, bounds })
+    if !found then return
+    checkLinear
+
 /-- A split of the values of an argument of a product that is wrong in the solution of the
 simplex: the argument with the fewest values, or if none has two bounds, the one closest to
 `0`. The split is at its value in the solution, or further from `0` if it has no bound
@@ -1601,8 +1619,15 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       unless bits.isEmpty do return .grow bits
     if ctx.grows then
       if ctx.linear then
-        if let some (t, x) := fractional a s then
-          guess t (.num (.atMost x.floor))
+        if (fractional a s).isSome then
+          checkRows
+          if let some conflict := (← get).conflict then
+            if ← learn conflict then return .done .unsat
+            return ← loop limit restarts nextRestart
+          if let some (t, x) := fractional a (← get) then
+            guess t (.num (.atMost x.floor))
+            return ← loop limit restarts nextRestart
+          -- What follows needs the state from before.
           return ← loop limit restarts nextRestart
       if let some t := separate ctx s then
         guess t (.bool s.phase[t]!)
@@ -1666,8 +1691,15 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         if passed then return ← loop limit restarts nextRestart
     else
       if ctx.linear then
-        if let some (t, x) := fractional a s then
-          guess t (.num (.atMost x.floor))
+        if (fractional a s).isSome then
+          checkRows
+          if let some conflict := (← get).conflict then
+            if ← learn conflict then return .done .unsat
+            return ← loop limit restarts nextRestart
+          if let some (t, x) := fractional a (← get) then
+            guess t (.num (.atMost x.floor))
+            return ← loop limit restarts nextRestart
+          -- What follows needs the state from before.
           return ← loop limit restarts nextRestart
       if let some t := violated ctx s then
         guess t (.bool s.phase[t]!)

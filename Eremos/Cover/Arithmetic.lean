@@ -46,6 +46,8 @@ structure Cut where
   var : Nat
   lower : Bool
   value : Int
+  /-- How many other sources the source is made of. -/
+  size : Nat := 1
 deriving Inhabited
 
 /-- A term that equals `scale * var + const`, so that its domain bounds the variable. -/
@@ -411,14 +413,14 @@ def maxCuts : Nat := 5000
 /-- Add an inequality, `e ≥ 0`, if the solution of the simplex `before` violates it. Returns
 whether it does. -/
 def addCut (s : Bounds) (a : Arithmetic) (before : Bounds) (source : Source)
-    (facts : List (Nat × Dom)) (e : Linear) (time : Nat) : Bool × Bounds :=
+    (facts : List (Nat × Dom)) (e : Linear) (time : Nat) (size : Nat := 1) : Bool × Bounds :=
   if e.terms.isEmpty || 0 ≤ before.valueOf a e then (false, s)
   else
     let (var, scale, s) := s.row a e
     let (lower, value) := Arithmetic.boundOf scale e.const
     let k := Cause.of .cut s.cuts.size
     let s := { s with
-      cuts := s.cuts.push { source, facts, var, lower, value }
+      cuts := s.cuts.push { source, facts, var, lower, value, size }
       cutsOf := facts.foldl (init := s.cutsOf) fun m (f : Nat × Dom) =>
         m.insert f.1 ((m.getD f.1 #[]).push k) }
     (true, s.tighten var lower value k time)
@@ -504,6 +506,72 @@ def cut (s : Bounds) (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt))
       s := s'
       found := found || new
   if found then return (true, s) else return s.multiply a p linears doms time
+
+/-- Why a variable has a bound: a source with the facts that it needs, and its size. -/
+def reasonOf (s : Bounds) (a : Arithmetic) (doms : Array Dom) (v : Nat) (low : Bool) :
+    Source × List (Nat × Dom) × Nat :=
+  let k := (if low then s.whyLo else s.whyHi)[v]!
+  match k.kind with
+  | .bound =>
+    let b := a.bounds[k.index]!
+    (b.source, (b.condition.map fun (c, value) => (c, .bool value)).toList, 1)
+  | .cut =>
+    let c := s.cuts[k.index]!
+    (c.source, c.facts, c.size)
+  | .bounded =>
+    let b := a.bounded[k.index]!
+    let I := (doms.getD b.node .any).itv
+    let upper := (0 < b.scale) != low
+    let bound := (if upper then I.hi else I.lo).getD 0
+    (.bound b.node bound upper,
+      [(b.node, .num (if upper then .atMost bound else .atLeast bound))], 1)
+
+/-- The most sources in a cut, the most cuts to add at one time, and the bits of the numbers in the
+row of one. -/
+def maxCutSize : Nat := 60
+def maxRowCuts : Nat := 10
+def maxCutBits : Nat := 100
+
+/-- Add Gomory's cuts, which the solution of the simplex violates because a variable is not an
+integer in it. If `den * b = Σ c * x`, then add the inequalities `x - l ≥ 0` or `h - x ≥ 0` for the
+bounds that the variables `x` are at, with weights that are `c` or `-c` modulo `den`. All
+coefficients are then multiples of `den`, but the constant is not, so it can be rounded. -/
+def cutRows (s : Bounds) (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt))
+    (linears : Array Linear) (doms : Array Dom) (time : Nat) : Bool × Bounds := Id.run do
+  let before := s
+  let t := before.simplex
+  let mut s := s
+  let mut added := 0
+  let rows := (Array.range t.rows.size).filter fun r => t.value[t.rows[r]!.basic]!.den != 1
+  let rows := rows.qsort fun i j => t.rows[i]!.vars.size < t.rows[j]!.vars.size
+  for r in rows do
+    if added ≥ maxRowCuts then break
+    let row := t.rows[r]!
+    if row.den.natAbs.log2 > maxCutBits then continue
+    for negative in [false, true] do
+      let mut (source, facts, size, possible) := (Source.zero, ([] : List (Nat × Dom)), 0, true)
+      for k in [0:row.vars.size] do
+        let v := row.vars[k]!
+        let c := if negative then -row.coeffs[k]! else row.coeffs[k]!
+        let (low, high) := (c % row.den, -c % row.den)
+        if low == 0 then continue
+        let atLow := t.lo[v]!.any fun l => t.value[v]! == (l : Rat)
+        let atHigh := t.hi[v]!.any fun h => t.value[v]! == (h : Rat)
+        if !atLow && !atHigh then
+          possible := false
+          break
+        let useLow := atLow && (!atHigh || low ≤ high)
+        let (source', facts', size') := before.reasonOf a doms v useLow
+        source := .add (if useLow then low else high).toNat source' source
+        facts := facts' ++ facts
+        size := size + size'
+      if !possible then break
+      if size > maxCutSize then continue
+      let some e := inequality p sorts linears (fun t => doms.getD t .any) source | continue
+      let (new, s') := s.addCut a before source facts e.tighten time size
+      s := s'
+      if new then added := added + 1
+  return (added > 0, s)
 
 end Bounds
 

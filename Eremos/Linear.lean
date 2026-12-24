@@ -136,6 +136,11 @@ inductive Source where
   /-- `x * y ≥ 0` for what two other sources say, `x ≥ 0` and `y ≥ 0`. These cannot be of this
   kind. `nodes` has the products of terms that this needs. -/
   | times (s t : Source) (nodes : List Nat)
+  /-- `0 ≥ 0`. -/
+  | zero
+  /-- `w * x + y ≥ 0` for what two other sources say, `x ≥ 0` and `y ≥ 0`. All numbers are integers,
+  so `x` is rounded first, and so is this where it is used. In this way a sum can be a cut. -/
+  | add (w : Nat) (s t : Source)
 deriving Repr, Inhabited, BEq, DecidableEq, Hashable
 
 /-- Every number in the interval is at most `k` if `upper`, and at least `k` if not. -/
@@ -161,7 +166,7 @@ def productOf (p : Problem) (linears : Array Linear) (nodes : List Nat) (i j : N
     | _ => false
 
 /-- An inequality, as an expression that is not negative, if the domains imply it. This is for
-every source but a product of two others. -/
+every source that is not made of others. -/
 def simpleInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
     (get : Nat → Dom) (s : Source) : Option Linear :=
   let linear (a : Nat) : Linear := linears.getD a (.term a)
@@ -218,7 +223,8 @@ def simpleInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array
     | _ => none
   | .equal ls a b =>
     if (links p sorts get ls).same a b then some ((linear b).sub (linear a)) else none
-  | .times .. => none
+  | .zero => some {}
+  | .times .. | .add .. => none
 
 /-- An inequality, as an expression that is not negative, if the domains imply it. -/
 def inequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
@@ -227,6 +233,10 @@ def inequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linea
     let x ← simpleInequality p sorts linears get s
     let y ← simpleInequality p sorts linears get t
     x.times (productOf p linears nodes) y
+  | .add w s t => do
+    let x ← inequality p sorts linears get s
+    let y ← inequality p sorts linears get t
+    return (x.tighten.scale w).add y
   | s => simpleInequality p sorts linears get s
 
 /-- What `x ≥ 0` implies: a contradiction if there is no term and the constant is

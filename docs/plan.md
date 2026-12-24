@@ -652,18 +652,25 @@ Of random files that have not guided the work, each in 3 seconds:
 | UF | 60 | 0 | 0 | 28 | 30 |
 | UFLIA | 60 | 0 | 0 | 48 | 45 |
 | UFIDL | 21 | 0 | 0 | 18 | 17 |
-| UFNIA | 60 | 6 | 5 | 14 | 11 |
+| UFNIA | 60 | 6 | 5 | 14 | 12 |
 | UFDT | 60 | 0 | 1 | 24 | 24 |
 | UFDTLIA | 60 | 0 | 0 | 42 | 44 |
-| UFDTNIA | 60 | 0 | 0 | 30 | 52 |
-| UFBV | 39 | 2 | 2 | 14 | 23 |
+| UFDTNIA | 60 | 0 | 0 | 30 | 53 |
+| UFBV | 39 | 2 | 2 | 14 | 24 |
 | UFBVLIA | 51 | 0 | 0 | 0 | 0 |
-| BV | 60 | 3 | 4 | 50 | 50 |
-| LIA | 60 | 19 | 19 | 30 | 25 |
-| NIA | 55 | 11 | 9 | 38 | 20 |
-| All | 646 | 41 | 40 | 336 | 341 |
+| BV | 60 | 3 | 5 | 50 | 50 |
+| LIA | 60 | 19 | 19 | 30 | 30 |
+| NIA | 55 | 11 | 9 | 38 | 28 |
+| All | 646 | 41 | 41 | 336 | 357 |
 
 There are no disagreements. Without this, Eremos refutes 310 of these files, and has no `sat`.
+
+**An instance can need integers.** `∃ a b, z = 8 * a + 8 * b` and `∀ c, z ≠ 8 * c` gave the right
+instance, `z div 8`, but then the search split on numbers without end. It now adds
+[Gomory's cuts](../Eremos/Cover/Arithmetic.lean): a sum of inequalities whose coefficients have a
+common divisor that the constant does not have, so that it can be rounded. The checker already
+rounded each inequality before adding it, so it only needed a source that is a sum of others. That
+is 17 of the files above, 13 of them in LIA and NIA. Of 180 files without quantifiers it gains one.
 
 **Still to do:**
 
