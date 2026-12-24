@@ -133,7 +133,8 @@ Engines run in rounds. In the first, each gets a share of steps that takes it we
 a second on most files. In each later one it starts again with eight times as many. Steps
 count work and not time, so an answer does not depend on the machine. If only one engine
 [handles](../Eremos/Engine.lean) a problem, it gets all steps at once: starting again took about
-half of the time on large files with quantifiers.
+half of the time on large files with quantifiers. An engine also says after how many steps it is
+not worth going on, and the last one that is left gets the rest.
 
 ### Theories are added, not built in
 
@@ -347,7 +348,8 @@ Of 40 random files for each logic, in 2.5 seconds:
 
 **Terms that are added during a search (done).** The [graph](../Eremos/Cover/Graph.lean) of
 terms grows. When the search is stuck in a cell, it asks for more terms and goes on with
-them, and keeps the covers that it has learned. If arithmetic gives two arguments of a
+them in the same cell. What is new forms a batch that knows the level at which it was looked
+at. When the search goes back below that level, it looks at the batch again. If arithmetic gives two arguments of a
 function the same value, it asks for the equation between them and splits on that.
 
 **Quantifiers (done).** A bound variable is a node, numbered by its depth, so that nothing
@@ -422,15 +424,28 @@ equations. Three things deal with that:
 Without functions the closure stays off. Turning it on for all products lost 2 of the 26 files of
 QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.
 
+**Staying in the cell (done).** The search used to start over whenever terms were added. It now
+keeps the domains, the classes and the simplex, which makes large files 1.5 to 2.4 times as fast.
+Three things went wrong at first:
+
+- **An old term can matter in a new way.** Two terms with the same number are merged only if a
+  function uses them, and a selector says something only if the constructor is known. So a new
+  function or selector must look at its old arguments. The search found nothing wrong without
+  this. It ran out of patterns in cells where there was more to find.
+- **An axiom can contradict the cell.** Above level 0, the conflict must name the fact that it
+  contradicts. The checker rejected the refutations that did not.
+- **It is good to choose again sometimes.** The search starts over with each new generation of
+  instances. Doing so after every round, or after each one without a conflict, solves as many
+  files and takes about a tenth longer.
+
 **The sample of the target.** In 5 seconds, Eremos and cvc5 refute the same 82 of the 96 files.
-Of 120 other random files, Eremos refutes 103 and cvc5 101. Two of these are refuted only by cvc5,
-and four only by Eremos.
+Of 120 other random files, Eremos refutes 106 and cvc5 101. One of these is refuted only by cvc5,
+and six only by Eremos.
 
 **Still to do:**
 
-1. **Cheaper rounds.** The large files need few conflicts, but up to 90 rounds of instances. Each
-   round propagates everything from the start and matches all patterns again. That takes about
-   0.05 seconds for 80,000 nodes.
+1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
+   each round matches all patterns again.
 2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 3. **Models with datatypes,** which `sat` needs.
 4. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover

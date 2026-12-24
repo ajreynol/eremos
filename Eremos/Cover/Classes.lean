@@ -30,14 +30,20 @@ structure Equations where
   branches : Array (Array Nat) := #[]
   /-- The members that are numbers. -/
   numbers : Array Nat := #[]
+  /-- How many of `Graph.joined` have been looked at. -/
+  joined : Nat := 0
+deriving Inhabited
 
-def Equations.ofGraph (g : Graph) : Equations :=
-  if !g.functional then {}
-  else {
-    enabled := true, member := g.member
-    users := g.uses.functions, equations := g.uses.equations, branches := g.uses.branches
-    numbers := g.ground.filter fun i =>
-      g.member[i]! && g.sorts[i]! matches some .int | some (.word _) }
+/-- The equations for a graph that has grown. Also returns the ground members that are new. -/
+def Equations.extend (q : Equations) (g : Graph) : Equations × Array Nat :=
+  if !g.functional then ({}, #[])
+  else
+    let new := (g.joined.extract q.joined g.joined.size).filter (!g.isOpen ·)
+    ({
+      enabled := true, member := g.member
+      users := g.uses.functions, equations := g.uses.equations, branches := g.uses.branches
+      numbers := q.numbers ++ new.filter (g.sorts[·]! matches some .int | some (.word _))
+      joined := g.joined.size }, new)
 
 /-- How to undo a change. -/
 inductive Undo where
@@ -70,7 +76,8 @@ structure Classes where
   trail : Array (Nat × Undo) := #[]
   /-- The part of the search's trail that has been looked at. -/
   seen : Nat := 0
-  started : Bool := false
+  /-- Other terms to look at, although nothing about them has changed: they are new. -/
+  pending : Array Nat := #[]
   /-- What follows from the classes, and the term that it restricts. -/
   found : Array (Goal × Nat) := #[]
   work : Nat := 0
@@ -78,14 +85,32 @@ deriving Inhabited
 
 namespace Classes
 
-/-- One class for each node of a graph. -/
-def ofGraph (g : Graph) : Classes :=
-  let n := g.nodes.size
-  { root := Array.range n
-    terms := g.ground.foldl (fun terms i => terms.set! i #[i]) (Array.replicate n #[])
-    edge := Array.replicate n none
-    known := Array.replicate n none
-    built := Array.replicate n none }
+/-- Give each new node of a graph a class of its own. -/
+def extend (c : Classes) (g : Graph) : Classes :=
+  let start := c.root.size
+  let new := g.nodes.size - start
+  let ground := g.groundFrom start
+  { c with
+    root := c.root ++ Array.range' start new
+    terms := ground.foldl (fun terms i => terms.set! i #[i]) (c.terms ++ Array.replicate new #[])
+    edge := c.edge ++ Array.replicate new none
+    known := c.known ++ Array.replicate new none
+    built := ground.foldl (init := c.built ++ Array.replicate new none) fun built i =>
+      if g.nodes[i]!.op matches .construct .. then built.set! i (some i) else built }
+
+/-- The terms to look at because of a node that is new: also the arguments of a function, whose
+values matter from then on. -/
+def toMeet (g : Graph) (i : Nat) : List Nat :=
+  let n := g.nodes[i]!
+  if n.op.isFunction || g.isProduct i then i :: n.args else [i]
+
+/-- The terms to look at because a node has become a member: also the equations that it is a
+side of, and the condition if it is an `ite`. -/
+def toMeetMember (g : Graph) (i : Nat) : List Nat :=
+  let conditions := match g.nodes[i]! with
+    | ⟨.ite, [c, _, _]⟩ => [c]
+    | _ => []
+  i :: conditions ++ g.uses.equations[i]!.toList
 
 /-- Make a term the root of its tree in the forest. -/
 def reroot (c : Classes) (a : Nat) : Classes := Id.run do
@@ -279,28 +304,35 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
             c := { c with found := c.found.push (.same u t, u) }
   return c.merge g q doms «at» new
 
-/-- Look at everything that has changed. `changed` has the terms on the search's trail
-that are new. -/
+/-- Look at a term for the first time in a cell. -/
+def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c : Classes) :
+    Classes := Id.run do
+  let mut c := c
+  if let ⟨.eq, [a, b]⟩ := g.nodes[i]! then
+    if q.member[a]! && c.root[a]! == c.root[b]! && !doms[i]!.itv.isTrue then
+      c := { c with found := c.found.push (.equation i, i) }
+  if g.nodes[i]!.op.isFunction || g.isProduct i then
+    let (other, c') := c.enter g i «at»
+    c := c'
+    if other != i then c := c.merge g q doms «at» [(i, other, c.congruence g i other)]
+  match g.nodes[i]! with
+  | ⟨.construct .., _⟩ => c := c.merge g q doms «at» (fields g q i c.terms[c.root[i]!]!)
+  | ⟨.select .., [t]⟩ =>
+    if let some k := c.built[c.root[t]!]! then
+      c := c.merge g q doms «at» ((fields g q k #[t]).filter (·.1 == i))
+  | _ => pure ()
+  return c.visit g q doms «at» i
+
+/-- Look at everything that has changed, and at what is new. `changed` has the terms on the
+search's trail that are new, and `size` is its length. -/
 def update (g : Graph) (q : Equations) (doms : Array Dom)
     (size : Nat) (changed : Array Nat) (c : Classes) : Classes := Id.run do
   let mut c := c
-  if !c.started then
-    c := { c with started := true }
-    for i in g.ground do
-      if g.nodes[i]!.op matches .construct .. then
-        c := { c with built := c.built.set! i (some i) }
-    for i in g.ground do
-      if let ⟨.eq, [a, b]⟩ := g.nodes[i]! then
-        if a == b && q.member[a]! then c := { c with found := c.found.push (.equation i, i) }
-      if g.nodes[i]!.op.isFunction || g.isProduct i then
-        let (other, c') := c.enter g i 0
-        c := c'
-        if other != i then c := c.merge g q doms 0 [(i, other, c.congruence g i other)]
-      if g.nodes[i]!.op matches .construct .. then
-        c := c.merge g q doms 0 (fields g q i #[i])
-    for t in g.ground do c := c.visit g q doms 0 t
   let first := size - changed.size
   for k in [0:changed.size] do c := c.visit g q doms (first + k + 1) changed[k]!
+  let pending := c.pending
+  c := { c with pending := #[] }
+  for i in pending do c := c.meetTerm g q doms size i
   return { c with seen := size }
 
 end Classes

@@ -99,6 +99,9 @@ theorem runRounds_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limit
     split at h
     · split at h
       · simp at h
+      · next e he =>
+        refine runEngines_unsat hp (fun e' he' => hes e' ?_) h
+        exact (List.mem_filter.1 (he ▸ he')).1
       · exact ih (fun e he => hes e (List.mem_filter.1 he).1) h
     · refine runEngines_unsat hp (fun e he => ?_) h
       obtain ⟨e, hmem, rfl⟩ := List.mem_map.1 he
@@ -113,6 +116,7 @@ theorem runRounds_sat {p : Problem} {limits : Limits} {es : List Engine} {round 
     split at h
     · split at h
       · simp at h
+      · exact runEngines_sat h
       · exact ih h
     · exact runEngines_sat h
 

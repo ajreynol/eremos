@@ -56,6 +56,29 @@ structure Bounded where
   const : Int
 deriving Inhabited
 
+/-- What bounds a variable: the element `k` of `Arithmetic.bounds`, of `Arithmetic.bounded` or of
+`Bounds.cuts`. These three grow, so the kind is part of the number. -/
+abbrev Cause := Nat
+
+namespace Cause
+
+inductive Kind where
+  | bound | bounded | cut
+
+@[inline] def of (kind : Kind) (k : Nat) : Cause := match kind with
+  | .bound => 3 * k
+  | .bounded => 3 * k + 1
+  | .cut => 3 * k + 2
+
+@[inline] def kind (c : Cause) : Kind := match c % 3 with
+  | 0 => .bound
+  | 1 => .bounded
+  | _ => .cut
+
+@[inline] def index (c : Cause) : Nat := c / 3
+
+end Cause
+
 structure Arithmetic where
   bounds : Array Bound := #[]
   bounded : Array Bounded := #[]
@@ -66,9 +89,8 @@ structure Arithmetic where
   factors : Array Nat := #[]
   /-- The indices of bounds about nothing but factors. -/
   aboutFactors : Array Nat := #[]
-  /-- The bounds that depend on the domain of each term: indices into `bounds`, or into
-  `bounded` plus the size of `bounds`. -/
-  users : Array (Array Nat) := #[]
+  /-- The bounds that depend on the domain of each term. -/
+  users : Array (Array Cause) := #[]
   /-- The term that each variable stands for, if any. -/
   termOf : Array (Option Nat) := #[]
   varOf : Std.HashMap Nat Nat := {}
@@ -125,15 +147,21 @@ def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linear
       let (lower, value) := boundOf scale x.const
       { a with bounds := a.bounds.push { source, condition, var, lower, value, expression := x } }
 
-/-- Everything in a problem that is about linear arithmetic. `p` has the nodes of the graph, and
-`shared` are the numbers that
-can turn out to be equal because of functions. -/
-def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.run do
+/-- Add everything that the nodes from `start` on say about linear arithmetic. `p` has the nodes
+of the graph, and `shared` are numbers that can turn out to be equal because of functions. Also
+returns the bounds that are new. The simplex can have variables that were added for cuts. -/
+def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Array Nat) :
+    Arithmetic × Array Cause := Id.run do
   let sorts := g.sorts
   let linears := g.linears
   let isNumber (t : Nat) : Bool := sorts.getD t none matches some .int | some (.word _)
-  let mut a : Arithmetic := {}
-  for i in g.ground do
+  let (bounds, bounded, products) := (a.bounds.size, a.bounded.size, a.products.size)
+  let variables := a.simplex.rowOf.size
+  let mut a := { a with
+    termOf := a.termOf ++ Array.replicate (variables - a.termOf.size) none
+    users := a.users ++ Array.replicate (p.nodes.size - a.users.size) #[] }
+  let nodes := g.groundFrom start
+  for i in nodes do
     let source (upper : Bool) : Source := .relation i upper
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
@@ -151,7 +179,7 @@ def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.ru
       for upper in [true, false] do a := a.addBound p sorts linears (source upper) none
     | _ => pure ()
   -- Domains bound the terms in these inequalities, and the arguments of products.
-  for i in g.ground do
+  for i in nodes do
     if let ⟨.mul, [b, c]⟩ := p.nodes[i]! then
       if linears[i]! == .term i then
         let (first, second) := (linears[b]!, linears[c]!)
@@ -163,26 +191,38 @@ def ofGraph (g : Graph) (p : Problem) (shared : Array Nat) : Arithmetic := Id.ru
             let (var, scale, a') := a.row linears[t]!
             let bounded := { node := t, var, scale, const := linears[t]!.const }
             a := { a' with bounded := a'.bounded.push bounded }
-  for q in a.products do
+  let factors := a.factors.size
+  for k in [products:a.products.size] do
+    let q := a.products[k]!
     if let ([(b, 1)], [(c, 1)]) := (q.first.terms, q.second.terms) then
       if q.first.const == 0 && q.second.const == 0 && !a.pairs.contains (b, c) then
         a := { a with
           pairs := (a.pairs.insert (b, c) q.node).insert (c, b) q.node
-          factors := ([b, c].filter (!a.factors.contains ·)).eraseDups.toArray ++ a.factors }
+          factors := a.factors ++ (([b, c].filter (!a.factors.contains ·)).eraseDups).toArray }
   unless a.factors.isEmpty do
-    a := { a with aboutFactors := (Array.range a.bounds.size).filter fun k =>
-      a.bounds[k]!.expression.terms.all fun (t, _) => a.factors.contains t }
+    let about (k : Nat) : Bool :=
+      a.bounds[k]!.expression.terms.all fun (t, _) => a.factors.contains t
+    let aboutFactors :=
+      if a.factors.size == factors then
+        a.aboutFactors ++ (Array.range' bounds (a.bounds.size - bounds)).filter about
+      else (Array.range a.bounds.size).filter about
+    a := { a with aboutFactors }
   for t in shared do
     for (u, _) in linears[t]!.terms do a := (a.term u).2
-  for v in [0:a.termOf.size] do
+  for v in [variables:a.termOf.size] do
     if let some t := a.termOf[v]! then
       a := { a with bounded := a.bounded.push { node := t, var := v, scale := 1, const := 0 } }
-  let mut users := Array.replicate p.nodes.size #[]
-  for k in [0:a.bounds.size] do
-    if let some (c, _) := a.bounds[k]!.condition then users := users.modify c (·.push k)
-  for k in [0:a.bounded.size] do
-    users := users.modify a.bounded[k]!.node (·.push (a.bounds.size + k))
-  return { a with users }
+  let mut new := #[]
+  let mut users := a.users
+  a := { a with users := #[] }
+  for k in [bounds:a.bounds.size] do
+    new := new.push (Cause.of .bound k)
+    if let some (c, _) := a.bounds[k]!.condition then
+      users := users.modify c (·.push (Cause.of .bound k))
+  for k in [bounded:a.bounded.size] do
+    new := new.push (Cause.of .bounded k)
+    users := users.modify a.bounded[k]!.node (·.push (Cause.of .bounded k))
+  return ({ a with users }, new)
 
 end Arithmetic
 
@@ -203,15 +243,15 @@ deriving Inhabited
 
 /-- The bounds that hold in the current cell. -/
 structure Bounds where
-  simplex : Simplex
+  simplex : Simplex := {}
   /-- The variable for each expression, as in `Arithmetic.rows`. -/
   rows : Std.HashMap (List (Nat × Int)) Nat := {}
   cuts : Array Cut := #[]
   /-- The cuts with a fact about each term. -/
-  cutsOf : Std.HashMap Nat (Array Nat) := {}
-  /-- Where each bound comes from, as in `Arithmetic.users`. -/
-  whyLo : Array Nat
-  whyHi : Array Nat
+  cutsOf : Std.HashMap Nat (Array Cause) := {}
+  /-- Where each bound comes from. -/
+  whyLo : Array Cause := #[]
+  whyHi : Array Cause := #[]
   replaced : Array Replaced := #[]
   /-- How much of the search's trail has been looked at. -/
   seen : Nat := 0
@@ -221,9 +261,18 @@ deriving Inhabited
 
 namespace Bounds
 
-def ofArithmetic (a : Arithmetic) : Bounds :=
-  let n := a.simplex.rowOf.size
-  { simplex := a.simplex, rows := a.rows, whyLo := Array.replicate n 0, whyHi := Array.replicate n 0 }
+/-- Add everything that new nodes say about linear arithmetic (`Arithmetic.extend`). Only one of
+the two has the simplex and the rows at a time, so that they are updated in place. -/
+def extend (s : Bounds) (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat)
+    (shared : Array Nat) : Arithmetic × Bounds × Array Cause :=
+  let a := { a with simplex := s.simplex, rows := s.rows }
+  let s := { s with simplex := {}, rows := {} }
+  let (a, new) := a.extend g p start shared
+  let (simplex, rows) := (a.simplex, a.rows)
+  let grow (why : Array Cause) : Array Cause :=
+    why ++ Array.replicate (simplex.rowOf.size - why.size) 0
+  ({ a with simplex := {}, rows := {} },
+    { s with simplex, rows, whyLo := grow s.whyLo, whyHi := grow s.whyHi }, new)
 
 /-- Go back to when the search's trail had the length `time`. -/
 def backtrack (s : Bounds) (time : Nat) : Bounds := Id.run do
@@ -255,23 +304,24 @@ def tighten (s : Bounds) (v : Nat) (lower : Bool) (b : Int) (why time : Nat) : B
     { s with simplex := s.simplex.setBound v lower b }
 
 /-- Look at one bound, or at the bounds that a domain gives, or at a cut. -/
-def visit (s : Bounds) (a : Arithmetic) (doms : Array Dom) (k time : Nat) : Bounds :=
-  if k < a.bounds.size then
-    let b := a.bounds[k]!
+def visit (s : Bounds) (a : Arithmetic) (doms : Array Dom) (k : Cause) (time : Nat) : Bounds :=
+  match k.kind with
+  | .bound =>
+    let b := a.bounds[k.index]!
     let holds := match b.condition with
       | some (c, value) =>
         let I := (doms.getD c .any).itv
         if value then I.isTrue else I.isFalse
       | none => true
     if holds then s.tighten b.var b.lower b.value k time else s
-  else if a.bounds.size + a.bounded.size ≤ k then
-    let c := s.cuts[k - a.bounds.size - a.bounded.size]!
+  | .cut =>
+    let c := s.cuts[k.index]!
     let holds := c.facts.all fun (t, fact) =>
       let d := doms.getD t .any
       d.meet fact == d
     if holds then s.tighten c.var c.lower c.value k time else s
-  else
-    let b := a.bounded[k - a.bounds.size]!
+  | .bounded =>
+    let b := a.bounded[k.index]!
     let I := (doms.getD b.node .any).itv
     -- scale * var + const is at least I.lo and at most I.hi.
     let g : Int := b.scale.natAbs
@@ -313,16 +363,17 @@ def check (s : Bounds) (a : Arithmetic) (doms : Array Dom) (fuel : Nat) :
   let mut weights : List (Nat × Source) := []
   for (w, v, low, _) in found do
     let k := (if low then s.whyLo else s.whyHi)[v]!
-    if k < a.bounds.size then
-      let b := a.bounds[k]!
+    match k.kind with
+    | .bound =>
+      let b := a.bounds[k.index]!
       weights := (w, b.source) :: weights
       if let some (c, value) := b.condition then facts := (c, .bool value) :: facts
-    else if a.bounds.size + a.bounded.size ≤ k then
-      let c := s.cuts[k - a.bounds.size - a.bounded.size]!
+    | .cut =>
+      let c := s.cuts[k.index]!
       weights := (w, c.source) :: weights
       facts := c.facts ++ facts
-    else
-      let b := a.bounded[k - a.bounds.size]!
+    | .bounded =>
+      let b := a.bounded[k.index]!
       let I := (doms.getD b.node .any).itv
       let upper := (0 < b.scale) != low
       weights := (w, .bound b.node upper) :: weights
@@ -365,7 +416,7 @@ def addCut (s : Bounds) (a : Arithmetic) (before : Bounds) (source : Source)
   else
     let (var, scale, s) := s.row a e
     let (lower, value) := Arithmetic.boundOf scale e.const
-    let k := a.bounds.size + a.bounded.size + s.cuts.size
+    let k := Cause.of .cut s.cuts.size
     let s := { s with
       cuts := s.cuts.push { source, facts, var, lower, value }
       cutsOf := facts.foldl (init := s.cutsOf) fun m (f : Nat × Dom) =>

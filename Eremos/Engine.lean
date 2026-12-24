@@ -30,6 +30,8 @@ structure Engine where
   name : String
   /-- How many steps to do in the first round (`solve`). -/
   first : Nat
+  /-- After how many steps it is not worth going on. -/
+  most : Nat := ({} : Limits).steps
   /-- Whether there is any use in running it on a problem. -/
   handles : Problem → Bool := fun _ => true
   /-- The problem is well-formed. -/

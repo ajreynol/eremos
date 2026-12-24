@@ -89,6 +89,8 @@ structure Graph where
   /-- Whether the search has to know which terms are equal to a node: those of declared sorts
   and datatypes, the arguments of functions and products, and what is compared with these. -/
   member : Array Bool := #[]
+  /-- The members, in the order in which they became that. -/
+  joined : Array Nat := #[]
   /-- The nodes that are members if this one is: the other side of an equation, and the
   branches of an `ite`. -/
   linked : Array (List Nat) := #[]
@@ -118,12 +120,19 @@ namespace Graph
 
 @[inline] def isOpen (g : Graph) (i : Nat) : Bool := !g.free[i]!.isEmpty
 
+/-- The ground nodes from `start` on. -/
+def groundFrom (g : Graph) (start : Nat) : Array Nat := Id.run do
+  let mut first := g.ground.size
+  while first > 0 && g.ground[first - 1]! ≥ start do first := first - 1
+  return g.ground.extract first g.ground.size
+
 /-- Make nodes members, with all that are linked to them. -/
 partial def addMembers : List Nat → Graph → Graph
   | [], g => g
   | i :: rest, g =>
     if g.member[i]! then addMembers rest g
-    else addMembers (g.linked[i]! ++ rest) { g with member := g.member.set! i true }
+    else addMembers (g.linked[i]! ++ rest) { g with
+      member := g.member.set! i true, joined := g.joined.push i }
 
 /-- Take note of what makes a new node or its arguments members. -/
 def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=

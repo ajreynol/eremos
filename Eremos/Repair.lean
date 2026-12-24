@@ -625,6 +625,7 @@ these problems to them. -/
 def engine : Engine where
   name := "repair"
   first := 15000000
+  most := 100000000
   handles := handles
   run p limits :=
     if !handles p then .unknown "there are declared functions or sorts, or datatypes"
