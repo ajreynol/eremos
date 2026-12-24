@@ -85,14 +85,16 @@ def Val.srt : Val → Srt
 
 mutual
 
-/-- Whether each constructor in the value is applied to fields of the right sorts. -/
-def Val.proper : Val → Bool
-  | .built d c us => d.fields c == some (us.map srt) && allProper us
+/-- Whether each constructor in the value is applied to fields of the right sorts, and the declared
+sorts have the values in it. `sizes` has how many, where that is finite. -/
+def Val.proper (sizes : Std.HashMap Nat Nat) : Val → Bool
+  | .built d c us => d.fields c == some (us.map srt) && allProper sizes us
+  | .element s n => sizes[s]?.all (n < ·)
   | _ => true
 
-def Val.allProper : List Val → Bool
+def Val.allProper (sizes : Std.HashMap Nat Nat) : List Val → Bool
   | [] => true
-  | u :: us => u.proper && allProper us
+  | u :: us => u.proper sizes && allProper sizes us
 
 end
 
@@ -133,6 +135,8 @@ structure Table where
 /-- Values for the symbols of a problem. -/
 structure Model where
   tables : Std.HashMap Symbol Table := {}
+  /-- How many values a declared sort has, if there are finitely many. -/
+  sizes : Std.HashMap Nat Nat := {}
 deriving Inhabited
 
 namespace Model
@@ -148,12 +152,13 @@ def get (m : Model) (name : String) (s : Srt) : Option Val := m.apply ⟨name, [
 
 /-- Give a constant a value. -/
 def set (m : Model) (name : String) (v : Val) : Model :=
-  { tables := m.tables.insert ⟨name, [], v.srt⟩ { default := v } }
+  { m with tables := m.tables.insert ⟨name, [], v.srt⟩ { default := v } }
 
-/-- Whether the values of each symbol have its sort. -/
+/-- Whether the values of each symbol have its sort, and each sort has a value. -/
 def proper (m : Model) : Bool :=
+  (m.sizes.toList.all fun (_, n) => n != 0) &&
   m.tables.toList.all fun (f, t) =>
-    let fits (v : Val) : Bool := v.srt == f.result && v.proper
+    let fits (v : Val) : Bool := v.srt == f.result && v.proper m.sizes
     fits t.default && t.rows.toList.all fun (_, v) => fits v
 
 end Model

@@ -11,11 +11,22 @@ namespace Eremos
 
 open Smtm SmtEval
 
-/-- Every uninterpreted sort has the size of the reals. -/
-def realUSorts : SmtUSortDom := fun _ => Set.univ
+/-- The values of the declared sorts: as many as the model says, or one for each real number. -/
+def Model.sorts (m : Model) : SmtUSortDom := fun s =>
+  match m.sizes[s]? with
+  | some n => (fun k : ℕ => (k : ModelId)) '' Set.Iio n
+  | none => Set.univ
 
-theorem realUSorts_wf : usort_dom_wf realUSorts := fun _ =>
-  ⟨Set.mem_univ _, fun _ n => ⟨(n : ModelId), Set.mem_univ _, le_abs_self _⟩⟩
+theorem Model.sorts_wf {m : Model} (hm : m.proper = true) : usort_dom_wf m.sorts := by
+  intro s
+  unfold Model.sorts
+  split
+  · next n hn =>
+    simp only [proper, Bool.and_eq_true, List.all_eq_true] at hm
+    have := hm.1 (s, n) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hn)
+    refine ⟨⟨0, Nat.pos_of_ne_zero (by simpa using this), Nat.cast_zero⟩, fun h => ?_⟩
+    exact absurd ((Set.finite_Iio n).image _) h
+  · exact ⟨Set.mem_univ _, fun _ n => ⟨(n : ModelId), Set.mem_univ _, le_abs_self _⟩⟩
 
 /-! ## Values -/
 
@@ -107,12 +118,18 @@ theorem Val.toSmt_ne_regLan (v : Val) (r : SmtRegLan) : v.toSmt ≠ .RegLan r :=
 
 mutual
 
-theorem Val.isValueOf : ∀ v : Val, v.proper = true → IsValueOf realUSorts v.srt.toSmt v.toSmt
+theorem Val.isValueOf {m : Model} : ∀ v : Val, v.proper m.sizes = true →
+    IsValueOf m.sorts v.srt.toSmt v.toSmt
   | .bool _, _ | .int _, _ => by
     simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical]
-  | .element _ _, _ => by
+  | .element s k, h => by
+    have : (k : ModelId) ∈ m.sorts s := by
+      unfold Model.sorts
+      split
+      · next n hn => exact ⟨k, by simpa [proper, hn] using h, rfl⟩
+      · exact Set.mem_univ _
     simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical,
-      native_usort_mem, realUSorts]
+      native_usort_mem, this]
   | .word w x, _ => by
     refine ⟨typeof_wordValue x.isLt, ?_⟩
     have := Nat.mod_eq_of_lt x.isLt
@@ -127,8 +144,8 @@ theorem Val.isValueOf : ∀ v : Val, v.proper = true → IsValueOf realUSorts v.
     obtain ⟨_, _, h⟩ := Problem.exists_of_mem hus u hu
     exact h.2
 
-theorem Val.all_isValueOf : ∀ us : List Val, Val.allProper us = true →
-    List.Forall₂ (fun v s => IsValueOf realUSorts (Srt.toSmt s) v) (allToSmt us) (us.map srt)
+theorem Val.all_isValueOf {m : Model} : ∀ us : List Val, Val.allProper m.sizes us = true →
+    List.Forall₂ (fun v s => IsValueOf m.sorts (Srt.toSmt s) v) (allToSmt us) (us.map srt)
   | [], _ => .nil
   | u :: us, h => by
     simp only [allProper, Bool.and_eq_true] at h
@@ -157,52 +174,93 @@ noncomputable def Symbol.den (M : SmtModel) (f : Symbol) (us : List SmtValue) : 
   us.foldl (__smtx_model_eval_apply M)
     (native_model_lookup M (native_string_lit f.name) (functionType f.params f.result))
 
-/-- Where `m` gives a value for a symbol, `M` gives the same one. -/
-def Agree (M : SmtModel) (m : Model) : Prop :=
-  ∀ (f : Symbol) (vs : List Val) (v : Val), vs.length = f.params.length → m.apply f vs = some v →
-    f.den M (vs.map Val.toSmt) = v.toSmt
+/-- `M` gives each symbol the values that `m` gives it. -/
+structure Agree (M : SmtModel) (m : Model) : Prop where
+  values : ∀ (f : Symbol) (vs : List Val) (v : Val), vs.length = f.params.length →
+    m.apply f vs = some v → f.den M (vs.map Val.toSmt) = v.toSmt
+  /-- Most values cannot be computed with, so a table has no rows for them. -/
+  others : ∀ (f : Symbol) (t : Table) (us : List SmtValue), m.tables[f]? = some t →
+    us.length = f.params.length → (∀ u ∈ us, u ≠ .NotValue) →
+    (∀ vs : List Val, vs.map Val.toSmt ≠ us) → f.den M us = t.default.toSmt
+  sorts : M.usortDom = m.sorts
 
-theorem Srt.default_spec {s : Srt} {v : Val} (h : s.default = some v) :
-    v.srt = s ∧ v.proper = true := by
+theorem Srt.default_spec {m : Model} (hm : m.proper = true) {s : Srt} {v : Val}
+    (h : s.default = some v) : v.srt = s ∧ v.proper m.sizes = true := by
   cases s <;> simp [Srt.default] at h <;> subst h <;> simp [Val.srt, Val.proper]
+  next s =>
+    cases hn : m.sizes[s]? with
+    | none => rfl
+    | some n =>
+      simp only [Model.proper, Bool.and_eq_true, List.all_eq_true] at hm
+      have := hm.1 (s, n) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hn)
+      simpa using Nat.pos_of_ne_zero (by simpa using this)
+
+theorem Model.table_spec {m : Model} (hm : m.proper = true) {f : Symbol} {t : Table}
+    (ht : m.tables[f]? = some t) : (t.default.srt = f.result ∧ t.default.proper m.sizes = true) ∧
+      ∀ (vs : List Val) (v : Val), t.rows[vs]? = some v → v.srt = f.result ∧ v.proper m.sizes = true := by
+  simp only [proper, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hm
+  obtain ⟨hdefault, hrows⟩ := hm.2 (f, t) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 ht)
+  exact ⟨hdefault, fun vs v hv =>
+    hrows (vs, v) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hv)⟩
 
 theorem Model.apply_spec {m : Model} (hm : m.proper = true) {f : Symbol} {vs : List Val} {v : Val}
-    (h : m.apply f vs = some v) : v.srt = f.result ∧ v.proper = true := by
+    (h : m.apply f vs = some v) : v.srt = f.result ∧ v.proper m.sizes = true := by
   unfold apply at h
   split at h
   · next t ht =>
-    simp only [proper, List.all_eq_true, Bool.and_eq_true, beq_iff_eq] at hm
-    obtain ⟨hdefault, hrows⟩ := hm (f, t) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 ht)
+    obtain ⟨hdefault, hrows⟩ := table_spec hm ht
     cases hv : t.rows[vs]? with
     | none => simp only [hv, Option.getD_none, Option.some.injEq] at h; exact h ▸ hdefault
     | some u =>
       simp only [hv, Option.getD_some, Option.some.injEq] at h
-      exact h ▸ hrows (vs, u) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hv)
-  · exact Srt.default_spec h
+      exact h ▸ hrows vs u hv
+  · exact Srt.default_spec hm h
+
+/-- What a model gives a symbol for any values of Logos. -/
+def Model.Gives (m : Model) (f : Symbol) (us : List SmtValue) (v : Val) : Prop :=
+  (∃ vs : List Val, vs.map Val.toSmt = us ∧ m.apply f vs = some v) ∨
+    (∀ vs : List Val, vs.map Val.toSmt ≠ us) ∧ ∃ t, m.tables[f]? = some t ∧ t.default = v
+
+theorem Model.Gives.unique {m : Model} {f : Symbol} {us : List SmtValue} {v w : Val}
+    (hv : m.Gives f us v) (hw : m.Gives f us w) : v = w := by
+  rcases hv with ⟨vs, hvs, hv⟩ | ⟨hv, t, ht, rfl⟩ <;> rcases hw with ⟨ws, hws, hw⟩ | ⟨hw, t', ht', rfl⟩
+  · obtain rfl : vs = ws :=
+      List.map_injective_iff.2 (fun _ _ => Val.toSmt_inj) (hvs.trans hws.symm)
+    exact Option.some.inj (hv.symm.trans hw)
+  · exact absurd hvs (hw vs)
+  · exact absurd hws (hv ws)
+  · rw [ht, Option.some.injEq] at ht'
+    rw [ht']
 
 theorem exists_agree {m : Model} (hm : m.proper = true) : ∃ M, model_wf M ∧ Agree M m := by
   classical
-  let given (c : Call) (v : Val) : Prop := ∃ (f : Symbol) (vs : List Val),
+  let given (c : Call) (v : Val) : Prop := ∃ f : Symbol,
     native_string_lit f.name = c.name ∧ functionType f.params f.result = c.type ∧
-      vs.map Val.toSmt = c.args ∧ m.apply f vs = some v
+      m.Gives f c.args v
   let F : Meaning := fun c => if h : ∃ v, given c v then h.choose.toSmt else .NotValue
-  refine ⟨F.model realUSorts, F.model_wf _ realUSorts_wf, fun f vs v hlen hv => ?_⟩
-  have hF : F ⟨native_string_lit f.name, functionType f.params f.result, vs.map Val.toSmt⟩ =
-      v.toSmt := by
-    have h : ∃ v, given ⟨native_string_lit f.name, functionType f.params f.result,
-      vs.map Val.toSmt⟩ v := ⟨v, f, vs, rfl, rfl, rfl, hv⟩
-    obtain ⟨⟨name, ps, s⟩, vs', hname, htype, hargs, hv'⟩ := h.choose_spec
-    have hvs : vs' = vs := List.map_injective_iff.2 (fun _ _ => Val.toSmt_inj) hargs
-    obtain ⟨rfl, rfl⟩ := functionType_inj htype
-    obtain rfl := native_string_lit_inj hname
-    rw [hvs, hv, Option.some.injEq] at hv'
-    simp only [F, dite_eq_left h, ← hv']
-  obtain ⟨hsrt, hproper⟩ := Model.apply_spec hm hv
-  have := F.apply_eq realUSorts f.result f.params
-    ⟨native_string_lit f.name, functionType f.params f.result, []⟩ (vs.map Val.toSmt)
-    (by simpa using hlen) (by simp [Val.toSmt_ne_notValue])
-    (by rw [List.nil_append, hF, ← hsrt]; exact v.isValueOf hproper)
-  rw [List.nil_append, hF] at this
-  exact this
+  have key : ∀ (f : Symbol) (us : List SmtValue) (v : Val), us.length = f.params.length →
+      (∀ u ∈ us, u ≠ .NotValue) → m.Gives f us v → f.den (F.model m.sorts) us = v.toSmt := by
+    intro f us v hlen hus hv
+    have hF : F ⟨native_string_lit f.name, functionType f.params f.result, us⟩ = v.toSmt := by
+      have h : ∃ v, given ⟨native_string_lit f.name, functionType f.params f.result, us⟩ v :=
+        ⟨v, f, rfl, rfl, hv⟩
+      obtain ⟨⟨name, ps, s⟩, hname, htype, hv'⟩ := h.choose_spec
+      obtain ⟨rfl, rfl⟩ := functionType_inj htype
+      obtain rfl := native_string_lit_inj hname
+      simp only [F, dite_eq_left h]
+      rw [hv.unique hv']
+    have hspec : v.srt = f.result ∧ v.proper m.sizes = true := by
+      rcases hv with ⟨vs, _, hv⟩ | ⟨_, t, ht, rfl⟩
+      · exact Model.apply_spec hm hv
+      · exact (Model.table_spec hm ht).1
+    have := F.apply_eq m.sorts f.result f.params
+      ⟨native_string_lit f.name, functionType f.params f.result, []⟩ us hlen hus
+      (by rw [List.nil_append, hF, ← hspec.1]; exact v.isValueOf hspec.2)
+    rw [List.nil_append, hF] at this
+    exact this
+  refine ⟨F.model m.sorts, F.model_wf _ (Model.sorts_wf hm), fun f vs v hlen hv => ?_,
+    fun f t us ht hlen hus hno => ?_, rfl⟩
+  · exact key f _ v (by simpa using hlen) (by simp [Val.toSmt_ne_notValue]) (.inl ⟨vs, rfl, hv⟩)
+  · exact key f us _ hlen hus (.inr ⟨hno, t, ht, rfl⟩)
 
 end Eremos

@@ -23,6 +23,10 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
 * A value of a datatype is what a constructor builds from its fields, or another
   constructor builds it.
 * A quantifier is false, or its instance is true.
+
+Other covers hold in the models that agree with one that is given (`Known`): a term has the value
+that it has there, an application has the one that its table says, and a term of a declared sort
+with finitely many values is one of them. A refutation with these is about that model only.
 -/
 
 namespace Eremos
@@ -421,6 +425,58 @@ def combineCovers (p : Problem) (t : Tables) (w e : Nat) (others : List (Nat × 
     else []
   | _, _ => []
 
+/-! ## Models that are given
+
+A refutation can also be about the models that agree with a given one. It shows that a quantifier
+is true in that: there are no values for which the body is false. -/
+
+/-- What is known of the models that a refutation is about, unless it is about all. -/
+structure Known where
+  model : Model
+  /-- The values of the nodes in it, where they can be computed. -/
+  values : Array (Option Val)
+deriving Inhabited
+
+namespace Known
+
+def value (k : Known) (i : Nat) : Option Val := k.values.getD i none
+
+/-- The node `e` is an equation between `a` and a node with the value `v`. -/
+def isValue (k : Known) (p : Problem) (a : Nat) (v : Val) (e : Nat) : Bool :=
+  match p.nodes[e]? with
+  | some ⟨.eq, [b, y]⟩ => b == a && k.value y == some v
+  | _ => false
+
+/-- The node `r` says that all these nodes have these values. -/
+def areValues (k : Known) (p : Problem) : List (Nat × Val) → Nat → Bool
+  | [], _ => false
+  | [(a, v)], r => k.isValue p a v r
+  | (a, v) :: rest, r => match p.nodes[r]? with
+    | some ⟨.and, [x, y]⟩ => k.isValue p a v x && k.areValues p rest y
+    | _ => false
+
+/-- The arguments whose values are not known to be those of a row, with the values there. -/
+def open_ (k : Known) (args : List Nat) (key : List Val) : List (Nat × Val) :=
+  (args.zip key).filter fun (a, v) => k.value a != some v
+
+/-- The function whose value the equation `e` is about, its arguments, and the value. -/
+def call (k : Known) (p : Problem) (e : Nat) : Option (Symbol × List Nat × Val) :=
+  match p.nodes[e]? with
+  | some ⟨.eq, [i, y]⟩ => match p.nodes[i]?, k.value y with
+    | some ⟨.apply f ps s, args⟩, some v => some (⟨f, ps, s⟩, args, v)
+    | _, _ => none
+  | _ => none
+
+end Known
+
+/-- The domain that has a value, and no other one of the sort if that can be said. -/
+def _root_.Eremos.Val.dom : Val → Option Dom
+  | .bool b => some (.bool b)
+  | .int n => some (.num (.point n))
+  | .word _ x => some (.num (.point x.toNat))
+  | .element _ _ => none
+  | .built d c _ => some (.oneOf d.size (2 ^ c))
+
 /-- Why a cover holds. -/
 inductive Axiom where
   /-- What the node with this index means. -/
@@ -430,15 +486,64 @@ inductive Axiom where
   | position (b : Position)
   /-- What equations of bit-vectors of width `w` say together about the equation `e`. -/
   | combine (w e : Nat) (others : List (Nat × Int))
+  /-- The value of a node in the model that is given. -/
+  | value (i : Nat)
+  /-- A function has the value of a row there if its arguments are those, which `r` says. The
+  equation `e` says what the function is. -/
+  | row (e r : Nat) (key : List Val)
+  /-- It has the value for all other arguments if they are not those of a row. -/
+  | default (e : Nat) (rows : List (Nat × List Val))
+  /-- The node `i` has one of the values of its declared sort, which the equations say. -/
+  | finite (i : Nat) (equations : List Nat)
 deriving Repr, Inhabited
 
-def Axiom.covers (p : Problem) (t : Tables) (index : Index) : Axiom → List Cover
+/-- The covers that hold in the models that agree with the given one. -/
+def Known.covers (k : Known) (p : Problem) (sorts : Array (Option Srt)) : Axiom → List Cover
+  | .value i => match (k.value i).bind Val.dom with
+    | some d => [[(i, d)]]
+    | none => []
+  | .row e r key => match k.call p e with
+    | some (f, args, v) =>
+      if args.length = key.length ∧ k.areValues p (k.open_ args key) r ∧
+          (k.model.tables[f]?).bind (·.rows[key]?) = some v then
+        [[(r, .bool false), (e, .bool true)]]
+      else []
+    | none => []
+  | .default e rows => match k.call p e with
+    | some (f, args, v) => match k.model.tables[f]? with
+      | some t =>
+        let differ (key : List Val) : Bool := (args.zip key).any fun (a, v) =>
+          (k.value a).any (· != v)
+        if t.default = v ∧
+            (rows.all fun (r, key) => args.length = key.length ∧
+              k.areValues p (k.open_ args key) r) ∧
+            (t.rows.toList.all fun (key, u) =>
+              u = v ∨ key.length ≠ args.length ∨ differ key ∨ rows.any (·.2 = key)) then
+          [rows.map (fun (r, _) => (r, .bool true)) ++ [(e, .bool true)]]
+        else []
+      | none => []
+    | none => []
+  | .finite i equations => match sorts.getD i none with
+    | some (.declared s) => match k.model.sizes[s]? with
+      | some n =>
+        if (List.range n).all fun j => equations.any (k.isValue p i (.element s j)) then
+          [equations.map ((·, .bool true))]
+        else []
+      | none => []
+    | _ => []
+  | _ => []
+
+def Axiom.covers (p : Problem) (t : Tables) (index : Index) (known : Option Known) :
+    Axiom → List Cover
   | .node i => match p.nodes[i]? with
     | some n => axiomsOf p t index i n
     | none => []
   | .position b => b.covers p t
   | .combine w e others => combineCovers p t w e others
   | .instance i => (i.covers p t.sorts t.free).map (·.map fun (j, b) => (j, .bool b))
+  | a => match known with
+    | some k => k.covers p t.sorts a
+    | none => []
 
 end Cover
 

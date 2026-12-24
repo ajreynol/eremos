@@ -313,8 +313,10 @@ class Generator:
             return f"({rng.choice(['=', '=', 'distinct'])} {terms(rng.choice(self.declared), 2, 3)})"
         if sort == "Bool" and self.datatypes and rng.random() < 0.5:
             s = rng.choice(list(self.datatypes))
-            # A variable can hide a constructor without fields.
-            testers = [c for c, fields in self.datatypes[s] if fields or c in scope[s]]
+            # A variable can hide a constructor without fields. The name in a tester means the
+            # constructor all the same, but not every solver knows that. A variable of the same
+            # sort is there too, but more than once.
+            testers = [c for c, fields in self.datatypes[s] if fields or scope[s].count(c) == 1]
             if testers and rng.random() < 0.5:
                 return f"((_ is {self.use(rng.choice(testers))}) {terms(s, 1, 1)})"
             return f"({rng.choice(['=', '=', 'distinct'])} {terms(s, 2, 3)})"

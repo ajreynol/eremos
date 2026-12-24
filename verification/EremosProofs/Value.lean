@@ -99,20 +99,22 @@ theorem finalType_of_typeof_app : ∀ (v : SmtValue) {A B : SmtType},
 /-- A type whose values are neither maps, sets, sequences and characters nor built by
 the constructors of a datatype. -/
 def IsBasic (T : SmtType) : Prop := T = .Bool ∨ T = .Int ∨ (∃ w, T = .BitVec w) ∨
-  ∃ A B, T = .FunType A B
+  (∃ A B, T = .FunType A B) ∨ ∃ s, T = .USort s
 
-/-- The values of a basic type are Booleans, integers, bit-vectors and functions. -/
+/-- The values of a basic type are Booleans, integers, bit-vectors, functions and those of declared
+sorts. -/
 theorem basic_value {v : SmtValue} {T : SmtType} (hT : IsBasic T) (h : __smtx_typeof_value v = T) :
     (∃ b, v = .Boolean b) ∨ (∃ n, v = .Numeral n) ∨ (∃ w n, v = .Binary w n) ∨
-      ∃ e A B, v = .Fun e A B := by
-  have hNone : T ≠ .None := by rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp
+      (∃ e A B, v = .Fun e A B) ∨ ∃ s x, v = .UValue s x := by
+  have hNone : T ≠ .None := by rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp
   have hFinal : ¬ IsDatatypeOrNone (finalType T) := by
-    rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [finalType, IsDatatypeOrNone]
+    rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp [finalType, IsDatatypeOrNone]
   cases v with
   | Boolean b => exact .inl ⟨b, rfl⟩
   | Numeral n => exact .inr (.inl ⟨n, rfl⟩)
   | Binary w n => exact .inr (.inr (.inl ⟨w, n, rfl⟩))
-  | Fun e A B => exact .inr (.inr (.inr ⟨e, A, B, rfl⟩))
+  | Fun e A B => exact .inr (.inr (.inr (.inl ⟨e, A, B, rfl⟩)))
+  | UValue s x => exact .inr (.inr (.inr (.inr ⟨s, x, rfl⟩)))
   | DtCons s dd n =>
     have := finalType_typeof_dt_cons s dd (__smtx_dt_resolve (__smtx_dd_lookup s dd) dd) n
     rw [__smtx_typeof_value] at h
@@ -124,51 +126,68 @@ theorem basic_value {v : SmtValue} {T : SmtType} (hT : IsBasic T) (h : __smtx_ty
   | Map m =>
     rw [__smtx_typeof_value] at h
     rcases typeof_map_value_cases m with ⟨_, _, hm⟩ | hm <;>
-      rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [hm] at h
+      rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp [hm] at h
   | Set m =>
     rw [__smtx_typeof_value] at h
     unfold __smtx_map_to_set_type at h
-    split at h <;> rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp at h
+    split at h <;> rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp at h
   | Seq q =>
     rw [__smtx_typeof_value] at h
     rcases typeof_seq_value_cases q with ⟨_, hq⟩ | hq <;>
-      rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [hq] at h
+      rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp [hq] at h
   | Char c =>
     simp only [__smtx_typeof_value, native_ite] at h
-    split at h <;> rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp at h
-  | _ => rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [__smtx_typeof_value] at h
+    split at h <;> rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp at h
+  | _ => rcases hT with rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp [__smtx_typeof_value] at h
 
 /-- The values of type `Bool` are `true` and `false`. -/
 theorem eq_boolean_of_typeof {v : SmtValue} (h : __smtx_typeof_value v = .Bool) :
     ∃ b, v = .Boolean b := by
-  rcases basic_value (.inl rfl) h with hv | ⟨n, rfl⟩ | ⟨w, n, rfl⟩ | ⟨e, A, B, rfl⟩
+  rcases basic_value (.inl rfl) h with hv | ⟨n, rfl⟩ | ⟨w, n, rfl⟩ | ⟨e, A, B, rfl⟩ | ⟨s, x, rfl⟩
   · exact hv
   · simp [__smtx_typeof_value] at h
   · simp only [__smtx_typeof_value, native_ite] at h
     split at h <;> simp at h
+  · simp [__smtx_typeof_value] at h
   · simp [__smtx_typeof_value] at h
 
 /-- The values of type `Int` are the integers. -/
 theorem eq_numeral_of_typeof {v : SmtValue} (h : __smtx_typeof_value v = .Int) :
     ∃ n, v = .Numeral n := by
-  rcases basic_value (.inr (.inl rfl)) h with ⟨b, rfl⟩ | hv | ⟨w, n, rfl⟩ | ⟨e, A, B, rfl⟩
+  rcases basic_value (.inr (.inl rfl)) h with
+    ⟨b, rfl⟩ | hv | ⟨w, n, rfl⟩ | ⟨e, A, B, rfl⟩ | ⟨s, x, rfl⟩
   · simp [__smtx_typeof_value] at h
   · exact hv
   · simp only [__smtx_typeof_value, native_ite] at h
     split at h <;> simp at h
   · simp [__smtx_typeof_value] at h
+  · simp [__smtx_typeof_value] at h
 
 /-- The values of a function type are functions of that type. -/
 theorem eq_fun_of_typeof {v : SmtValue} {A B : SmtType} (h : __smtx_typeof_value v = .FunType A B) :
     ∃ e, v = .Fun e A B := by
-  rcases basic_value (.inr (.inr (.inr ⟨A, B, rfl⟩))) h with
-    ⟨b, rfl⟩ | ⟨n, rfl⟩ | ⟨w, n, rfl⟩ | ⟨e, A', B', rfl⟩
+  rcases basic_value (.inr (.inr (.inr (.inl ⟨A, B, rfl⟩)))) h with
+    ⟨b, rfl⟩ | ⟨n, rfl⟩ | ⟨w, n, rfl⟩ | ⟨e, A', B', rfl⟩ | ⟨s, x, rfl⟩
   · simp [__smtx_typeof_value] at h
   · simp [__smtx_typeof_value] at h
   · simp only [__smtx_typeof_value, native_ite] at h
     split at h <;> simp at h
   · simp only [__smtx_typeof_value, SmtType.FunType.injEq] at h
     exact ⟨e, by rw [h.1, h.2]⟩
+  · simp [__smtx_typeof_value] at h
+
+/-- The values of a declared sort are numbered by real numbers. -/
+theorem eq_uvalue_of_typeof {v : SmtValue} {s : Nat} (h : __smtx_typeof_value v = .USort s) :
+    ∃ x, v = .UValue s x := by
+  rcases basic_value (.inr (.inr (.inr (.inr ⟨s, rfl⟩)))) h with
+    ⟨b, rfl⟩ | ⟨n, rfl⟩ | ⟨w, n, rfl⟩ | ⟨e, A, B, rfl⟩ | ⟨t, x, rfl⟩
+  · simp [__smtx_typeof_value] at h
+  · simp [__smtx_typeof_value] at h
+  · simp only [__smtx_typeof_value, native_ite] at h
+    split at h <;> simp at h
+  · simp [__smtx_typeof_value] at h
+  · simp only [__smtx_typeof_value, SmtType.USort.injEq] at h
+    exact ⟨x, by rw [h]⟩
 
 theorem typeof_wordValue {w n : Nat} (h : n < 2 ^ w) :
     __smtx_typeof_value (wordValue w n) = .BitVec w := by
@@ -182,7 +201,7 @@ theorem typeof_wordValue {w n : Nat} (h : n < 2 ^ w) :
 theorem eq_wordValue_of_typeof {v : SmtValue} {w : Nat} (h : __smtx_typeof_value v = .BitVec w) :
     ∃ n, n < 2 ^ w ∧ v = wordValue w n := by
   rcases basic_value (.inr (.inr (.inl ⟨w, rfl⟩))) h with
-    ⟨b, rfl⟩ | ⟨n, rfl⟩ | ⟨u, n, rfl⟩ | ⟨e, A, B, rfl⟩
+    ⟨b, rfl⟩ | ⟨n, rfl⟩ | ⟨u, n, rfl⟩ | ⟨e, A, B, rfl⟩ | ⟨s, x, rfl⟩
   · simp [__smtx_typeof_value] at h
   · simp [__smtx_typeof_value] at h
   · simp only [__smtx_typeof_value, native_ite] at h
@@ -202,6 +221,7 @@ theorem eq_wordValue_of_typeof {v : SmtValue} {w : Nat} (h : __smtx_typeof_value
       obtain ⟨n, rfl⟩ := Int.eq_ofNat_of_zero_le h0
       exact ⟨n, by exact_mod_cast h1, rfl⟩
     · simp at h
+  · simp [__smtx_typeof_value] at h
   · simp [__smtx_typeof_value] at h
 
 end Eremos

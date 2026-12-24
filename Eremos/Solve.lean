@@ -4,20 +4,22 @@ import Eremos.Repair
 /-!
 # The solver
 
-Tries each engine in turn, with few steps at first, and then with more. `verification/EremosProofs/Correct.lean` proves that a
-`sat` or `unsat` answer is correct in the semantics of Logos.
+Tries each engine in turn, with few steps at first, and then with more.
+`verification/EremosProofs/Correct.lean` proves that a `sat` or `unsat` answer is correct
+in the semantics of Logos.
 -/
 
 namespace Eremos
 
-/-- Run engines until one answers. A model counts only if it satisfies the
-problem. -/
+/-- Run engines until one answers. A model that is only suggested counts if it satisfies
+the problem. -/
 def runEngines (p : Problem) (limits : Limits) : List Engine → (reasons : List String) → Result
   | [], reasons => .unknown ("; ".intercalate reasons.reverse)
   | e :: es, reasons =>
     match e.run p limits with
     | .unsat => .unsat
-    | .sat m =>
+    | .sat m => .sat m
+    | .candidate m =>
       if p.holds m then .sat m
       else runEngines p limits es (s!"{e.name}: the model it found is wrong" :: reasons)
     | .unknown r => runEngines p limits es (s!"{e.name}: {r}" :: reasons)

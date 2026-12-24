@@ -10,6 +10,9 @@ import EremosProofs.Rules
 Every step keeps two facts about a model in which the assertions are true: the
 model is in the root cell, and it meets every learned cover. A root cell with an
 empty domain has no model, so there is no such model.
+
+`Certificate.check_sound` is about the models that agree with one that Eremos found. If none of them
+makes an assertion false, then the problem is satisfiable.
 -/
 
 namespace Eremos.Cover
@@ -144,8 +147,9 @@ theorem replay_has {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (
 def State.Has (s : State) (v : Nat → SmtValue) : Prop :=
   s.root.Has v ∧ ∀ c ∈ s.covers, Holds c v
 
-theorem step_has {index : Index} {s s' : State} (h : s.Has (p.den M)) {t : Step}
-    (ht : step p p.tables index s t = some s') :
+theorem step_has {index : Index} {known : Option Known}
+    (hknown : ∀ k, known = some k → k.Right p M) {s s' : State} (h : s.Has (p.den M)) {t : Step}
+    (ht : step p p.tables index known s t = some s') :
     s'.Has (p.den M) := by
   cases t with
   | shrink r =>
@@ -175,7 +179,7 @@ theorem step_has {index : Index} {s s' : State} (h : s.Has (p.den M)) {t : Step}
       refine ⟨h.1, fun d hd => ?_⟩
       rcases Array.mem_push.1 hd with hd | rfl
       · exact h.2 d hd
-      · exact a.covers_sound hp hM d hc
+      · exact a.covers_sound hp hM hknown d hc
     · simp at ht
 
 omit hp in
@@ -224,12 +228,21 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
     simp only [List.mem_cons, forall_eq_or_imp] at h
     exact ih _ (hsorts.meet (by rw [h.1]; exact Dom.mem_bool.2 rfl)) h.2
 
-/-- When the checker accepts, no model makes the assertions true. -/
-theorem check_sound {index : Index} {steps : Array Step} (h : check p index steps = true) :
+/-- When the checker accepts, no model makes the assertions true that agrees with the given one. -/
+theorem check_sound {index : Index} {steps : Array Step} {model : Option Model}
+    (hmodel : ∀ m, model = some m → Agree M m) (h : check p index steps model = true) :
     ¬ p.True M := by
   intro htrue
+  have hknown : ∀ k, (model.map fun m => ({ model := m, values := p.values m } : Known)) = some k →
+      k.Right p M := by
+    intro k hk
+    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hk
+    exact ⟨hmodel m hm, rfl⟩
   have hinit : State.Has { root := initial p } (p.den M) := ⟨initial_has hM htrue, by simp⟩
   unfold check at h
+  dsimp only at h
+  generalize (model.map fun m => ({ model := m, values := p.values m } : Known)) = known
+    at hknown h
   rw [← Array.foldlM_toList] at h
   generalize ({ root := initial p } : State) = s at hinit h
   generalize steps.toList = l at h
@@ -239,10 +252,53 @@ theorem check_sound {index : Index} {steps : Array Step} (h : check p index step
     simp [hinit.1.1] at h
   | cons t l ih =>
     simp only [List.foldlM_cons, Option.bind_eq_bind] at h
-    cases ht : step p p.tables index s t with
+    cases ht : step p p.tables index known s t with
     | none => simp [ht] at h
-    | some s' => exact ih s' (step_has hp hM hinit ht) (by simpa [ht] using h)
+    | some s' => exact ih s' (step_has hp hM hknown hinit ht) (by simpa [ht] using h)
+
+/-- What the node says that denies some assertions. -/
+theorem denies_sound : ∀ {l : List Nat} {i : Nat}, denies p l i = true →
+    (∃ a ∈ l, p.den M a ≠ .Boolean true) → p.den M i = .Boolean true
+  | [], _, _, h => by simp at h
+  | a :: l, i, h, hex => by
+    unfold denies at h
+    split at h
+    · next x y hi =>
+      rw [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨b, c, hargs, hr⟩ := spec_or (spec_node hp hM hi)
+      obtain ⟨d, ha, hx⟩ := spec_not (spec_node hp hM h.1)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs ha
+      rw [hr]
+      obtain ⟨a', ha', hne⟩ := hex
+      rcases List.mem_cons.1 ha' with rfl | ha'
+      · have : d = false := by
+          by_contra hd
+          exact hne (by rw [ha, Bool.eq_true_of_not_eq_false hd])
+        rw [hx, this] at hargs
+        simp only [Bool.not_false, SmtValue.Boolean.injEq] at hargs
+        simp [← hargs.1]
+      · have := denies_sound h.2 ⟨a', ha', hne⟩
+        rw [this, SmtValue.Boolean.injEq] at hargs
+        simp [← hargs.2]
+    · simp at h
 
 end
+
+/-- When a certificate is accepted, the assertions hold in some model. -/
+theorem Certificate.check_sound {p : Problem} (hp : p.wellFormed = true) {c : Certificate}
+    {m : Model} (h : c.check p m = true) : ∃ M, model_wf M ∧ p.True M := by
+  simp only [Certificate.check, Bool.and_eq_true, Array.all_eq_true', Bool.or_eq_true, beq_iff_eq,
+    List.contains_iff_mem] at h
+  obtain ⟨⟨⟨⟨hm, hq⟩, hdenies⟩, hasserts⟩, hcheck⟩ := h
+  obtain ⟨M, hM, hagree⟩ := exists_agree hm
+  refine ⟨M, hM, fun a ha => ?_⟩
+  rcases hasserts a ha with hvalue | hopen
+  · exact den_of_valueOf hagree a _ hvalue
+  · by_contra hne
+    refine Cover.check_sound hq hM (fun m' hm' => by cases hm'; exact hagree) hcheck fun i hi => ?_
+    obtain rfl : i = c.root := by simpa using hi
+    refine denies_sound hq hM hdenies ⟨a, hopen, ?_⟩
+    obtain ⟨hlt, _⟩ := p.sortOf_node (p.sortOf_assert hp ha)
+    exact fun h => hne ((den_extend p c.nodes M hlt).symm.trans h)
 
 end Eremos.Cover

@@ -179,6 +179,21 @@ structure Graph where
   sumsOf : Std.HashMap Linear Nat := {}
   /-- Axioms that are new, about positions and about terms that were there before. -/
   pending : Array Axiom := #[]
+  /-- The model that is given, if the search is about that one. -/
+  model : Option Model := none
+  /-- The values of the nodes there, where they can be computed. -/
+  values : Array (Option Val) := #[]
+  /-- The first ground node with each value of a declared sort. -/
+  elements : Std.HashMap Val Nat := {}
+  /-- The values of declared sorts that were compared with each other. -/
+  told : Std.HashMap Srt (List Nat) := {}
+  /-- For an application, the nodes that say whether its arguments are those of a row. -/
+  tests : Std.HashMap Nat (List Nat) := {}
+  /-- For a term of a declared sort with finitely many values, the equations with each of them. -/
+  choices : Std.HashMap Nat (List Nat) := {}
+  /-- Whether nothing is proven from this graph. Then a new constant shows that a quantifier is
+  false. -/
+  loose : Bool := false
 deriving Inhabited
 
 abbrev GraphM := StateM Graph
@@ -186,6 +201,27 @@ abbrev GraphM := StateM Graph
 namespace Graph
 
 @[inline] def isOpen (g : Graph) (i : Nat) : Bool := !g.free[i]!.isEmpty
+
+/-- The value of a node in the model that is given. -/
+@[inline] def value (g : Graph) (i : Nat) : Option Val :=
+  if g.model.isSome then g.values[i]! else none
+
+/-- Take note of the value of the last node. -/
+def evaluateLast (g : Graph) (n : Node) : Graph :=
+  match g.model with
+  | none => g
+  | some m =>
+    let i := g.nodes.size - 1
+    -- A constant that is new here stands for any value.
+    let isNew := match n.op with
+      | .const x s => g.loose && !m.tables.contains ⟨x, [], s⟩
+      | _ => false
+    let v := if isNew then none else Problem.lift (n.op.eval m) (n.args.map fun a => g.values[a]!)
+    let g := { g with values := g.values.push v }
+    match v with
+    | some (.element s k) =>
+      if g.isOpen i then g else { g with elements := g.elements.insertIfNew (.element s k) i }
+    | _ => g
 
 /-- The ground nodes from `start` on. -/
 def groundFrom (g : Graph) (start : Nat) : Array Nat := Id.run do
@@ -240,6 +276,7 @@ def push (g : Graph) (n : Node) : Graph :=
     free := g.free.push free, ground, greatest, head := g.head.push head
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
+  let g := g.evaluateLast n
   let numeric := head == i && n.op matches .apply .. && n.args.any fun a =>
     g.sorts[a]! matches some .int | some (.word _) | some (.datatype _)
   let g := if numeric then { g with numeric := g.numeric.push i } else g
@@ -355,6 +392,101 @@ def unfold (d : Datatype) (c x : Nat) : GraphM Unit := do
   let fields ← (List.range ((d.fields c).getD []).length).mapM fun k => add ⟨.select d c k, [x]⟩
   let _ ← add ⟨.eq, [x, ← add ⟨.construct d c, fields⟩]⟩
 
+/-- Add the comparisons that belong to the equation between two terms. -/
+def addComparisons (a b : Nat) : GraphM Unit := do
+  match (← get).sorts[a]! with
+  | some .int => let _ ← add ⟨.le, [a, b]⟩; let _ ← add ⟨.le, [b, a]⟩
+  | some (.word w) =>
+    let _ ← add ⟨.wordLt, [a, b]⟩
+    let _ ← add ⟨.wordLt, [b, a]⟩
+    let _ ← add ⟨.wordBinary .xor w, [a, b]⟩
+  | _ => pure ()
+
+/-! ### The model that is given -/
+
+/-- The constant that stands for a value of a declared sort. The reader accepts no symbol with
+such a name. -/
+def _root_.Eremos.Symbol.element (s n : Nat) : Symbol := ⟨s!"@value_{s}_{n}", [], .declared s⟩
+
+/-- A ground node that has a value, if there can be one. -/
+partial def nodeOf (v : Val) : GraphM (Option Nat) := do
+  match v with
+  | .bool b => some <$> add ⟨.bool b, []⟩
+  | .int n => some <$> add ⟨.int n, []⟩
+  | .word w x => some <$> add ⟨.word w x.toNat, []⟩
+  | .element s n =>
+    let g ← get
+    if let some t := g.elements[v]? then return some t
+    let f := Symbol.element s n
+    if g.model.any (·.tables.contains f) then some <$> add ⟨.const f.name f.result, []⟩
+    else return none
+  | .built d c fields =>
+    let some ts := (← fields.mapM nodeOf).mapM id | return none
+    some <$> add ⟨.construct d c, ts⟩
+
+/-- Say which value a term has. For a declared sort, that is said by an equation with the first
+term with the value, and by one node that says that all of these are different. -/
+def tellValue (a : Nat) : GraphM Unit := do
+  let g ← get
+  let some v := g.value a | return
+  unless v matches .element .. | .built .. do return
+  let some y ← nodeOf v | return
+  if y != a then
+    let _ ← add ⟨.eq, [a, y]⟩
+  let mut todo := [y]
+  while !todo.isEmpty do
+    let y := todo.headD 0
+    todo := todo.tail
+    let g ← get
+    if let .construct .. := g.nodes[y]!.op then todo := g.nodes[y]!.args ++ todo
+    else if let some (.declared s) := g.sorts[y]! then
+      let all := g.told.getD (.declared s) []
+      if !all.contains y then
+        let all := y :: all
+        modify fun g => { g with told := g.told.insert (.declared s) all }
+        if all.length > 1 then
+          let _ ← add ⟨.distinct, all⟩
+
+/-- Add what the model says about the application `i` of a function to these arguments. -/
+def addRows (i : Nat) (f : Symbol) (args : List Nat) : GraphM Unit := do
+  let g ← get
+  let some t := g.model.bind (·.tables[f]?) | return
+  let known : Known := { model := {}, values := g.values }
+  let mut rows := []
+  for (key, v) in t.rows.toList do
+    if key.length != args.length || v == t.default then continue
+    if (args.zip key).any fun (a, u) => (g.values[a]!).any (· != u) then continue
+    let mut tests := []
+    for (a, u) in known.open_ args key do
+      let some y ← nodeOf u | return
+      let isNew := !(← get).index.contains ⟨.eq, [a, y]⟩
+      tests := (← add ⟨.eq, [a, y]⟩) :: tests
+      if isNew then addComparisons a y
+    let test :: more := tests | return
+    let r ← more.foldlM (fun r t => add ⟨.and, [t, r]⟩) test
+    let some y ← nodeOf v | return
+    let e ← add ⟨.eq, [i, y]⟩
+    modify fun g => { g with pending := g.pending.push (.row e r key) }
+    rows := (r, key) :: rows
+  let some y ← nodeOf t.default | return
+  let e ← add ⟨.eq, [i, y]⟩
+  modify fun g => { g with
+    pending := g.pending.push (.default e rows), tests := g.tests.insert i (rows.map (·.1)) }
+
+/-- Say that a term of a declared sort has one of its values, if these are finitely many. -/
+def addChoices (i : Nat) : GraphM Unit := do
+  let g ← get
+  let some (.declared s) := g.sorts[i]! | return
+  let some n := g.model.bind (·.sizes[s]?) | return
+  let mut equations := []
+  for j in [0:n] do
+    let some y ← nodeOf (.element s j) | return
+    tellValue y
+    equations := (← add ⟨.eq, [i, y]⟩) :: equations
+  let found := equations.reverse
+  modify fun g => { g with
+    pending := g.pending.push (.finite i found), choices := g.choices.insert i found }
+
 /-- Add the terms that the axioms need for the nodes from `start` on. -/
 def addTerms (start : Nat) : GraphM Unit := do
   let g ← get
@@ -364,16 +496,13 @@ def addTerms (start : Nat) : GraphM Unit := do
     if isSum n.op then used else n.args.foldl (·.set! · true) used
   for i in [start:stop] do
     let g ← get
-    if g.isOpen i then continue
+    if g.isOpen i || (g.value i).isSome then continue
+    if g.model.isSome then
+      for a in g.nodes[i]!.args do tellValue a
+      addChoices i
     match g.nodes[i]! with
-    | ⟨.eq, [a, b]⟩ =>
-      match g.sorts[a]! with
-      | some .int => let _ ← add ⟨.le, [a, b]⟩; let _ ← add ⟨.le, [b, a]⟩
-      | some (.word w) =>
-        let _ ← add ⟨.wordLt, [a, b]⟩
-        let _ ← add ⟨.wordLt, [b, a]⟩
-        let _ ← add ⟨.wordBinary .xor w, [a, b]⟩
-      | _ => pure ()
+    | ⟨.eq, [a, b]⟩ => addComparisons a b
+    | ⟨.apply f ps s, args⟩ => addRows i ⟨f, ps, s⟩ args
     | ⟨.wordBinary .and w, [a, b]⟩ | ⟨.wordBinary .or w, [a, b]⟩ | ⟨.wordBinary .xor w, [a, b]⟩ =>
       if let some n := g.index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? then
         for op in [WordBinary.or, .xor] do
@@ -588,9 +717,12 @@ def axioms (g : Graph) (p : Problem) (start : Nat) : Array (Cover × Axiom) :=
   let t : Tables := {
     sorts := g.sorts, linears := g.linears, sums := g.sums, polynomials := g.polynomials
     free := g.free }
-  g.pending.flatMap (fun a => ((a.covers p t g.index).map ((·, a))).toArray) ++
+  let known := g.model.map fun model => { model, values := g.values }
+  g.pending.flatMap (fun a => ((a.covers p t g.index known).map ((·, a))).toArray) ++
   (Array.range' start (g.nodes.size - start)).flatMap fun i =>
     if g.isOpen i then #[]
+    else if (g.value i).isSome then
+      (((Axiom.value i).covers p t g.index known).map ((·, .value i))).toArray
     else ((axiomsOf p t g.index i g.nodes[i]!).map ((·, .node i))).toArray
 
 /-! ## Instances -/
@@ -649,7 +781,9 @@ def anyOf (s : Srt) : GraphM Nat := do
 partial def refute (q : Nat) : GraphM (List Instance) := do
   match (← get).nodes[q]! with
   | ⟨.forall l s, [body]⟩ =>
-    let i ← instantiate q [← add ⟨.witness l s, [body]⟩]
+    let g ← get
+    let node : Node := if g.loose then ⟨.const s!"@{g.nodes.size}" s, []⟩ else ⟨.witness l s, [body]⟩
+    let i ← instantiate q [← add node]
     return i :: (← refute i.result)
   | _ => return []
 

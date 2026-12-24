@@ -4,11 +4,12 @@ import Eremos.Problem
 # Engines
 
 An engine takes a problem and answers it, or gives up. How it works is its own
-business. What it owes is a proof that when it answers `unsat`, no model makes the
-assertions true (`Engine.Sound`, in `verification/EremosProofs/Correct.lean`).
+business. What it owes is a proof that its claims are right (`Engine.Sound`, in
+`verification/EremosProofs/Correct.lean`).
 
-An engine owes nothing for `sat`: the solver evaluates the problem in the model it
-returns, and does not believe a model that fails.
+It owes nothing for a model that it only suggests: the solver evaluates the problem in
+that model, and does not believe a model that fails. Quantifiers cannot be evaluated, so
+an engine has to prove that they hold.
 -/
 
 namespace Eremos
@@ -16,6 +17,17 @@ namespace Eremos
 inductive Result where
   | sat (model : Model)
   | unsat
+  | unknown (reason : String)
+deriving Inhabited
+
+/-- What an engine says about a problem. -/
+inductive Claim where
+  /-- No model makes the assertions true. -/
+  | unsat
+  /-- The assertions are true in this model. -/
+  | sat (model : Model)
+  /-- They may be, so the solver has to evaluate them. -/
+  | candidate (model : Model)
   | unknown (reason : String)
 deriving Inhabited
 
@@ -35,6 +47,6 @@ structure Engine where
   /-- Whether there is any use in running it on a problem. -/
   handles : Problem → Bool := fun _ => true
   /-- The problem is well-formed. -/
-  run : Problem → Limits → Result
+  run : Problem → Limits → Claim
 
 end Eremos

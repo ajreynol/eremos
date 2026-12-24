@@ -25,8 +25,9 @@ not mention is free to change**, including the architecture.
 ## Adding an engine
 
 1. Write the algorithm under `Eremos/` as an `Engine`. It may use mutable state,
-   `partial` functions and any search strategy. Only what decides an `unsat`
-   answer needs a proof, and that part must be a total function.
+   `partial` functions and any search strategy. Only what decides an answer
+   `unsat` or `sat` needs a proof, and that part must be a total function. A model that is only
+   a `candidate` needs none, because the solver evaluates the problem in it.
    Its steps must count all of its work, because engines share time by steps. Choose
    `first`, its steps in the first round, so that they take well under a second.
    If it can do nothing for some problems, say so in `handles`.
@@ -105,6 +106,13 @@ If an operator does something simple to each bit, also say what its bit at a pos
 positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)
 adds the nodes, and one of `bitCovers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean) has the
 cover, which [`Cover/Position.lean`](../verification/EremosProofs/Cover/Position.lean) proves.
+
+Quantifiers hold in a model if a search for a counterexample is refuted, so that search needs to know
+all that the model says. If a value of a new sort or operator can be in a model, then add an axiom
+to `Known.covers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean), with its proof in
+[`Cover/Given.lean`](../verification/EremosProofs/Cover/Given.lean). Without one, the
+answer is `unknown` where it matters. Such an axiom is only for models that agree with the one that
+is given, so its proof uses `Agree`.
 
 A proof that unfolds Logos's evaluator should import `Cpc.Proofs.ModelEval`,
 which prepares the evaluator's equations once. Otherwise each file that unfolds it

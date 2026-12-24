@@ -119,10 +119,10 @@ def values (field : Field) : List Val :=
 #guard (values (.word 2)).eraseDups.length == 9
 #guard (values .int).eraseDups.length == 40
 #guard (values (.inner "O")).eraseDups.length == 40
-#guard (values (.inner "O")).all (·.proper)
+#guard (values (.inner "O")).all (·.proper {})
 
 /-- An engine's model is checked, not believed. -/
-def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .sat {} }
+def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .candidate {} }
 
 #guard runEngines { nodes := #[p], asserts := #[0] } limits [wrong] [] matches .unknown _
 #guard runEngines { nodes := #[p], asserts := #[0] } limits [wrong, Cover.engine] [] matches .sat _
@@ -335,7 +335,8 @@ def axiomsFor (nodes : List Node) : List Cover :=
   ((g.axioms { nodes := g.nodes } 0).map (·.1)).toList
 
 /-- The covers that an axiom gives in a problem. -/
-def coversOf (p : Problem) (index : Index) (a : Axiom) : List Cover := a.covers p p.tables index
+def coversOf (p : Problem) (index : Index) (a : Axiom) : List Cover :=
+  a.covers p p.tables index none
 
 #guard axiomsFor [x, y, ⟨.eq, [0, 1]⟩] ==
   [[(2, .bool true), (3, .bool false), (4, .bool false)],
@@ -372,6 +373,56 @@ def sumOfWords (k : Nat) : Problem := { nodes := #[u, v, ⟨.wordBinary .add 64,
 #guard (coversOf (sumOfWords 64) {} (.node 8)).contains [(8, .bool true)]
 #guard (coversOf (sumOfWords 63) {} (.node 8)).isEmpty
 #guard (coversOf (sumOfWords 65) {} (.node 8)).isEmpty
+
+/-! ## Models that are given -/
+
+/-- `c`, `x = c` and `∀ x, x = c`, with `f c`, `f c = c`, and nodes that a certificate can have:
+that the quantifier is false, and that this or `false` is. -/
+def everything : Problem :=
+  let s : Srt := .declared 0
+  { nodes := #[⟨.const "c" s, []⟩, ⟨.var 0 s, []⟩, ⟨.eq, [1, 0]⟩, ⟨.forall 0 s, [2]⟩,
+      ⟨.apply "f" [s] s, [0]⟩, ⟨.eq, [4, 0]⟩, bool false, ⟨.not, [3]⟩, ⟨.or, [7, 6]⟩]
+    asserts := #[3] }
+
+/-- A model in which the sort has `size` values, and all symbols have the first one. -/
+def modelOf (size : Option Nat) : Model :=
+  { sizes := (size.map fun n => .ofList [(0, n)]).getD {}
+    tables := .ofList [
+      ({ name := "c", params := [], result := .declared 0 }, { default := .element 0 0 }),
+      ({ name := "f", params := [.declared 0], result := .declared 0 },
+        { default := .element 0 0 })] }
+
+/-- The covers for an axiom about such a model. -/
+def coversIn (size : Option Nat) (a : Axiom) : List Cover :=
+  let m := modelOf size
+  a.covers everything everything.tables {} (some { model := m, values := everything.values m })
+
+#guard (modelOf (some 1)).proper
+#guard !(modelOf (some 0)).proper
+-- The value of an equation, and what the table says of an application.
+#guard coversIn none (.value 5) == [[(5, .bool true)]]
+#guard coversIn none (.default 5 []) == [[(5, .bool true)]]
+-- The sort has one value, which is `c`, so that some equation with all of its values is true.
+#guard coversIn (some 1) (.finite 4 [5]) == [[(5, .bool true)]]
+-- One equation is not enough for two values, and no number of them is without a size.
+#guard coversIn (some 2) (.finite 4 [5]) == []
+#guard coversIn none (.finite 4 [5]) == []
+-- Without a model, nothing is known.
+#guard coversOf everything {} (.value 5) == []
+
+-- The quantifier holds if the sort has one value, and a certificate needs that model.
+#guard match solve everything limits with
+  | .sat m => m.sizes[0]? == some 1
+  | _ => false
+#guard denies everything [3] 8
+#guard !denies everything [3] 7
+#guard !denies everything [5] 8
+-- Without steps, a certificate shows nothing.
+#guard !({ nodes := #[], index := {}, open_ := [3], root := 8, steps := #[] } : Certificate).check
+  everything (modelOf (some 1))
+-- An assertion that is neither true in the model nor denied.
+#guard !({ nodes := #[], index := {}, open_ := [], root := 6, steps := #[] } : Certificate).check
+  everything (modelOf (some 1))
 
 /-! ## Quantifiers -/
 

@@ -5,6 +5,7 @@ import Eremos.Reader
 
 Prints the values of the symbols that a script declares, as definitions. A value of a
 declared sort has no name in SMT-LIB, so it is printed as an abstract one, `(as @0 U)`.
+If such a sort has finitely many values, a comment says how many.
 -/
 
 namespace Eremos.Printer
@@ -68,6 +69,8 @@ def showTable (name : String) (params : List Srt) (result : Srt) (t : Table) : S
 /-- The values of the symbols that are declared. -/
 def showModel (b : Builder) (m : Model) : String :=
   let names := Names.ofBuilder b
+  let sizes := (m.sizes.toList.mergeSort fun a b => a.1 ≤ b.1).map fun (s, n) =>
+    s!"  ; {showSort names (.declared s)} has {n} value{if n == 1 then "" else "s"}"
   let lines := b.globals.toList.filterMap fun (x, g) =>
     let symbol : Option Symbol := match g with
       | .const s => some ⟨x, [], s⟩
@@ -76,6 +79,6 @@ def showModel (b : Builder) (m : Model) : String :=
     symbol.bind fun f =>
       let table : Option Table := m.tables[f]? <|> f.result.default.map fun v => { default := v }
       table.map (showTable names x f.params f.result)
-  "\n".intercalate (["("] ++ lines ++ [")"])
+  "\n".intercalate (["("] ++ sizes ++ lines ++ [")"])
 
 end Eremos.Printer

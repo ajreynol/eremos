@@ -7,6 +7,7 @@ import Eremos.Cover.Graph
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
 import Eremos.Cover.Model
+import Eremos.Cover.Project
 import Eremos.Cover.Search
 import Eremos.Cover.Simplex
 import Eremos.Dom

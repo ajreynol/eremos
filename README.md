@@ -46,9 +46,9 @@ constructors, selectors and testers, the operators on bit-vectors, integer arith
 including multiplication, `div` and `mod`, `let`, `define-fun`, and incremental commands
 such as `push` and `check-sat-assuming`.
 
-A problem with quantifiers gets the answer `unsat` or `unknown`, but not `sat` yet, unless the
-assertions do not use them. `get-model` prints functions as tables, and values of a declared
-sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
+With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
+finitely many rows, and one value for everything else. `get-model` prints functions as such
+tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
 
 **Next:** reals and arrays. **Strings, sequences and regular expressions are out of scope
 to start.**

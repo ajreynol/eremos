@@ -633,7 +633,7 @@ def engine : Engine where
     if !handles p then .unknown "there are declared functions or sorts, or datatypes"
     else if p.nodes.any (·.op matches .const _ .int) then
       match find p limits.steps with
-      | some m => .sat m
+      | some m => .candidate m
       | none => .unknown "step limit reached"
     else .unknown "there are no integers"
 

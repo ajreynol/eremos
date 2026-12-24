@@ -7,9 +7,9 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# The first three are imported by Logos's model semantics, and the last by
-# Eremos's proofs about intervals. The rest are imported by Logos's lemmas about
-# real arithmetic (Cpc/Proofs/RealBridge.lean).
+# The module about cardinality is imported by Eremos's proof that a model exists, and
+# the last one by its proofs about intervals. The others are imported by Logos's model
+# semantics and by its lemmas about real arithmetic (Cpc/Proofs/RealBridge.lean).
 modules=(
   Mathlib.Algebra.Order.Archimedean.Real.Basic
   Mathlib.Analysis.Real.Cardinality

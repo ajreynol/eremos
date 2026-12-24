@@ -102,7 +102,8 @@ description. So "no computable value works" does not mean `unsat`, and
 [the bridge](../verification/EremosProofs/Bridge.lean) uses such models for `sat`
 only. A [model](../Eremos/Model.lean) has a table for each symbol: finitely many arguments with
 their values, and one value for all others. Division by `0` and selectors of another
-constructor have tables too, under the names that Logos has for them.
+constructor have tables too, under the names that Logos has for them. A declared sort has as many
+values as the model says, or one for each real number.
 
 The [maintenance guide](maintenance.md#rules) has the rules that protect this
 contract.
@@ -115,14 +116,16 @@ Each takes a problem and answers it or gives up:
 ```lean
 structure Engine where
   name : String
-  run : Problem → Limits → Result
+  run : Problem → Limits → Claim
 
-def Engine.Sound (e : Engine) : Prop :=
-  ∀ p limits, p.wellFormed → e.run p limits = .unsat → ∀ M, model_wf M → ¬ p.True M
+structure Engine.Sound (e : Engine) : Prop where
+  unsat : ∀ p limits, p.wellFormed → e.run p limits = .unsat → ∀ M, model_wf M → ¬ p.True M
+  sat : ∀ p limits m, p.wellFormed → e.run p limits = .sat m → ∃ M, model_wf M ∧ p.True M
 ```
 
-- **An engine owes a proof of its `unsat` answers only.** The solver evaluates the
-  problem under any model an engine returns, and does not believe one that fails.
+- **An engine can suggest a model without a proof.** The solver evaluates the problem in
+  it, and does not believe one that fails. Only quantifiers cannot be evaluated, so an
+  engine that says that they hold owes a proof.
 - **How an engine meets `Sound` is up to it.** It can prove its algorithm, or
   search without proof and check the evidence that the search returns.
 - **Adding an engine needs no change to a shared calculus**, which is the main
@@ -148,8 +151,8 @@ Datatypes did. These choices keep room for the next ones:
 - **A sort describes itself completely**, as in Logos. [The sort of a datatype](../Eremos/Sort.lean)
   contains its declaration and a proof that Logos accepts it, and no table has to be passed
   around.
-- **Evaluation can decline.** Nothing computes the value of a quantifier yet, so a model does not
-  count if an assertion needs one.
+- **Evaluation can decline.** Nothing computes the value of a quantifier, so a model that is only
+  suggested does not count if an assertion needs one.
 - **Engines treat what they do not know as opaque.** A term of a new sort has the
   domain `any`, and an operator without a rule implies nothing. Both are sound, so an
   engine keeps working while support for a theory grows.
@@ -571,7 +574,6 @@ default options. No refutation was rejected.
    nothing is carried. A carry at a position would say more.
 3. **A build that checks its own cells.** The two checks above are not part of the repository yet.
 4. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
-5. **Models of quantifiers,** which `sat` needs.
 
 ### Models with functions, declared sorts and datatypes
 
@@ -606,6 +608,73 @@ Of random files, each in 3 seconds:
 | QF_UFDTNIA | 24 | 7 | 2 | 2 | 1 |
 | QF_UFBVDT | 16 | 2 | 0 | 2 | 1 |
 | All | 468 | 168 | 123 | 139 | 111 |
+
+### Models of quantifiers
+
+A cell in which no pattern matches anything new can have a model, but nobody has looked at what the
+quantifiers say of other values. **One search answers both questions that this raises:** is the
+model right, and if not, which instance is missing?
+
+- **The search is about one model.** It says that some quantifier is false, and has new
+  [axioms](../Eremos/Cover/Axioms.lean), which only hold in models that agree with this one: the
+  value of a term without variables, the row or the default of a table for an application, and that
+  a term of a finite sort is one of its values.
+- **If it finds values,** they give an instance that rules out the model. There can be infinitely
+  many models like it, so the [terms](../Eremos/Cover/Project.lean) for the instance say where the
+  values come from. For an argument of a function, that is an argument that the function already
+  has. For an integer, it is a bound that the counterexample has for it, as in Cooper's
+  quantifier elimination, but only for the case that this counterexample is in.
+- **If it is refuted,** the refutation is a proof that the quantifiers hold in the model. The
+  [checker](../Eremos/Cover/Check.lean) for `unsat` also checks this, with one proof for both.
+- **A quantifier inside another** is no special case: a search for a counterexample can have a cell
+  in which a quantifier has to hold, and then starts one of its own.
+
+Other solvers check such a model by evaluating it or with a solver that they trust. Here the
+answer `sat` has the same kind of evidence as `unsat`.
+
+What these files showed:
+
+- **Values of new elements never end.** If a table's default makes a quantifier false, then all new
+  elements do, and each gives another instance and another model. So a variable gets a term that the
+  function already has as an argument, if that makes the body false too.
+- **A value that does not matter still matters elsewhere.** An instance for a new term made the sort
+  larger, and the models grew without end. An old term does the same without that.
+- **Models alone are not fair.** After every 48 of them, the search looks at a few instances for all
+  terms. Every 16 models with 100 instances, it lost 3 of the 417 files that it solved in a sample
+  for tuning.
+- **A counterexample must not have terms that it made up.** They have no value in the model, and the
+  default `0` for them hid some.
+
+Of random files that have not guided the work, each in 3 seconds:
+
+| | Files | cvc5 `sat` | Eremos `sat` | cvc5 `unsat` | Eremos `unsat` |
+| --- | --- | --- | --- | --- | --- |
+| UF | 60 | 0 | 0 | 28 | 30 |
+| UFLIA | 60 | 0 | 0 | 48 | 45 |
+| UFIDL | 21 | 0 | 0 | 18 | 17 |
+| UFNIA | 60 | 6 | 5 | 14 | 11 |
+| UFDT | 60 | 0 | 1 | 24 | 24 |
+| UFDTLIA | 60 | 0 | 0 | 42 | 44 |
+| UFDTNIA | 60 | 0 | 0 | 30 | 52 |
+| UFBV | 39 | 2 | 2 | 14 | 23 |
+| UFBVLIA | 51 | 0 | 0 | 0 | 0 |
+| BV | 60 | 3 | 4 | 50 | 50 |
+| LIA | 60 | 19 | 19 | 30 | 25 |
+| NIA | 55 | 11 | 9 | 38 | 20 |
+| All | 646 | 41 | 40 | 336 | 341 |
+
+There are no disagreements. Without this, Eremos refutes 310 of these files, and has no `sat`.
+
+**Still to do:**
+
+1. **Tables that say more.** In a model of `∀ x, f x ≥ x`, a function has infinitely many values. A
+   table could give an integer the value of the row below it, or a sum.
+2. **Facts about remainders.** `(x + y) mod 3 = x mod 3` holds if `y = 6`, but the search looks at
+   one `x` after the other. This takes cuts that know the remainder, or a normal form modulo `3`.
+3. **Division by `0` in a model.** Its table has no axioms yet, and neither have the selectors of
+   other constructors.
+4. **Searches that build on the last one.** Each search for a counterexample starts again from a
+   new graph, although the model has hardly changed.
 
 ## Measuring success
 

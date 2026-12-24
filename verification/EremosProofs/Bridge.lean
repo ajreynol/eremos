@@ -7,8 +7,9 @@ import EremosProofs.Semantics
 
 * `unsat_of_den`: a problem is unsatisfiable if no model of Logos makes all of its
   assertions true. Engines prove this.
-* `sat_of_holds`: a problem is satisfiable if its assertions evaluate to `true` in a
+* `exists_true_of_holds`: some model makes the assertions true if they evaluate to `true` in a
   model that Eremos found. This is proven here for every engine.
+* `sat_of_true`: then the problem is satisfiable.
 -/
 
 namespace Eremos
@@ -92,11 +93,11 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
   unfold Op.eval at h
   split at h
   · cases hts
-    simpa [Op.toSmt, __smtx_model_eval, Symbol.den, functionType] using hm _ _ _ rfl h
+    simpa [Op.toSmt, __smtx_model_eval, Symbol.den, functionType] using hm.values _ _ _ rfl h
   · split at h
     · next hlen =>
       rw [Op.toSmt, eval_foldl_apply (by simp) (by simp), hmap]
-      simpa [__smtx_model_eval, Symbol.den] using hm _ _ _ hlen h
+      simpa [__smtx_model_eval, Symbol.den] using hm.values _ _ _ hlen h
     · simp at h
   · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt]
   · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt]
@@ -152,7 +153,7 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
   · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
     split at h
     · next hk =>
-      have := hm _ _ _ rfl h
+      have := hm.values _ _ _ rfl h
       simpa [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, Symbol.den, Symbol.quotient, native_div_by_zero_id, functionType,
         Srt.toSmt] using this
@@ -163,7 +164,7 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
   · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
     split at h
     · next hk =>
-      have := hm _ _ _ rfl h
+      have := hm.values _ _ _ rfl h
       simpa [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, Symbol.den, Symbol.remainder, native_mod_by_zero_id, functionType,
         Srt.toSmt] using this
@@ -255,7 +256,7 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
           · simp at h
         · next hc =>
           obtain ⟨s, hs, h⟩ := Option.bind_eq_some_iff.1 h
-          have := hm _ _ _ rfl h
+          have := hm.values _ _ _ rfl h
           rw [ite_eq_right hc, e.typeof_selector hss, hs]
           rw [Symbol.den, Symbol.select_name] at this
           simp only [List.map_cons, List.map_nil, List.foldl_cons, List.foldl_nil, Val.toSmt] at this
@@ -284,13 +285,18 @@ theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m)
     refine Op.eval_sound hm hv (List.forall₂_map_left_iff.2 ?_)
     exact hargs.imp fun a u h => ih a h.1 u h.2
 
-/-- A problem is satisfiable in Logos if its assertions evaluate to `true`. -/
-theorem sat_of_holds {p : Problem} (hp : p.wellFormed = true) {m : Model} (h : p.holds m = true) :
-    smt_satisfiability p.toSmt true := by
+/-- If the assertions evaluate to `true`, then some model of Logos makes them true. -/
+theorem exists_true_of_holds {p : Problem} {m : Model} (h : p.holds m = true) :
+    ∃ M, model_wf M ∧ p.True M := by
   obtain ⟨hm, h⟩ := p.holds_iff.1 h
   obtain ⟨M, hM, hm⟩ := exists_agree hm
+  exact ⟨M, hM, fun a ha => den_of_valueOf hm a _ (h a ha)⟩
+
+/-- A problem is satisfiable in Logos if some model makes its assertions true. -/
+theorem sat_of_true {p : Problem} (hp : p.wellFormed = true) (h : ∃ M, model_wf M ∧ p.True M) :
+    smt_satisfiability p.toSmt true := by
+  obtain ⟨M, hM, h⟩ := h
   obtain ⟨b, hb, hiff⟩ := eval_toSmt hp hM
-  refine .intro_true _ ⟨M, hM, ?_⟩
-  rw [hb, hiff.2 fun a ha => den_of_valueOf hm a _ (h a ha)]
+  exact .intro_true _ ⟨M, hM, by rw [hb, hiff.2 h]⟩
 
 end Eremos

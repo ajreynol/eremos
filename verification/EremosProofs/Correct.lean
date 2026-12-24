@@ -16,13 +16,15 @@ namespace Eremos
 
 open Smtm
 
-/-- When the engine answers `unsat`, no model of Logos makes the assertions true.
-
-This is about Logos's models and not about `Model`, which can only describe values
-that a program can compute with. -/
-def Engine.Sound (e : Engine) : Prop :=
-  ∀ (p : Problem) (limits : Limits), p.wellFormed = true → e.run p limits = .unsat →
+/-- What an engine owes. These are about Logos's models and not about `Model`, which can only
+describe values that a program can compute with. -/
+structure Engine.Sound (e : Engine) : Prop where
+  /-- When the engine answers `unsat`, no model of Logos makes the assertions true. -/
+  unsat : ∀ (p : Problem) (limits : Limits), p.wellFormed = true → e.run p limits = .unsat →
     ∀ M, model_wf M → ¬ p.True M
+  /-- When it answers `sat`, some model of Logos does. -/
+  sat : ∀ (p : Problem) (limits : Limits) (m : Model), p.wellFormed = true →
+    e.run p limits = .sat m → ∃ M, model_wf M ∧ p.True M
 
 /-- The nodes that the search adds can be any at all: what follows from them is checked. -/
 theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
@@ -36,25 +38,53 @@ theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Boo
     · split at h
       · next hc =>
         rw [Bool.and_eq_true] at hc
-        exact fun htrue => check_sound hc.1 hM hc.2 (true_extend hp _ htrue)
+        exact fun htrue => check_sound hc.1 hM (by simp) hc.2 (true_extend hp _ htrue)
       · simp at h
-    · next hs => exact absurd h hs
+    · simp at h
+    · split at h <;> simp at h
+    · simp at h
+    · simp at h
 
-theorem Cover.engine_sound : Cover.engine.Sound := by
-  intro p limits hp h
-  unfold Cover.engine at h
+theorem Cover.attempt_sat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
+    {m : Model} (h : attempt p rich limit = .sat m) : ∃ M, model_wf M ∧ p.True M := by
+  unfold attempt at h
   dsimp only at h
   split at h
-  · exact attempt_unsat hp h
-  · split at h <;> exact attempt_unsat hp h
+  · simp at h
+  · split at h
+    · split at h <;> simp at h
+    · simp at h
+    · split at h
+      · next hc => exact Certificate.check_sound hp hc
+      · simp at h
+    · simp at h
+    · simp at h
 
-/-- This engine never answers `unsat`. -/
+theorem Cover.engine_sound : Cover.engine.Sound where
+  unsat p limits hp h := by
+    unfold Cover.engine at h
+    dsimp only at h
+    split at h
+    · exact attempt_unsat hp h
+    · split at h <;> exact attempt_unsat hp h
+  sat p limits m hp h := by
+    unfold Cover.engine at h
+    dsimp only at h
+    split at h
+    · exact attempt_sat hp h
+    · split at h <;> exact attempt_sat hp h
+
+/-- This engine only suggests models. -/
 theorem Repair.engine_sound : Repair.engine.Sound := by
-  intro p limits _ h
-  unfold Repair.engine at h
-  dsimp only at h
-  repeat' split at h
-  all_goals simp at h
+  have never : ∀ p limits, Repair.engine.run p limits ≠ .unsat ∧
+      ∀ m, Repair.engine.run p limits ≠ .sat m := by
+    intro p limits
+    unfold Repair.engine
+    dsimp only
+    repeat' split
+    all_goals simp
+  exact ⟨fun p limits _ h => absurd h (never p limits).1,
+    fun p limits m _ h => absurd h ((never p limits).2 m)⟩
 
 /-- Every engine is sound. This is where a new engine's proof goes. -/
 theorem engines_sound : ∀ e ∈ engines, e.Sound := by
@@ -70,24 +100,28 @@ theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limi
     simp only [List.mem_cons, forall_eq_or_imp] at hes
     unfold runEngines at h
     split at h
-    · next he => exact hes.1 p limits hp he
+    · next he => exact hes.1.unsat p limits hp he
+    · simp at h
     · split at h
       · simp at h
       · exact ih hes.2 h
     · exact ih hes.2 h
 
-theorem runEngines_sat {p : Problem} {limits : Limits} {es : List Engine} {reasons : List String}
-    {m : Model} (h : runEngines p limits es reasons = .sat m) : p.holds m = true := by
+theorem runEngines_sat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
+    {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons : List String} {m : Model}
+    (h : runEngines p limits es reasons = .sat m) : ∃ M, model_wf M ∧ p.True M := by
   induction es generalizing reasons with
   | nil => simp [runEngines] at h
   | cons e es ih =>
+    simp only [List.mem_cons, forall_eq_or_imp] at hes
     unfold runEngines at h
     split at h
     · simp at h
+    · next m' he => exact hes.1.sat p limits m' hp he
     · split at h
-      · next hm => simp only [Result.sat.injEq] at h; exact h ▸ hm
-      · exact ih h
-    · exact ih h
+      · next hm => exact exists_true_of_holds hm
+      · exact ih hes.2 h
+    · exact ih hes.2 h
 
 theorem runRounds_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
     {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {round more : Nat}
@@ -105,20 +139,27 @@ theorem runRounds_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limit
       · exact ih (fun e he => hes e (List.mem_filter.1 he).1) h
     · refine runEngines_unsat hp (fun e he => ?_) h
       obtain ⟨e, hmem, rfl⟩ := List.mem_map.1 he
-      exact fun p limits hp h => hes e hmem p _ hp h
+      exact ⟨fun p limits hp h => (hes e hmem).unsat p _ hp h,
+        fun p limits m hp h => (hes e hmem).sat p _ m hp h⟩
 
-theorem runRounds_sat {p : Problem} {limits : Limits} {es : List Engine} {round more : Nat}
-    {m : Model} (h : runRounds p limits es round more = .sat m) : p.holds m = true := by
+theorem runRounds_sat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
+    {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {round more : Nat} {m : Model}
+    (h : runRounds p limits es round more = .sat m) : ∃ M, model_wf M ∧ p.True M := by
   induction more generalizing es round with
-  | zero => exact runEngines_sat h
+  | zero => exact runEngines_sat hp hes h
   | succ more ih =>
     unfold runRounds at h
     split at h
     · split at h
       · simp at h
-      · exact runEngines_sat h
-      · exact ih h
-    · exact runEngines_sat h
+      · next e he =>
+        refine runEngines_sat hp (fun e' he' => hes e' ?_) h
+        exact (List.mem_filter.1 (he ▸ he')).1
+      · exact ih (fun e he => hes e (List.mem_filter.1 he).1) h
+    · refine runEngines_sat hp (fun e he => ?_) h
+      obtain ⟨e, hmem, rfl⟩ := List.mem_map.1 he
+      exact ⟨fun p limits hp h => (hes e hmem).unsat p _ hp h,
+        fun p limits m hp h => (hes e hmem).sat p _ m hp h⟩
 
 /-- If the solver answers `unsat`, the problem is unsatisfiable. -/
 theorem solve_unsat {p : Problem} {limits : Limits} (h : solve p limits = .unsat) :
@@ -137,7 +178,9 @@ theorem solve_sat {p : Problem} {limits : Limits} {m : Model} (h : solve p limit
   unfold solve at h
   dsimp only at h
   split at h
-  · next hp => split at h <;> exact sat_of_holds hp (runRounds_sat h)
+  · next hp =>
+    split at h <;> exact sat_of_true hp
+      (runRounds_sat hp (fun e he => engines_sound e (List.mem_filter.1 he).1) h)
   · simp at h
 
 end Eremos

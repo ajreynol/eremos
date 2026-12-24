@@ -2,7 +2,7 @@ import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
-import Eremos.Cover.Model
+import Eremos.Cover.Project
 import Eremos.Engine
 
 /-!
@@ -17,11 +17,16 @@ When a cell cannot be refuted, the search can ask for more terms (`Request`): in
 quantifiers, or an equation to split on. It then goes on in a graph that has them, and
 keeps what it has learned.
 
+When there is nothing more to ask for, the terms have values, and it is left to find out whether
+the quantifiers hold in that model. This is a search of the same kind, for values for which one of
+them is false (`counterexamples`). They give the next instance. If there are none, the refutation
+says that the model is right.
+
 **The search knows no theory.** It explains a deduction by repeating the rule with
 fewer facts, and keeping those without which it no longer follows. So a new operator
 needs a rule, and nothing here.
 
-Nothing in this file is proven. Its steps are checked, and so is its model.
+Nothing in this file is proven. Its steps are checked, and so are its models.
 -/
 
 namespace Eremos.Cover
@@ -87,6 +92,9 @@ inductive Request where
   | instance (m : Match)
   /-- Instances that show that a quantifier is false. -/
   | refute (q : Nat)
+  /-- The instance for a counterexample, which gives the variables `vars` of `q` values. It has terms
+  with exactly these if `exact`, and otherwise the terms that are chosen for some. -/
+  | counter (c : Counter) (q : Nat) (vars : List Nat) (exact : Bool) (chosen : Std.HashMap Nat Nat)
   /-- An equation to split on. -/
   | equation (a b : Nat)
   /-- What the constructor with index `c` builds from the fields of `x`. -/
@@ -126,8 +134,10 @@ def Batch.append (b c : Batch) : Batch := { b with
   terms := b.terms ++ c.terms, bounds := b.bounds ++ c.bounds }
 
 inductive Outcome where
-  | done (r : Result)
+  | done (r : Claim)
   | grow (requests : List Request)
+  /-- Nothing is left to do but to find out whether the quantifiers hold in this model. -/
+  | examine (b : Build)
 deriving Inhabited
 
 structure Search where
@@ -186,6 +196,10 @@ structure Search where
   generation : Nat := 1
   /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
   compared : Nat := 0
+  /-- Whether a model was examined in this graph, without a result. -/
+  examined : Bool := false
+  /-- How many models were examined. -/
+  models : Nat := 0
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -735,6 +749,10 @@ partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
     else if value a == some !b then .inr c
     else if value c == some !b || s.heap.score.get! c ≤ s.heap.score.get! a then .inr a
     else .inr c
+  -- A term of a finite sort has one of the values.
+  if let some equations := ctx.graph.choices[i]? then
+    if !equations.any (value · == some true) then
+      if let some e := equations.find? (value · == none) then return some (e, true)
   let next : List Nat ⊕ Nat × Bool := match n.op, n.args, now with
     | .and, [a, c], some false => (either a c false).map id (·, false)
     | .or, [a, c], some true => (either a c true).map id (·, true)
@@ -744,6 +762,7 @@ partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
     | .forall .., _, some v =>
       .inl ((ctx.graph.instances.getD i #[]).toList.filterMap fun m =>
         if m.witness != v then some m.result else none)
+    | .apply .., args, _ => .inl (args ++ ctx.graph.tests.getD i [])
     | .witness .., _, _ => .inl []
     | _, args, _ => .inl args
   match next with
@@ -841,6 +860,7 @@ def sketch (ctx : Context) (s : Search) : Sketch where
     match ctx.sorts[t]! with
     | some (.word w) => (wordFrom w d start).toNat
     | _ => closest start d.itv
+  matters := if ctx.justify then (s.relevant[·]!) else fun _ => true
 
 /-- The most pivots for one cell. -/
 def maxPivots : Nat := 2000
@@ -1481,6 +1501,13 @@ partial def luby (i : Nat) : Nat :=
 /-- The most instances to add in one round. -/
 def maxInstances : Nat := 100
 
+/-- After this many models, look at instances for the terms that there are once more. Models alone
+may never come to an end. -/
+def maxModels : Nat := 48
+
+/-- The most instances to add then. -/
+def maxPassed : Nat := 10
+
 /-- Without patterns, almost every choice of terms says something new. It is enough to find this
 many. -/
 def maxFound : Nat := 1000
@@ -1565,7 +1592,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       for suggest in if ctx.linear then [true] else [true, false] do
         let m := candidate ctx.problem a s suggest
         modify fun s => { s with work := s.work + ctx.problem.nodes.size }
-        if ctx.problem.holds m then return .done (.sat m)
+        if ctx.problem.holds m then return .done (.candidate m)
     if ctx.rich then
       let (split, bits) := positions ctx s
       if let some (t, d) := split then
@@ -1603,9 +1630,8 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if ctx.justify then
         let mut (instances, waiting) ← findInstances .relevant
         -- Look further when there is nothing more to find.
-        for scope in [Scope.ground, .sorts] do
-          if requests.isEmpty && instances.isEmpty && !waiting then
-            (instances, waiting) ← findInstances scope
+        if requests.isEmpty && instances.isEmpty && !waiting then
+          (instances, waiting) ← findInstances .ground
         requests := requests ++ instances
         if requests.isEmpty && waiting then
           modify fun s => { s with generation := s.generation + 1 }
@@ -1613,17 +1639,31 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
           backtrack 0
           return ← loop limit restarts nextRestart
       unless requests.isEmpty do return .grow requests
-      if !ctx.justify then
+      let passed := ctx.justify && !s.examined && s.models % maxModels == maxModels - 1
+      if !s.examined && !passed then
         let b := (sketch ctx s).build
         modify fun s => { s with work := s.work + ctx.graph.nodes.size }
-        if ctx.problem.asserts.all fun a => b.values[a]! == some (.bool true) then
-          return .done (.sat b.model)
+        let holds := ctx.problem.asserts.all fun a => b.values[a]! == some (.bool true)
+        -- The assertions do not say what the instances of a quantifier are.
+        if ctx.justify then
+          if holds && b.wrong.isEmpty then return .examine b
+        else if holds then return .done (.candidate (b.model ctx.graph))
         if let some split := repair ctx s b then
           match split with
           | .inl (t, d) =>
             guess t d
             return ← loop limit restarts nextRestart
           | .inr request => return .grow [request]
+      if ctx.justify then
+        modify fun s => { s with models := s.models + 1 }
+        let (instances, waiting) ← findInstances .sorts
+        let instances := if passed then instances.take maxPassed else instances
+        unless instances.isEmpty do return .grow instances
+        if waiting then
+          modify fun s => { s with generation := s.generation + 1 }
+          backtrack 0
+          return ← loop limit restarts nextRestart
+        if passed then return ← loop limit restarts nextRestart
     else
       if ctx.linear then
         if let some (t, x) := fractional a s then
@@ -1698,13 +1738,13 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
     root := if start == 0 then (initial problem).doms else s.root ++ fresh
     last := grow s.last 0, watches := grow s.watches #[], waiting := grow s.waiting false
     changes := grow s.changes 0, phase := grow s.phase false
-    relevant := grow s.relevant false, followed := false
+    relevant := grow s.relevant false, followed := false, examined := s.examined && start == n
     byHead := grow s.byHead #[]
     heap := splits.foldr (fun t h => h.insert t) (heap.extend (n - start))
     added := s.added ++ added }
-  -- The rules for open nodes say nothing.
+  -- The rules for open nodes say nothing, nor do those for nodes with values.
   for i in [start:n] do
-    if g.isOpen i then s := { s with waiting := s.waiting.set! i true }
+    if g.isOpen i || (g.value i).isSome then s := { s with waiting := s.waiting.set! i true }
   let covers := Array.range' s.covers.size new.size
   for (c, a) in new do s := s.addAxiom c a
   -- The classes start when there is a function.
@@ -1758,6 +1798,11 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let i ← Graph.instantiate m.quantifier terms
       let c ← add i false
       covers := covers.push (c, .instance i)
+    | .counter c q vars exact chosen =>
+      modify ({ · with current := c.graph.generation[q]! + 1 })
+      if let some terms ← c.terms vars exact chosen then
+        let i ← Graph.instantiate q terms
+        covers := covers.push (← add i false, .instance i)
     | .refute q =>
       let generation := (← get).generation[q]!
       modify ({ · with current := generation })
@@ -1828,11 +1873,42 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
         Graph.agree n m e
   return covers
 
+/-- How a search ends. -/
+inductive Verdict where
+  | refuted
+  /-- These values of the terms meet all that the search is about. -/
+  | found (b : Build)
+  /-- The assertions hold in this model. The certificate is there if it takes one. -/
+  | model (m : Model) (c : Option Certificate)
+  | unknown (reason : String)
+deriving Inhabited
+
+/-- Add the node that says that some of these nodes are false. -/
+def deny : List Nat → GraphM Nat
+  | [] => Graph.add ⟨.bool false, []⟩
+  | a :: rest => do
+    let r ← deny rest
+    Graph.add ⟨.or, [← Graph.add ⟨.not, [a]⟩, r]⟩
+
+/-- The terms that show that a quantifier is false, for its variables, if there are any. -/
+partial def witnessesOf (g : Graph) (q : Nat) : List Nat :=
+  match (g.instances.getD q #[]).find? (·.witness) with
+  | some made => made.terms ++ witnessesOf g made.result
+  | none => []
+
+/-- The most quantifiers to find counterexamples for at one time. -/
+def maxCounters : Nat := 10
+
+/-- How deep searches for counterexamples may be nested. -/
+def maxDepth : Nat := 4
+
+mutual
+
 /-- Search in larger and larger graphs. The nodes from `start` on and the covers `new` have
 not been looked at. If terms may be added, there are also some for axioms. -/
 partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
-    (new : Array (Cover × Axiom)) (ctx : Context) (s : Search) (rich : Bool) :
-    Result × Graph × Array Step :=
+    (new : Array (Cover × Axiom)) (ctx : Context) (s : Search) (rich : Bool) (depth : Nat := 0) :
+    Verdict × Graph × Search :=
   let g := if rich then ((Graph.addTerms start).run g).2 else g
   let g := (Array.range' start (g.nodes.size - start)).foldl (init := g) fun g i =>
     if g.nodes[i]!.op matches .forall .. && !g.isOpen i then
@@ -1844,6 +1920,7 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
   let axioms := g.axioms { p with nodes := g.nodes } start
   let g := { g with pending := #[] }
   let comparisons := axioms.filterMap fun
+    | (_, .default ..) => none
     | ([(i, _), (j, _), (k, _)], _) => some (i, j, k)
     | _ => none
   let added := new.filterMap fun
@@ -1856,9 +1933,8 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
     let outcome ← loop limit 1 (conflicts + 100)
     if (← get).bounds.cuts.size > maxKeptCuts then backtrack 0
     return outcome
-  match (run.run ctx).run s with
-  | (.done r, s) => (r, g, s.steps)
-  | (.grow requests, s) =>
+  let next (requests : List Request) (g : Graph) (ctx : Context) (s : Search) :
+      Verdict × Graph × Search :=
     -- Forget the graph in the context, so that it is updated in place.
     let ctx := { ctx with
       graph := {}, problem := { p with nodes := #[] }, sorts := #[], linears := #[], users := #[]
@@ -1866,21 +1942,121 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
       structural := #[], divisions := #[], words := #[], numbers := #[] }
     let start := g.nodes.size
     let (new, g) := (addRequests requests).run g
-    rounds p limit g start new ctx { s with work := s.work + g.nodes.size } rich
+    rounds p limit g start new ctx { s with work := s.work + g.nodes.size } rich depth
+  match (run.run ctx).run s with
+  | (.done .unsat, s) => (.refuted, g, s)
+  | (.done (.sat m), s) | (.done (.candidate m), s) => (.model m none, g, s)
+  | (.done (.unknown r), s) => (.unknown r, g, s)
+  | (.grow requests, s) => next requests g ctx s
+  | (.examine b, s) =>
+    let m := g.model.getD (b.model g true)
+    let (answer, work) := counterexamples (limit - s.work) g s m b depth
+    let s := { s with work := s.work + work, models := s.models + 1 }
+    match answer with
+    | some [] =>
+      if g.model.isSome then (.found b, g, s)
+      else
+        let (c, work) := certify p (limit - s.work) g s m b
+        let s := { s with work := s.work + work }
+        match c with
+        | some c => (.model m c, g, s)
+        | none => next [] g ctx { s with examined := true }
+    | some requests => next requests g ctx s
+    | none => next [] g ctx { s with examined := true }
+
+/-- Look for values for which a quantifier that is true in the cell is false in the model, and
+return instances that rule out the model. There are none if all quantifiers hold, and `none` means
+that this did not find out. Also returns the work that was done. -/
+partial def counterexamples (limit : Nat) (g : Graph) (s : Search) (m : Model) (b : Build)
+    (depth : Nat) : Option (List Request) × Nat := Id.run do
+  let mut active := (s.marks.map (·.2)).toList.filter fun q =>
+    g.nodes[q]!.op matches .forall .. && s.doms[q]!.itv.isTrue
+  if active.isEmpty then return (some [], 0)
+  if depth ≥ maxDepth then return (none, 0)
+  let given := g.given m b.values
+  let mut requests := []
+  let mut work := 0
+  for _ in [0:maxCounters] do
+    let (root, h) := (deny active).run given
+    let p : Problem := { asserts := #[root] }
+    work := work + h.nodes.size
+    let ctx : Context := { problem := p, added := h.nodes.size, rich := true }
+    let (verdict, h, t) := rounds p (limit - work) h 0 #[] ctx {} true (depth + 1)
+    work := work + t.work
+    match verdict with
+    | .refuted => return (some requests, work)
+    | .found b' =>
+      let c : Counter := {
+        graph := h, doms := t.doms, marks := t.marks.map (·.2), values := b'.values
+        size := g.nodes.size }
+      let failed := active.filter fun q => t.relevant[q]! && t.doms[q]!.itv.isFalse
+      if failed.isEmpty then return (none, work)
+      for q in failed do
+        let vars := witnessesOf h q
+        let chosen := c.improve q (vars.map fun v => (v, b'.values[v]!)) (s.marks.map (·.2)).toList
+        -- Those terms that say most, if the instance is false in the model.
+        let choose (exact : Bool) : Option Request := do
+          let (terms, g') := (c.terms vars exact chosen).run given
+          let terms ← terms
+          let (i, g') := (Graph.instantiate q terms).run g'
+          if g'.value i.result == some (.bool true) then none else some (.counter c q vars exact chosen)
+        let some r := choose false <|> choose true | return (none, work)
+        requests := r :: requests
+      active := active.filter (!failed.contains ·)
+      if active.isEmpty then return (some requests, work)
+    | _ => return (if requests.isEmpty then none else some requests, work)
+  return (some requests, work)
+
+/-- Show that the assertions hold in a model, given that no counterexample was found. -/
+partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Model) (b : Build) :
+    Option Certificate × Nat := Id.run do
+  let start : Graph := { p.nodes.foldl Graph.push { model := some m } with
+    patterns := p.patterns.foldr (init := {}) fun (q, ts) m => m.insert q (ts :: m.getD q []) }
+  let open_ := p.asserts.toList.filter fun a => start.value a != some (.bool true)
+  let (root, start) := (deny open_).run start
+  -- The values that show that a quantifier is false.
+  let mut requests : List Request := []
+  let mut h := start
+  for (_, q) in s.marks do
+    if q < p.nodes.size && g.nodes[q]!.op matches .forall .. && s.doms[q]!.itv.isFalse then
+      let vars := witnessesOf g q
+      let (terms, h') := (vars.mapM fun v => match b.values[v]! with
+        | some v => Graph.nodeOf v
+        | none => pure none).run h
+      h := h'
+      if let some terms := terms.mapM id then
+        if terms.length == (h.variables q).1.length then
+          requests := .instance {
+            quantifier := q, terms := terms.map some, generation := 0, refutes := false } :: requests
+  let q : Problem := { asserts := #[root] }
+  let (new, all) := (addRequests requests).run h
+  let ctx : Context := { problem := q, added := all.nodes.size, rich := true }
+  let (verdict, last, t) := rounds q limit all 0 new ctx {} true 1
+  let c : Certificate := {
+    nodes := last.nodes.extract p.nodes.size, index := last.index, open_, root, steps := t.steps }
+  match verdict with
+  | .refuted => return (if c.check p m then some c else none, t.work)
+  | _ => return (none, t.work)
+
+end
 
 /-- Search for a model or a refutation, and check a refutation. With `rich`, terms may be
 added. -/
-def attempt (p : Problem) (rich : Bool) (limit : Nat) : Result :=
+def attempt (p : Problem) (rich : Bool) (limit : Nat) : Claim :=
   if (initial p).empty then .unknown "an assertion that is not Boolean"
   else
     let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich }
-    let (result, g, steps) := rounds p limit (Graph.ofProblem p) 0 #[] ctx {} rich
-    match result with
-    | .unsat =>
+    let (verdict, g, s) := rounds p limit (Graph.ofProblem p) 0 #[] ctx {} rich
+    match verdict with
+    | .refuted =>
       let q := p.extend (g.nodes.extract p.nodes.size)
-      if q.wellFormed && check q g.index steps then .unsat
+      if q.wellFormed && check q g.index s.steps then .unsat
       else .unknown "the refutation was rejected"
-    | result => result
+    | .model m none => .candidate m
+    | .model m (some c) =>
+      if c.check p m then .sat m else .unknown "the certificate was rejected"
+    | .found _ => .unknown "a model that was not examined"
+    | .unknown r => .unknown r
 
 /-- The limit for the first attempt, for each node. -/
 def firstLimit : Nat := 30

@@ -202,6 +202,9 @@ def dividing (rest : String) (lines : List String) : Bool :=
   (assert ((_ is cons) x)) (assert (= (head (tail x)) 1)) (assert ((_ is cons) (tail x)))
   (assert ((_ is nil) (tail (tail x)))) (check-sat) (get-model)"
   ["sat", "(\n  (define-fun x () L (cons 0 (cons 1 nil)))\n)"]
+-- A variable can have the name of a constructor, but a tester means the constructor.
+#guard outputs "(declare-datatype D ((a) (b))) (assert (let ((b a)) ((_ is b) b))) (check-sat)"
+  ["unsat"]
 -- What a selector gives for a value of another constructor depends only on that value.
 #guard outputs (structural "(assert (= (label a) 1)) (assert (= (label b) 2))
   (assert (not ((_ is node) a)))") ["sat"]
@@ -246,7 +249,56 @@ def nested (x : String) : String := (List.range 20).foldl (fun t _ => s!"(f {t})
   (check-sat)" ["unsat"]
 -- Every sort has an element, but this says no more than that.
 #guard outputs "(declare-sort U 0) (assert (forall ((x U)) false)) (check-sat)" ["unsat"]
-#guard outputs "(declare-sort U 0) (assert (forall ((x U)) (= x x))) (check-sat)" ["unknown"]
+#guard outputs "(declare-sort U 0) (assert (forall ((x U)) (= x x))) (check-sat)" ["sat"]
+
+-- The value of `x` does not matter in the first counterexample, but `R` needs it to be `a`.
+#guard outputs "(declare-sort U 0) (declare-fun R (U U) Bool) (declare-const a U)
+  (assert (forall ((x U)) (exists ((y U)) (R x y)))) (assert (forall ((y U)) (=> (R a y) (= y a))))
+  (check-sat)" ["sat"]
+
+/-! ## Quantifiers that hold in a model -/
+
+def answer (script : String) : List String := Script.output s!"{script} (check-sat)"
+
+/-! Integers alone, where instances follow the bounds of a counterexample. -/
+
+#guard answer "(declare-const y Int) (assert (forall ((x Int)) (or (< x 3) (> x y))))" == ["sat"]
+#guard answer "(declare-const y Int) (assert (forall ((x Int)) (or (< x y) (> x y))))" == ["unsat"]
+#guard answer "(assert (not (forall ((x Int)) (distinct (+ x x) x))))" == ["sat"]
+#guard answer "(assert (forall ((x Int)) (exists ((y Int)) (> y x))))" == ["sat"]
+#guard answer "(assert (exists ((y Int)) (forall ((x Int)) (> y x))))" == ["unsat"]
+#guard answer "(assert (forall ((x Int)) (exists ((y Int)) (or (= x (* 2 y)) (= x (+ 1 (* 2 y)))))))"
+  == ["sat"]
+#guard answer "(assert (forall ((x Int)) (exists ((y Int)) (= x (* 2 y)))))" == ["unsat"]
+#guard answer "(assert (forall ((x Int)) (exists ((y Int)) (forall ((z Int))
+  (or (< z x) (> z y) (= z x) (= z y) (< x z))))))" == ["sat"]
+
+/-! Functions, whose tables have a default. -/
+
+#guard answer "(declare-fun f (Int) Int) (assert (forall ((x Int)) (>= (f x) 0)))
+  (assert (= (f 3) 4)) (assert (distinct (f 5) 4))" == ["sat"]
+#guard answer "(declare-fun f (Int) Int) (assert (forall ((x Int)) (= (f x) 0)))
+  (assert (= (f 3) 4))" == ["unsat"]
+#guard answer "(declare-fun P (Int) Bool) (declare-const c Int)
+  (assert (forall ((x Int)) (=> (P x) (< x c)))) (assert (P 5)) (assert (not (P 4)))" == ["sat"]
+#guard answer "(declare-fun g ((_ BitVec 8)) (_ BitVec 8))
+  (assert (forall ((x (_ BitVec 8))) (bvult (g x) #x10))) (assert (= (g #x03) #x04))" == ["sat"]
+
+/-! Declared sorts, which can have finitely many values, and datatypes. -/
+
+#guard outputs "(declare-sort U 0) (declare-const c U) (assert (forall ((x U)) (= x c)))
+  (check-sat) (get-model)"
+  ["sat", "(\n  ; U has 1 value\n  (define-fun c () U (as @0 U))\n)"]
+#guard answer "(declare-sort U 0) (declare-const c U) (declare-const d U) (assert (distinct c d))
+  (assert (forall ((x U)) (or (= x c) (= x d))))" == ["sat"]
+#guard answer "(declare-sort U 0) (declare-const c U) (declare-const d U) (assert (distinct c d))
+  (assert (forall ((x U) (y U)) (= x y)))" == ["unsat"]
+#guard answer "(declare-datatype L ((nil) (cons (head Int) (tail L)))) (declare-fun P (L) Bool)
+  (declare-const l L) (assert (forall ((x L)) (=> (P x) ((_ is cons) x)))) (assert (P l))"
+  == ["sat"]
+#guard answer "(declare-datatype L ((nil) (cons (head Int) (tail L)))) (declare-fun P (L) Bool)
+  (assert (forall ((x L)) (=> (P x) ((_ is cons) x)))) (assert (forall ((x L)) (P x)))"
+  == ["unsat"]
 
 /-! ## Shifts by terms, and masks -/
 

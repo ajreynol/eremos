@@ -15,6 +15,10 @@ domain. A cover can be an axiom (`Eremos/Cover/Axioms.lean`), or it is learned. 
 learned one, assume the opposite and apply the reasons given as hints until a domain is
 empty. A cover that has been added is itself a reason from then on.
 
+**A refutation can also show that a quantifier holds.** Say that some assertion is false, and use
+axioms about one model. If that is refuted, all assertions hold in this model. A `Certificate` is
+such a refutation.
+
 `verification/EremosProofs/Cover/Check.lean` proves that `check` accepts nothing
 but refutations. How the steps are found is up to `Eremos/Cover/Search.lean`.
 -/
@@ -121,7 +125,8 @@ def replay (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
     else replay p sorts linears covers rs
       ((deduce p sorts linears covers c.get r).foldl (fun c (t, d) => c.meet t d) c)
 
-def step (p : Problem) (t : Tables) (index : Index) (s : State) : Step → Option State
+def step (p : Problem) (t : Tables) (index : Index) (known : Option Known) (s : State) :
+    Step → Option State
   | .shrink r =>
     let facts := deduce p t.sorts t.linears s.covers s.root.get r
     let { root, covers } := s
@@ -131,12 +136,43 @@ def step (p : Problem) (t : Tables) (index : Index) (s : State) : Step → Optio
       some { s with covers := s.covers.push c }
     else none
   | .assume c a =>
-    if c ∈ a.covers p t index then some { s with covers := s.covers.push c } else none
+    if c ∈ a.covers p t index known then some { s with covers := s.covers.push c } else none
 
-/-- Whether the steps refute the problem. It does not matter whether `index` is right. -/
-def check (p : Problem) (index : Index) (steps : Array Step) : Bool :=
-  match steps.foldlM (step p p.tables index) { root := initial p } with
+/-- Whether the steps refute the problem, or show that it has no model that agrees with a given
+one. It does not matter whether `index` is right. -/
+def check (p : Problem) (index : Index) (steps : Array Step) (model : Option Model := none) : Bool :=
+  let known := model.map fun m => { model := m, values := p.values m }
+  match steps.foldlM (step p p.tables index known) { root := initial p } with
   | some s => s.root.empty
   | none => false
+
+/-! ## Checking a model -/
+
+/-- The node `i` says that some of these nodes are false. -/
+def denies (p : Problem) : List Nat → Nat → Bool
+  | [], i => p.nodes[i]? == some ⟨.bool false, []⟩
+  | a :: rest, i => match p.nodes[i]? with
+    | some ⟨.or, [x, y]⟩ => p.nodes[x]? == some ⟨.not, [a]⟩ && denies p rest y
+    | _ => false
+
+/-- Why the assertions hold in a model, if some values cannot be computed there. -/
+structure Certificate where
+  /-- Nodes that the problem does not have. -/
+  nodes : Array Node
+  index : Index
+  /-- The assertions whose values cannot be computed. -/
+  open_ : List Nat
+  /-- The node that says that one of them is false. -/
+  root : Nat
+  /-- A refutation of that. -/
+  steps : Array Step
+
+/-- Whether the assertions hold in every model that agrees with `m`. -/
+def Certificate.check (c : Certificate) (p : Problem) (m : Model) : Bool :=
+  let q := { p.extend c.nodes with asserts := #[c.root] }
+  let values := p.values m
+  m.proper && q.wellFormed && denies q c.open_ c.root &&
+    (p.asserts.all fun a => values.getD a none == some (.bool true) || c.open_.contains a) &&
+    Cover.check q c.index c.steps (some m)
 
 end Eremos.Cover

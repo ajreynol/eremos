@@ -13,7 +13,13 @@ When nothing more follows in a cell and nothing is left to split on, its terms g
   order, so the rows always agree with the values of the arguments.
 
 If the terms do not get the values that they have in the cell, `Build.wrong` says where.
-Nothing here is proven: the solver evaluates the problem again in the model.
+
+If there are quantifiers, then what the model says of all other values matters too. The declared
+sorts get no more values than their terms have, and the default of a table is the value that it
+has most often.
+
+Nothing here is proven: the solver evaluates the problem again in the model, or checks a
+certificate.
 -/
 
 namespace Eremos.Cover
@@ -150,6 +156,8 @@ structure Sketch where
   phase : Nat → Bool
   /-- The number for a term that has not a single one. -/
   number : Nat → Dom → Int
+  /-- Whether the value of a term matters. -/
+  matters : Nat → Bool := fun _ => true
 
 /-- A term that does not get the value that it has in the cell. -/
 inductive Wrong where
@@ -294,11 +302,23 @@ def symbolOf (op : Op) (args : List Val) : Option Symbol :=
     if c' = c then none else ((d.fields c).bind (·[k]?)).map (.select d c k)
   | _, _ => none
 
+/-- The value of a node, if it does not take those of all arguments to know it. -/
+def evaluateEarly (op : Op) (args : List (Option Val)) : Option Val :=
+  match op, args with
+  | .and, [some (.bool false), _] | .and, [_, some (.bool false)] => some (.bool false)
+  | .or, [some (.bool true), _] | .or, [_, some (.bool true)] => some (.bool true)
+  | .ite, [some (.bool c), u, v] => if c then u else v
+  | _, _ => none
+
 /-- Give a ground node its value, after its arguments. -/
 def evaluateNode (i : Nat) : BuildM (Option Val) := do
   let cell ← read
+  if let some v := cell.graph.value i then return v
   let n := cell.graph.nodes[i]!
   let values := (← get).values
+  if n.op matches .forall .. then return cell.doms[i]!.point?.map (.bool <| · != 0)
+  if n.op matches .witness .. then return (← valueOf i)
+  if let some v := evaluateEarly n.op (n.args.map (values[·]!)) then return v
   let some args := n.args.mapM fun a => values[a]!.map (·, a) | return none
   let vs := args.map (·.1)
   match n.op with
@@ -308,7 +328,7 @@ def evaluateNode (i : Nat) : BuildM (Option Val) := do
       modify fun b => { b with tables := b.tables.insert ⟨x, [], s⟩ { default := v } }
     return v
   | op =>
-    match symbolOf op vs with
+    match if cell.graph.model.isSome then none else symbolOf op vs with
     | some f =>
       -- Division by `0` is a function of the first argument.
       let vs := vs.take f.params.length
@@ -321,7 +341,7 @@ def evaluateNode (i : Nat) : BuildM (Option Val) := do
               modify fun b' => { b' with wrong := .equal a b :: b'.wrong }
       return v
     | none =>
-      let v := op.eval {} vs
+      let v := op.eval (cell.graph.model.getD {}) vs
       let d := cell.doms.getD i .any
       let fits := match v with
         | some (.bool b) => d.point?.all (· == if b then 1 else 0)
@@ -335,11 +355,82 @@ def evaluateNode (i : Nat) : BuildM (Option Val) := do
 def Sketch.build (cell : Sketch) : Build := Id.run do
   let run : BuildM Unit := do
     for i in cell.graph.ground do
+      unless cell.matters i do continue
       let v ← evaluateNode i
       modify fun b => { b with values := b.values.set! i v }
     modify fun b => { b with wrong := b.wrong.reverse }
-  return ((run.run cell).run { values := Array.replicate cell.graph.nodes.size none }).2
+  let mut b : Build := { values := Array.replicate cell.graph.nodes.size none }
+  if cell.graph.model.isSome then
+    -- The classes of terms with values have these.
+    for i in cell.graph.ground do
+      let some v := cell.graph.value i | continue
+      match v with
+      | .element s n => b := { b with
+          classes := b.classes.insert cell.root[i]! v
+          count := b.count.insert (.declared s) (max (n + 1) (b.count.getD (.declared s) 0)) }
+      | .built .. => b := { b with
+          classes := b.classes.insert cell.root[i]! v, used := b.used.insert v }
+      | _ => pure ()
+  return ((run.run cell).run b).2
 
-def Build.model (b : Build) : Model := { tables := b.tables }
+/-- The value that a table gives most often. Of several, the one that comes last. -/
+def commonest (t : Table) (order : List Val → Nat) : Val := Id.run do
+  let rows := t.rows.toList.map (fun (key, v) => (order key, v))
+  let rows := rows.mergeSort fun a b => a.1 ≤ b.1
+  let mut (best, most) := (t.default, 0)
+  let mut counts : Std.HashMap Val Nat := {}
+  for (_, v) in rows do
+    let n := counts.getD v 0 + 1
+    counts := counts.insert v n
+    if n ≥ most then (best, most) := (v, n)
+  return best
+
+/-- The model, with a table for each symbol that the graph has. With `finite`, the declared sorts
+only have the values that some term has. -/
+def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.run do
+  let mut (tables, supply) := (b.tables, b.supply)
+  if finite then
+    for (f, t) in b.tables do
+      if !f.params.isEmpty then
+        tables := tables.insert f { t with default := commonest t fun key => b.rows.getD (f, key) 0 }
+  for (op, _) in g.heads do
+    let symbol : Option Symbol := match op with
+      | .const x s => some ⟨x, [], s⟩
+      | .apply f ps s => some ⟨f, ps, s⟩
+      | _ => none
+    let some f := symbol | continue
+    if tables.contains f then continue
+    if let .datatype d := f.result then supply := supply.add d
+    if let some v := supply.firstOf f.result then tables := tables.insert f { default := v }
+  if !finite then return { tables }
+  let mut sizes := {}
+  for s in g.sorts do
+    if let some (.declared s) := s then
+      if sizes.contains s then continue
+      let n := max 1 (b.count.getD (.declared s) 0)
+      sizes := sizes.insert s n
+      for j in [0:n] do tables := tables.insert (Symbol.element s j) { default := .element s j }
+  return { tables, sizes }
+
+/-- The graph as one about a model, in which nothing is known of its quantifiers. `values` has the
+values of the terms that the model says nothing about. -/
+def Graph.given (g : Graph) (m : Model) (values : Array (Option Val)) : Graph := Id.run do
+  let all := Id.run do
+    let mut all : Array (Option Val) := Array.mkEmpty g.nodes.size
+    for n in g.nodes do
+      let v := Problem.lift (n.op.eval m) (n.args.map fun a => all[a]!)
+      let v := match n.op with
+        | .witness _ s => values.getD all.size none <|> s.default
+        | .const .. => values.getD all.size none <|> v
+        | _ => v
+      all := all.push v
+    return all
+  let mut elements := {}
+  for i in g.ground do
+    if let some (.element s n) := all[i]! then elements := elements.insertIfNew (.element s n) i
+  return { g with
+    model := some m, values := all, elements, told := {}, tests := {}, choices := {}, loose := true
+    instances := {}, shared := {}, bits := {}, positions := {}, synthetic := {}, roots := #[]
+    asked := {}, same := {}, overlaps := {}, compared := {}, pending := #[], current := 0 }
 
 end Eremos.Cover

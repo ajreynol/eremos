@@ -1,5 +1,6 @@
 import Eremos.Cover.Axioms
 import EremosProofs.Bridge
+import EremosProofs.Cover.Given
 import EremosProofs.Cover.Position
 import EremosProofs.Linear
 import EremosProofs.Polynomial
@@ -10,7 +11,8 @@ import EremosProofs.Rules
 # New terms change nothing, and the axioms hold
 
 * `true_extend`: a model of a problem is a model of the problem with more nodes.
-* `Axiom.covers_sound`: every axiom holds in every model.
+* `Axiom.covers_sound`: every axiom holds in every model, or in those that agree with the one that
+  is given.
 -/
 
 namespace Eremos.Cover
@@ -711,8 +713,15 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         · simp
   · simp
 
-theorem Axiom.covers_sound {index : Index} (a : Axiom) :
-    ∀ c ∈ a.covers p p.tables index, Holds c (p.den M) := by
+theorem Axiom.covers_sound {index : Index} {known : Option Known}
+    (hknown : ∀ k, known = some k → k.Right p M) (a : Axiom) :
+    ∀ c ∈ a.covers p p.tables index known, Holds c (p.den M) := by
+  have given : ∀ c ∈ (match known with
+      | some k => k.covers p p.tables.sorts a
+      | none => []), Holds c (p.den M) := by
+    cases known with
+    | none => simp
+    | some k => exact Known.covers_sound hp hM (hknown k rfl) a
   cases a with
   | node i =>
     simp only [Axiom.covers]
@@ -729,6 +738,7 @@ theorem Axiom.covers_sound {index : Index} (a : Axiom) :
     exact ⟨(l.1, .bool l.2), List.mem_map_of_mem hl, by rw [hval]; exact Dom.mem_bool.2 rfl⟩
   | position b => exact b.covers_sound hp hM
   | combine w e others => exact combineCovers_sound hp hM
+  | value | row | default | finite => exact given
 
 end
 

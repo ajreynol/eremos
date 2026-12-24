@@ -1,0 +1,304 @@
+import Eremos.Cover.Model
+
+/-!
+# From a counterexample to an instance
+
+A counterexample gives the variables of a quantifier values for which the body is false in the
+current model. An instance with these values rules out this model, but there can be infinitely
+many like it. So the terms for the variables should say where the values come from:
+
+* **An argument of a function** is the term from which the function has its value there. If that is
+  the value for all others, then it is any argument of the function that makes the body false too.
+* **An integer** is the greatest lower bound that the counterexample has for it, as a term, plus a
+  small constant. The facts that made the body false hold for that too, and there are finitely
+  many such terms. This is quantifier elimination as in Cooper's method, but only for the case
+  that the counterexample is in.
+* **Any other value** is that of some term that has it, or of one whose value also makes the body
+  false, or a literal.
+
+Nothing here is proven: every instance follows from its quantifier.
+-/
+
+namespace Eremos.Cover
+
+/-- A sum that is not negative in the counterexample, or that is `0`. -/
+structure Fact where
+  sum : Linear
+  equal : Bool := false
+deriving Inhabited
+
+/-- What is known of the counterexample. -/
+structure Counter where
+  graph : Graph
+  doms : Array Dom
+  /-- The terms that matter for it. -/
+  marks : Array Nat
+  /-- The values there. -/
+  values : Array (Option Val)
+  /-- The nodes up to here are those of the graph in which an instance is needed. -/
+  size : Nat
+
+namespace Counter
+
+def numberAt (c : Counter) (i : Nat) : Int := match c.values.getD i none <|> c.graph.value i with
+  | some (.int n) => n
+  | some (.word _ x) => x.toNat
+  | some (.bool b) => if b then 1 else 0
+  | _ => 0
+
+def valueOf (c : Counter) (x : Linear) : Int :=
+  x.terms.foldl (fun n (t, k) => n + k * c.numberAt t) x.const
+
+/-- Whether a term is one that an instance can use, or a constant in this model. -/
+def isKnown (c : Counter) (t : Nat) : Bool := (c.graph.value t).isSome
+
+/-- The facts that made the bodies false, about integers. -/
+def facts (c : Counter) : List Fact := Id.run do
+  let mut found := []
+  for i in c.marks do
+    if c.isKnown i then continue
+    let some truth := c.doms[i]!.point? | continue
+    match c.graph.nodes[i]! with
+    | ⟨.le, [a, b]⟩ =>
+      let x := c.graph.linears[b]!.sub c.graph.linears[a]!
+      found := { sum := if truth != 0 then x else (x.scale (-1)).add { const := -1 } } :: found
+    | ⟨.eq, [a, b]⟩ =>
+      if c.graph.sorts[a]! != some .int then continue
+      let x := c.graph.linears[b]!.sub c.graph.linears[a]!
+      if truth != 0 then found := { sum := x, equal := true } :: found
+      else
+        let x := if c.valueOf x < 0 then x.scale (-1) else x
+        found := { sum := x.add { const := -1 } } :: found
+    | _ => pure ()
+  return found
+
+/-- The most terms to replace in one fact. -/
+def maxReplaced : Nat := 100
+
+/-- A fact about variables and known terms alone, the number that the variables must keep their
+values modulo, and the terms that must keep their values altogether. -/
+def simplify (c : Counter) (vars : List Nat) (f : Fact) (modulus : Int) :
+    Fact × Int × List Nat := Id.run do
+  let mut (x, modulus, fixed) := (f.sum, modulus, [])
+  for _ in [0:maxReplaced] do
+    let next := x.terms.find? fun (t, _) =>
+      !vars.contains t && !(c.isKnown t && t < c.size)
+    let some (t, k) := next | break
+    let without := x.sub ((Linear.term t).scale k)
+    let value : Linear := { const := k * c.numberAt t }
+    match c.graph.nodes[t]! with
+    | ⟨.mod m, [_]⟩ =>
+      if !c.isKnown t then modulus := modulus.lcm m
+      x := without.add value
+    | ⟨.div m, [a]⟩ =>
+      if c.isKnown t then x := without.add value
+      else
+        -- `|m| * (a div m) = sign m * (a - a mod m)`
+        modulus := modulus.lcm m
+        let a := c.graph.linears[a]!
+        let exact := a.sub { const := c.valueOf a % m }
+        x := (without.scale m.natAbs).add (exact.scale (k * m.sign))
+    | ⟨.ite, [b, u, v]⟩ =>
+      if c.isKnown t then x := without.add value
+      else x := without.add (c.graph.linears[if c.numberAt b != 0 then u else v]!.scale k)
+    | _ =>
+      unless c.isKnown t do fixed := t :: fixed
+      x := without.add value
+  return ({ f with sum := x }, modulus, fixed)
+
+/-- What a variable becomes: a sum divided by a number. -/
+structure Solution where
+  var : Nat
+  sum : Linear
+  divisor : Int := 1
+
+/-- Eliminate integer variables one after the other. The solution of each can have those after it.
+The variables keep their values modulo `modulus`. -/
+def eliminate (c : Counter) : List Nat → List Fact → (modulus : Int) → List Solution
+  | [], _, _ => []
+  | v :: vars, facts, modulus =>
+    let coefficient (x : Linear) : Int := (x.terms.lookup v).getD 0
+    let rest (x : Linear) : Linear := x.sub ((Linear.term v).scale (coefficient x))
+    let here := facts.filter (coefficient ·.sum != 0)
+    let others := facts.filter (coefficient ·.sum == 0)
+    -- The best fact, and what `k * v` is because of it, with `k > 0`.
+    let solve (x : Linear) : Int × Linear :=
+      let k := coefficient x
+      if k > 0 then (k, (rest x).scale (-1)) else (-k, rest x)
+    let equations := here.filter (·.equal)
+    let smallest := equations.foldl (init := none) fun (best : Option Fact) f =>
+      if best.all fun b => (coefficient f.sum).natAbs < (coefficient b.sum).natAbs then some f else best
+    let closest (lower : Bool) : Option (Int × Linear) :=
+      here.foldl (init := none) fun best f =>
+        if (coefficient f.sum > 0) != lower then best
+        else
+          let (k, x) := solve f.sum
+          let better := best.all fun (l, y) =>
+            if lower then c.valueOf y * k < c.valueOf x * l else c.valueOf x * l < c.valueOf y * k
+          if better then some (k, x) else best
+    let value := c.numberAt v
+    let (k, sum) : Int × Linear := match smallest with
+      | some f => solve f.sum
+      | none => match closest true, closest false with
+        | some (k, x), _ => (k, x.add { const := (k * value - c.valueOf x) % (k * modulus) })
+        | none, some (k, x) => (k, x.sub { const := (c.valueOf x - k * value) % (k * modulus) })
+        | none, none => (1, { const := value % modulus })
+    let replaced := here.map fun f =>
+      { f with sum := ((rest f.sum).scale k).add (sum.scale (coefficient f.sum)) }
+    { var := v, sum, divisor := k } :: eliminate c vars (replaced ++ others) (k * modulus)
+
+/-- The arguments of functions and of products that a fact needs. They keep their values. -/
+partial def variablesOf (c : Counter) (vars : List Nat) (t : Nat) : List Nat :=
+  if c.isKnown t then []
+  else if vars.contains t then [t]
+  else c.graph.nodes[t]!.args.flatMap (c.variablesOf vars)
+
+/-- The term from which a function has its value in the model for the value of `v`. -/
+def argument (c : Counter) (v : Nat) : Option Nat :=
+  c.graph.uses.functions[v]!.findSome? fun i =>
+    let n := c.graph.nodes[i]!
+    if n.op matches .apply .. then
+      (n.args.idxOf? v).bind fun k => c.graph.uses.applications.findSome? fun j =>
+        if j < c.size && c.graph.head[j]! == c.graph.head[i]! then do
+          let t ← c.graph.nodes[j]!.args[k]?
+          let u ← c.graph.value t
+          if some u == c.values.getD v none then some t else none
+        else none
+    else none
+
+/-- The terms at the places of the functions where `v` is an argument. -/
+def arguments (c : Counter) (v : Nat) : List Nat :=
+  c.graph.uses.functions[v]!.toList.flatMap fun i =>
+    let n := c.graph.nodes[i]!
+    if n.op matches .apply .. then
+      match n.args.idxOf? v with
+      | some k => c.graph.uses.applications.toList.filterMap fun j =>
+        if j < c.size && c.graph.head[j]! == c.graph.head[i]! then c.graph.nodes[j]!.args[k]? else none
+      | none => []
+    else []
+
+/-- Any term with the value of `v`: one that has to be equal to it, or else the first one. -/
+def anyWith (c : Counter) (v : Nat) (value : Val) : Option Nat :=
+  let sort := c.graph.sorts[v]!
+  let good (t : Nat) : Bool :=
+    t < c.size && c.graph.sorts[t]! == sort && c.graph.value t == some value
+  let equal := c.graph.uses.equations[v]!.findSome? fun e =>
+    if c.doms[e]!.itv.isTrue then c.graph.nodes[e]!.args.find? good else none
+  equal <|> c.graph.ground.find? good
+
+/-- The value of a term of a quantifier's body, for these values of the variables. -/
+partial def evaluate (g : Graph) (env : List ((Nat × Srt) × Val)) (a : Nat) :
+    StateM (Std.HashMap Nat (Option Val)) (Option Val) := do
+  if !g.isOpen a then return g.value a
+  if let some v := (← get)[a]? then return v
+  let n := g.nodes[a]!
+  let v ← match n.op with
+    | .var l s => pure (env.lookup (l, s))
+    | op =>
+      let args ← n.args.mapM (evaluate g env)
+      pure (evaluateEarly op args <|> Problem.lift (op.eval (g.model.getD {})) args)
+  modify (·.insert a v)
+  return v
+
+/-- The most terms to try for a variable. -/
+def maxChoices : Nat := 100
+
+/-- How often to go through the variables. A term can become possible because of another one. -/
+def maxPasses : Nat := 3
+
+/-- Terms whose values make the body false too. For arguments of functions, these are other
+arguments, and for bit-vectors, whose order instances could not follow, they are terms of the body
+or of the cell. `vars` has the values of the counterexample. -/
+def improve (c : Counter) (q : Nat) (vars : List (Nat × Option Val)) (relevant : List Nat) :
+    Std.HashMap Nat Nat := Id.run do
+  let g := c.graph
+  let (bound, body) := g.variables q
+  if bound.length != vars.length then return {}
+  let isWord (v : Nat) : Bool := g.sorts[v]! matches some (.word _)
+  let choices := vars.map fun (v, _) =>
+    if isWord v || (c.argument v).isNone then c.arguments v else []
+  if choices.all (·.isEmpty) && !vars.any (isWord ·.1) then return {}
+  let inside := (g.below body).toList.filter fun t => t < c.size && !g.isOpen t
+  -- A variable without a value can have any.
+  let mut env := (bound.zip vars).filterMap fun (x, (_, v)) => (v <|> x.2.default).map (x, ·)
+  let isFalse (env : List ((Nat × Srt) × Val)) : Bool :=
+    ((evaluate g env body).run {}).1 == some (.bool false)
+  if !isFalse env then return {}
+  let mut chosen : Std.HashMap Nat Nat := {}
+  for _ in [0:maxPasses] do
+    let before := chosen.size
+    for ((x, (v, _)), others) in (bound.zip vars).zip choices do
+      if chosen.contains v then continue
+      let mut tried : Std.HashSet Val := {}
+      let terms := if isWord v then others ++ inside ++ relevant else others
+      for t in terms.filter (g.sorts[·]! == some x.2) do
+        let some u := g.value t | continue
+        if tried.contains u then continue
+        if tried.size ≥ maxChoices then break
+        tried := tried.insert u
+        let env' := env.map fun (y, w) => (y, if y == x then u else w)
+        if isFalse env' then
+          env := env'
+          chosen := chosen.insert v t
+          break
+    if chosen.size == before || chosen.size == vars.length then break
+  return chosen
+
+end Counter
+
+/-- Terms for the variables `vars` of a quantifier, given a counterexample: those that say where
+the values are from, or if `exact`, terms with exactly these values. Adds what they need to the
+graph in which the instance is. Some terms are chosen already. -/
+def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.HashMap Nat Nat) :
+    GraphM (Option (List Nat)) := do
+  let sorts := c.graph.sorts
+  let mut done := if exact then {} else chosen
+  let isInt (v : Nat) : Bool := c.graph.sorts[v]! == some .int
+  let ints := vars.filter isInt
+  let simple := c.facts.foldl (init := ([], 1, [])) fun (facts, modulus, fixed) f =>
+    let (f, modulus, more) := c.simplify ints f modulus
+    (f :: facts, modulus, more ++ fixed)
+  let (facts, modulus, fixed) := simple
+  let applied := c.marks.toList.filter fun i =>
+    !c.isKnown i && c.graph.nodes[i]!.op.isFunction
+  let fixed := (fixed ++ applied).flatMap (c.variablesOf ints)
+  let mut left := []
+  for v in vars do
+    if done.contains v then continue
+    let isLeft := isInt v && !exact && !fixed.contains v && modulus.natAbs < 2 ^ 32
+    if isLeft then left := v :: left
+    else
+      let t ← match c.values.getD v none with
+        | some value =>
+          let search := !(sorts[v]! matches some .bool) && !(isInt v && !exact)
+          match c.argument v <|> (if search then c.anyWith v value else none) with
+          | some t => pure t
+          | none =>
+            let some t ← Graph.nodeOf value | return none
+            pure t
+        | none =>
+          -- The value does not matter here, but a function can have others elsewhere.
+          let some s := sorts[v]! | return none
+          -- No new term, since that could make the sort larger.
+          match c.arguments v with
+          | t :: _ => pure t
+          | [] => match c.graph.ground.find? fun t => t < c.size && sorts[t]! == some s with
+            | some t => pure t
+            | none => Graph.anyOf s
+      done := done.insert v t
+  -- Those that keep their values are constants for the others.
+  let known := done
+  let settle (x : Linear) : Linear :=
+    x.terms.foldl (init := { const := x.const }) fun x (t, k) =>
+      if known.contains t then x.add { const := k * c.numberAt t }
+      else x.add ((Linear.term t).scale k)
+  let facts := facts.map fun f => { f with sum := settle f.sum }
+  for s in (c.eliminate left facts modulus).reverse do
+    let mut sum : Linear := { const := s.sum.const }
+    for (t, k) in s.sum.terms do sum := sum.add ((Linear.term (done.getD t t)).scale k)
+    let t ← Graph.addLinear sum
+    let t ← if s.divisor == 1 then pure t else Graph.add ⟨.div s.divisor, [t]⟩
+    done := done.insert s.var t
+  return vars.mapM (done[·]?)
+
+end Eremos.Cover

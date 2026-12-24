@@ -3,6 +3,7 @@ import EremosProofs.Bridge
 import EremosProofs.Correct
 import EremosProofs.Cover.Axioms
 import EremosProofs.Cover.Check
+import EremosProofs.Cover.Given
 import EremosProofs.Dom
 import EremosProofs.Equality
 import EremosProofs.Interpretation

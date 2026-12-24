@@ -396,7 +396,8 @@ deriving Inhabited
 these are for all terms of the right sorts. -/
 def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) := do
   let g := v.graph
-  let plans := if usePatterns then g.plans.getD q [] else [g.plan q []]
+  -- If there is no pattern, then it is better to look for a counterexample first.
+  let plans := if usePatterns then (g.plans.getD q []).filter (!·.pattern.isEmpty) else [g.plan q []]
   -- Most quantifiers have no term for some operator.
   let plans := plans.filter (·.heads.all fun h => !v.byHead[h]!.isEmpty)
   if plans.isEmpty then return #[]
@@ -418,6 +419,9 @@ def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) :=
       let terms := f.toList.map fun t => if t == 0 then none else some (t - 1)
       let key := terms.map fun t => (t.map fun t => v.root t + 1).getD 0
       if old.contains key then continue
+      -- Where any term will do, there is no use in another one.
+      if key.contains 0 && old.any fun terms => (key.zip terms).all fun (k, t) => k == 0 || k == t then
+        continue
       old := old.insert key
       let (x, memo) := (evaluate v base f plan.body).run {}
       modify fun s => { s with steps := s.steps + 1 + memo.size }
