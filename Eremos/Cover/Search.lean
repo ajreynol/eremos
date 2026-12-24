@@ -107,6 +107,8 @@ inductive Request where
   | unfold (x c : Nat)
   /-- The product of two integers. -/
   | product (a b : Nat)
+  /-- The division `i`, by a number that its divisor equals. -/
+  | divide (i : Nat) (k : Int)
   /-- A position at which the sides of a false equation differ. -/
   | witness (e : Nat)
   /-- The highest position at which the sides of the comparison `i` differ. -/
@@ -210,6 +212,9 @@ structure Search where
   examined : Bool := false
   /-- How many models were examined. -/
   models : Nat := 0
+  /-- How often the search looked at fractions in the solution of the simplex, less how often it did
+  something else. -/
+  fractions : Nat := 0
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -769,6 +774,9 @@ def follow : SearchM Bool := do
       s := { s with changes := s.changes.set! u 0 }
     return (found, { s with changed := #[], followed := true })
 
+/-- How often to look at fractions before something else is tried. -/
+def maxFractions : Nat := 20
+
 /-- Split a cell: assume a fact, and return to its opposite if that is refuted. -/
 def guess (t : Nat) (d : Dom) : SearchM Unit := do
   let ctx ← read
@@ -1134,6 +1142,20 @@ def undecidedDivisor (ctx : Context) (s : Search) : Option (Nat × Dom) :=
       if I.lo.any (1 ≤ ·) || I.hi.any (· ≤ -1) || I.point? == some 0 then none
       else some (b, .num (if I.hi.all (1 ≤ ·) then .atLeast 1 else .atMost (-1)))
 
+/-- Divisions by a term that equals a literal in the cell. The division by the literal is linear, and
+the two are equal because their arguments are. -/
+def knownDivisions (ctx : Context) (s : Search) : List Request := Id.run do
+  let g := ctx.graph
+  let mut found := []
+  for i in ctx.divisions do
+    if !matters ctx s i then continue
+    if let ⟨op, [a, b]⟩ := g.nodes[i]! then
+      if g.nodes[b]!.op matches .int _ then continue
+      if let some k := s.doms[b]!.itv.point? then
+        if let some c := g.index[(⟨.int k, []⟩ : Node)]? then
+          if k != 0 && !g.index.contains ⟨op, [a, c]⟩ then found := .divide i k :: found
+  return found.reverse
+
 /-- What stands for the values of terms in a cell. -/
 structure Codes where
   /-- By the root of a class. -/
@@ -1260,8 +1282,9 @@ def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run d
   let classes := a.products.foldl (init := ({} : Std.HashMap (Nat × Nat) Nat)) fun m q =>
     (m.insert (root q.a, root q.b) q.node).insert (root q.b, root q.a) q.node
   let roots := a.factors.foldl (init := ({} : Std.HashSet Nat)) fun m t => m.insert (root t)
-  let factors := Bounds.factorsIn a s.doms <| (Array.range a.bounds.size).filter fun k =>
-    a.bounds[k]!.expression.terms.all fun (t, _) => roots.contains (root t)
+  let about (x : Linear) : Bool := x.terms.all fun (t, _) => roots.contains (root t)
+  let factors := Bounds.factorsIn a g.linears s.doms (a.sums.filter (about g.linears[·]!)) <|
+    (Array.range a.bounds.size).filter (about a.bounds[·]!.expression)
   for i in [0:factors.size] do
     let (_, _, x) := factors[i]!
     for j in [i:factors.size] do
@@ -1691,17 +1714,19 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         return ← loop limit restarts nextRestart
       unless bits.isEmpty do return .grow bits
     if ctx.grows then
-      if ctx.linear then
-        if (fractional a s).isSome then
-          checkRows
-          if let some conflict := (← get).conflict then
-            if ← learn conflict then return .done .unsat
-            return ← loop limit restarts nextRestart
-          if let some (t, x) := fractional a (← get) then
-            guess t (.num (.atMost x.floor))
-            return ← loop limit restarts nextRestart
-          -- What follows needs the state from before.
+      -- With products, the numbers can grow so much that splitting on fractions does not end.
+      if (ctx.linear || s.fractions < maxFractions) && (fractional a s).isSome then
+        modify fun s => { s with fractions := s.fractions + 1 }
+        checkRows
+        if let some conflict := (← get).conflict then
+          if ← learn conflict then return .done .unsat
           return ← loop limit restarts nextRestart
+        if let some (t, x) := fractional a (← get) then
+          guess t (.num (.atMost x.floor))
+          return ← loop limit restarts nextRestart
+        -- What follows needs the state from before.
+        return ← loop limit restarts nextRestart
+      modify fun s => { s with fractions := s.fractions - 1 }
       if let some t := separate ctx s then
         guess t (.bool s.phase[t]!)
         return ← loop limit restarts nextRestart
@@ -1724,7 +1749,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       let missing (a b : Nat) : Bool := (ctx.graph.equation a b).all (!matters ctx s ·)
       let mut requests := pairs.filterMap fun (a, b) =>
         if missing a b then some (.equation a b) else none
-      requests := unfolds ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
+      requests := unfolds ++ knownDivisions ctx s ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
       if ctx.justify then
         let mut (instances, waiting) ← findInstances .relevant
         -- Look further when there is nothing more to find.
@@ -1927,6 +1952,11 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := max g.generation[a]! g.generation[b]! })
       let _ ← Graph.add ⟨.mul, [a, b]⟩
+    | .divide i k =>
+      let g ← get
+      modify ({ · with current := g.generation[i]! })
+      if let ⟨op, [a, _]⟩ := g.nodes[i]! then
+        let _ ← Graph.add ⟨op, [a, ← Graph.add ⟨.int k, []⟩]⟩
     | .witness e =>
       let g ← get
       modify ({ · with current := g.generation[e]!, asked := g.asked.insert (e, e) })

@@ -91,6 +91,9 @@ structure Arithmetic where
   factors : Array Nat := #[]
   /-- The indices of bounds about nothing but factors. -/
   aboutFactors : Array Nat := #[]
+  /-- The nodes that are sums of several terms, and those of them about nothing but factors. -/
+  sums : Array Nat := #[]
+  sumsOfFactors : Array Nat := #[]
   /-- The bounds that depend on the domain of each term. -/
   users : Array (Array Cause) := #[]
   /-- The term that each variable stands for, if any. -/
@@ -193,6 +196,8 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
             let (var, scale, a') := a.row linears[t]!
             let bounded := { node := t, var, scale, const := linears[t]!.const }
             a := { a' with bounded := a'.bounded.push bounded }
+    let several := !(linears[i]!.terms matches [] | [_])
+    if several && isNumber i then a := { a with sums := a.sums.push i }
   let factors := a.factors.size
   for k in [products:a.products.size] do
     let q := a.products[k]!
@@ -208,7 +213,9 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
       if a.factors.size == factors then
         a.aboutFactors ++ (Array.range' bounds (a.bounds.size - bounds)).filter about
       else (Array.range a.bounds.size).filter about
-    a := { a with aboutFactors }
+    let sumsOfFactors := a.sums.filter fun i =>
+      linears[i]!.terms.all fun (t, _) => a.factors.contains t
+    a := { a with aboutFactors, sumsOfFactors }
   for t in shared do
     for (u, _) in linears[t]!.terms do a := (a.term u).2
   for v in [variables:a.termOf.size] do
@@ -431,20 +438,20 @@ def addCut (s : Bounds) (a : Arithmetic) (before : Bounds) (source : Source)
 /-- The most inequalities to multiply by each other. -/
 def maxFactors : Nat := 200
 
-/-- The inequalities that hold in a cell among the bounds of factors and some others, given as
-indices into `bounds`: where each comes from, the facts that it needs, and what is not
+/-- The inequalities that hold in a cell among the bounds of factors and sums, and some others, given
+as indices into `bounds`: where each comes from, the facts that it needs, and what is not
 negative. -/
-def factorsIn (a : Arithmetic) (doms : Array Dom) (others : Array Nat) :
+def factorsIn (a : Arithmetic) (linears : Array Linear) (doms : Array Dom) (sums others : Array Nat) :
     Array (Source × List (Nat × Dom) × Linear) := Id.run do
   let mut known := #[]
-  for t in a.factors do
+  for t in a.factors ++ sums do
     let I := doms[t]!.itv
     if let some l := I.lo then
       known := known.push
-        (.bound t l false, [(t, .num (.atLeast l))], (Linear.term t).sub { const := l })
+        (.bound t l false, [(t, .num (.atLeast l))], linears[t]!.sub { const := l })
     if let some h := I.hi then
       known := known.push
-        (.bound t h true, [(t, .num (.atMost h))], ({ const := h } : Linear).sub (.term t))
+        (.bound t h true, [(t, .num (.atMost h))], ({ const := h } : Linear).sub linears[t]!)
   for k in others do
     let b := a.bounds[k]!
     match b.condition with
@@ -459,7 +466,7 @@ them. Only those count in which every product of terms is a node. Returns whethe
 any. This is how it follows that `a * c ≤ b * c` if `a ≤ b` and `0 ≤ c`. -/
 def multiply (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear)
     (doms : Array Dom) (time : Nat) : Bool × Bounds := Id.run do
-  let known := factorsIn a doms a.aboutFactors
+  let known := factorsIn a linears doms a.sumsOfFactors a.aboutFactors
   let before := s
   let mut s := s
   let mut found := false

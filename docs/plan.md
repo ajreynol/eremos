@@ -422,13 +422,26 @@ quantifier can always produce more.
 
 **Products of terms that are equal to others (done).** The verifier writes `Mul x y` for `x * y`
 and says what it means with a quantifier, so the terms in a product are often known only up to
-equations. Three things deal with that:
+equations. Five things deal with that:
 
 - **Products are functions for the closure,** and the order of their factors does not matter.
 - **The search asks for a product** if a factor equals a sum, or if two inequalities could
   then be multiplied and the solution of the simplex violates the result.
+- **It asks for a division by a literal** if the divisor equals that in the cell. The division by the
+  literal is linear, and the two are equal because their arguments are.
+- **Bounds of sums are multiplied too.** A script says `Sub y x ≥ 1`, and `Sub y x = y - x` comes
+  from a quantifier. Then the bound is about a term that is no factor, but the term `y - x` has it
+  too, and with `z ≥ 0` it follows that `x * z + z ≤ y * z`.
 - **It splits on the order of two factors** that have to be different, if a product of one of them
   is wrong in the solution. An order is an inequality, and `a ≠ b` is none.
+
+The simplex has solutions with fractions, and as soon as there was a product of two terms, the search
+did not split on them or cut them off. So it did not find that `z = r` if `64 * x + z = 64 * q + r`
+and both are between `0` and `63`. Now it does, but not without end: some files have numbers with 250
+bits, and the solution then moves too little with each split. It looks at fractions at most 20 times
+more often than it does something else. There were 6 files among 1,500 of the target that cvc5
+refutes in 12 seconds or less, and that Eremos had not refuted in 30. With these changes, all of them
+take less than 2.
 
 Without functions the closure stays off. Turning it on for all products lost 2 of the 26 files of
 QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.

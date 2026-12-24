@@ -182,6 +182,15 @@ def dividing (rest : String) (lines : List String) : Bool :=
   (assert (= (mod x y) z))" ["sat"]
 -- Division by `0` is an unknown function of the other argument, and not the same for both.
 #guard dividing "(assert (= x z)) (assert (not (= (div x 0) (div z 0))))" ["unsat"]
+-- The divisor is a term, but it has a value.
+#guard dividing "(assert (= y 64)) (assert (<= 0 z 63))
+  (assert (not (= (mod (+ (* x 64) z) y) z)))" ["unsat"]
+#guard dividing "(assert (= y 64)) (assert (<= 0 z 63))
+  (assert (not (= (div (+ (* x y) z) y) x)))" ["unsat"]
+-- The bound is about a term that equals a difference of two factors.
+#guard outputs "(declare-fun f (Int Int) Int) (declare-const x Int) (declare-const y Int)
+  (declare-const z Int) (assert (<= 0 z)) (assert (<= 1 (f y x))) (assert (= (f y x) (- y x)))
+  (assert (not (<= (+ (* x z) z) (* y z)))) (check-sat)" ["unsat"]
 #guard dividing "(assert (= x z)) (assert (= y 0)) (assert (not (= (mod x y) (mod z 0))))"
   ["unsat"]
 #guard dividing "(assert (= (div 1 0) 5))" ["sat"]
