@@ -46,7 +46,7 @@ datatypes that are known. -/
 def sizeOf (s : Supply) : Srt → Option Nat
   | .bool => some 2
   | .word w => some (2 ^ w)
-  | .int | .declared _ => none
+  | .int | .real | .declared _ => none
   | .datatype d => s.sizes[d]?
 
 /-- Different values of a sort for different numbers, as long as there are any. -/
@@ -54,6 +54,7 @@ partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
   match t with
   | .bool => if n < 2 then some (.bool (n == 1)) else none
   | .int => some (.int n)
+  | .real => some (.real n)
   | .word w => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .declared id => some (.element id n)
   | .datatype d =>
@@ -233,6 +234,7 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
   | none => return none
   | some .bool => return some (.bool ((d.point?.map (· != 0)).getD (cell.phase t)))
   | some .int => return some (.int ((d.point?).getD (cell.number t d)))
+  | some .real => return some (.real 0)
   | some (.word w) => return some (.word w (.ofInt w ((d.point?).getD (cell.number t d))))
   | some (.declared s) =>
     let r := cell.root[t]!

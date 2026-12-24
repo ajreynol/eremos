@@ -18,6 +18,7 @@ mutual
 def Field.toSmt : Field → SmtType
   | .bool => .Bool
   | .int => .Int
+  | .real => .Real
   | .word w => .BitVec w
   | .declared id => .USort id
   | .inner n => .TypeRef (native_string_lit n)
@@ -40,6 +41,7 @@ end
 def Srt.toSmt : Srt → SmtType
   | .bool => .Bool
   | .int => .Int
+  | .real => .Real
   | .word w => .BitVec w
   | .declared id => .USort id
   | .datatype d => .Datatype (native_string_lit d.name) d.block.toSmt
@@ -113,6 +115,13 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .mod k, [a] => .mod a (.Numeral k)
   | .quotient, [a, b] => .div a b
   | .remainder, [a, b] => .mod a b
+  | .real q, [] => .Rational q
+  | .realAdd, [a, b] => .plus a b
+  | .realMul, [a, b] => .mult a b
+  | .realLe, [a, b] => .leq a b
+  | .realDiv, [a, b] => .qdiv a b
+  | .toReal, [a] => .to_real a
+  | .floor, [a] => .to_int a
   | .word w n, [] => .Binary w n
   | .wordUnary f w, [a] => f.toSmt w a
   | .wordBinary f _, [a, b] => f.toSmt a b

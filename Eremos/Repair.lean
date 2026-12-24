@@ -614,12 +614,12 @@ def find (p : Problem) (limit : Nat) : Option Model :=
   (search g limit).map (model p g)
 
 /-- Whether the engine knows the sorts and the operators. It does not know declared functions and
-sorts, and datatypes. -/
+sorts, datatypes, and real numbers. -/
 def handles (p : Problem) : Bool :=
   p.nodes.all fun n => match n.op with
     | .const _ s => (s matches .bool | .int | .word _)
     | .apply .. | .var .. | .forall .. | .witness .. | .construct .. | .select .. | .test ..
-    | .distinct => false
+    | .distinct | .real _ | .realAdd | .realMul | .realLe | .realDiv | .toReal | .floor => false
     | _ => true
 
 /-- For bit-vectors alone, covers find every model that this engine finds, so it leaves
@@ -630,7 +630,7 @@ def engine : Engine where
   most := 100000000
   handles := handles
   run p limits :=
-    if !handles p then .unknown "there are declared functions or sorts, or datatypes"
+    if !handles p then .unknown "there are declared functions or sorts, datatypes or real numbers"
     else if p.nodes.any (·.op matches .const _ .int) then
       match find p limits.steps with
       | some m => .candidate m

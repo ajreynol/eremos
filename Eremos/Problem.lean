@@ -58,6 +58,18 @@ inductive Op where
   | quotient
   /-- The remainder of `quotient`. That of `0` is also up to the model. -/
   | remainder
+  /-- A literal for a real number. The operators on real numbers are not those on integers, so
+  that a rule for one kind says nothing about the other. -/
+  | real (q : Rat)
+  | realAdd
+  | realMul
+  | realLe
+  /-- Division of real numbers. By `0`, it is a function of the first argument that the model
+  gives. -/
+  | realDiv
+  | toReal
+  /-- The greatest integer that is not greater. -/
+  | floor
   /-- A bit-vector literal, with `n < 2 ^ width`. -/
   | word (width n : Nat)
   | wordUnary (f : WordUnary) (width : Nat)
@@ -105,6 +117,13 @@ def Op.sort : Op → List Srt → Option Srt
   | .mod k, [.int] => if k = 0 then none else some .int
   | .quotient, [.int, .int] => some .int
   | .remainder, [.int, .int] => some .int
+  | .real _, [] => some .real
+  | .realAdd, [.real, .real] => some .real
+  | .realMul, [.real, .real] => some .real
+  | .realLe, [.real, .real] => some .bool
+  | .realDiv, [.real, .real] => some .real
+  | .toReal, [.int] => some .real
+  | .floor, [.real] => some .int
   | .word w n, [] => if n < 2 ^ w then some (.word w) else none
   | .wordUnary _ w, [.word v] => if v = w then some (.word w) else none
   | .wordBinary _ w, [.word u, .word v] => if u = w ∧ v = w then some (.word w) else none
@@ -147,6 +166,14 @@ def Op.eval (m : Model) : Op → List Val → Option Val
     if y = 0 then m.apply .quotient [.int x] else some (.int (x / y))
   | .remainder, [.int x, .int y] =>
     if y = 0 then m.apply .remainder [.int x] else some (.int (x % y))
+  | .real q, [] => some (.real q)
+  | .realAdd, [.real x, .real y] => some (.real (x + y))
+  | .realMul, [.real x, .real y] => some (.real (x * y))
+  | .realLe, [.real x, .real y] => some (.bool (decide (x ≤ y)))
+  | .realDiv, [.real x, .real y] =>
+    if y = 0 then m.apply .ratio [.real x] else some (.real (x / y))
+  | .toReal, [.int x] => some (.real x)
+  | .floor, [.real x] => some (.int x.floor)
   | .word w n, [] => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .wordUnary f w, [.word u x] =>
     if u = w then some (.word w (.ofNat w (f.apply w x.toNat))) else none

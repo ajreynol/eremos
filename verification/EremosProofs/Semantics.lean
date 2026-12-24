@@ -48,6 +48,13 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | quotient {x y z} (h : y ≠ 0 → z = x / y) : Spec .quotient [.Numeral x, .Numeral y] (.Numeral z)
   | remainder {x y z} (h : y ≠ 0 → z = x % y) :
       Spec .remainder [.Numeral x, .Numeral y] (.Numeral z)
+  | real {q} : Spec (.real q) [] (.Real q)
+  | realAdd {x y} : Spec .realAdd [.Real x, .Real y] (.Real (x + y))
+  | realMul {x y} : Spec .realMul [.Real x, .Real y] (.Real (x * y))
+  | realLe {x y : ℝ} {b : Bool} (h : b = true ↔ x ≤ y) : Spec .realLe [.Real x, .Real y] (.Boolean b)
+  | realDiv {x y z} (h : y ≠ 0 → z = x / y) : Spec .realDiv [.Real x, .Real y] (.Real z)
+  | toReal {x : Int} : Spec .toReal [.Numeral x] (.Real x)
+  | floor {x : ℝ} : Spec .floor [.Real x] (.Numeral ⌊x⌋)
   | word {w n} (h : n < 2 ^ w) : Spec (.word w n) [] (wordValue w n)
   | wordUnary {f w x} (hx : x < 2 ^ w) :
       Spec (.wordUnary f w) [wordValue w x] (wordValue w (f.apply w x % 2 ^ w))
@@ -169,6 +176,14 @@ theorem byZero_numeral {M : SmtModel} (hM : model_wf M) (f : native_String) (x :
       .Numeral z := by
   have hT : __smtx_type_wf (.FunType .Int .Int) = true := functionType_wf [.int] .int
   exact eq_numeral_of_typeof
+    (apply_ranges hM hT (hM.1 false f _ hT) (by simp [__smtx_typeof_value])).1
+
+/-- What a model gives for the division of a real number by `0` is a real number. -/
+theorem byZero_real {M : SmtModel} (hM : model_wf M) (f : native_String) (x : ℝ) :
+    ∃ z, __smtx_model_eval_apply M (native_model_lookup M f (.FunType .Real .Real)) (.Real x) =
+      .Real z := by
+  have hT : __smtx_type_wf (.FunType .Real .Real) = true := functionType_wf [.real] .real
+  exact eq_real_of_typeof
     (apply_ranges hM hT (hM.1 false f _ hT) (by simp [__smtx_typeof_value])).1
 
 /-- A function applied to arguments of the right sorts has a value of its result's sort. -/
@@ -413,6 +428,41 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
       __smtx_model_eval_eq, native_veq, SmtValue.Numeral.injEq]
     by_cases h : y = 0 <;> simp only [h, decide_true, decide_false, __smtx_model_eval_ite,
       __smtx_model_eval_mod_total, native_mod_total] <;> exact .remainder (by simp [h])
+  -- Real numbers.
+  · cases hts; simpa [Op.toSmt, __smtx_model_eval, native_rat_to_real] using Spec.real
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨x, hx⟩ := eq_real_of_typeof ha
+    obtain ⟨y, hy⟩ := eq_real_of_typeof hb
+    simpa [Op.toSmt, __smtx_model_eval, hx, hy, __smtx_model_eval_plus, native_rplus]
+      using Spec.realAdd
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨x, hx⟩ := eq_real_of_typeof ha
+    obtain ⟨y, hy⟩ := eq_real_of_typeof hb
+    simpa [Op.toSmt, __smtx_model_eval, hx, hy, __smtx_model_eval_mult, native_rmult]
+      using Spec.realMul
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨x, hx⟩ := eq_real_of_typeof ha
+    obtain ⟨y, hy⟩ := eq_real_of_typeof hb
+    simp only [Op.toSmt, List.map_cons, List.map_nil, __smtx_model_eval, hx, hy,
+      __smtx_model_eval_leq, native_rleq]
+    exact .realLe (by simp)
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨x, hx⟩ := eq_real_of_typeof ha
+    obtain ⟨y, hy⟩ := eq_real_of_typeof hb
+    obtain ⟨z, hz⟩ := byZero_real hM native_qdiv_by_zero_id x
+    simp only [Op.toSmt, List.map_cons, List.map_nil, __smtx_model_eval, hx, hy, hz,
+      __smtx_to_real_coerce, __smtx_model_eval_eq, native_veq, native_mk_real, Int.cast_zero,
+      zero_div, SmtValue.Real.injEq]
+    by_cases h : y = 0 <;> simp only [h, decide_true, decide_false, __smtx_model_eval_ite,
+      __smtx_model_eval_qdiv_total, native_rdiv_total] <;> exact .realDiv (by simp [h])
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    obtain ⟨x, hx⟩ := eq_numeral_of_typeof ha
+    simpa [Op.toSmt, __smtx_model_eval, hx, __smtx_model_eval_to_real, native_int_to_real]
+      using Spec.toReal
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    obtain ⟨x, hx⟩ := eq_real_of_typeof ha
+    simpa [Op.toSmt, __smtx_model_eval, hx, __smtx_model_eval_to_int, native_real_to_int]
+      using Spec.floor
   -- Bit-vectors.
   · cases hts
     split at hs

@@ -62,6 +62,8 @@ structure Builder where
   /-- The results of applying defined functions, so that none is computed twice.
   Valid for the current `globals`. -/
   calls : Std.HashMap (String × List Nat) Nat := {}
+  /-- Whether `1` is a real number, as in a logic that has no integers. -/
+  realNumerals : Bool := false
 
 abbrev ReadM := StateT Builder (Except Failure)
 
@@ -86,6 +88,7 @@ def mk (op : Op) (args : List Nat) (name : String) : ReadM Nat := do
         index := b.index.insert ⟨op, args⟩ i })
 
 def mkInt (n : Int) : ReadM Nat := mk (.int n) [] "a numeral"
+def mkReal (q : Rat) : ReadM Nat := mk (.real q) [] "a decimal"
 def mkNot (a : Nat) (name : String) : ReadM Nat := mk .not [a] name
 
 /-- The integer that a node is, if it is a literal. -/
@@ -94,13 +97,51 @@ def literal? (a : Nat) : ReadM (Option Int) := do
   | some ⟨.int n, _⟩ => return some n
   | _ => return none
 
+/-- The number that a node is, if it is a literal for a real number. -/
+def realLiteral? (a : Nat) : ReadM (Option Rat) := do
+  match (← get).nodes[a]? with
+  | some ⟨.real q, _⟩ => return some q
+  | _ => return none
+
+def isReal (a : Nat) : ReadM Bool := return (← get).sorts[a]? == some .real
+
+/-- An integer as a real number. -/
+def mkToReal (a : Nat) (name : String) : ReadM Nat := do
+  if ← isReal a then return a
+  if let some n ← literal? a then mkReal n else mk .toReal [a] name
+
+/-- If some of the arguments are real numbers, then integers among them stand for real ones. -/
+def mixed (args : List Nat) (name : String) : ReadM (List Nat) := do
+  let sorts := (← get).sorts
+  if args.any (sorts[·]? == some .real) && args.any (sorts[·]? == some .int) then
+    args.mapM fun a => if sorts[a]? == some .int then mkToReal a name else return a
+  else return args
+
+/-- An operator that integers and real numbers have, applied to two arguments of one sort. -/
+def mkNumeric (int real : Op) (name : String) (a b : Nat) : ReadM Nat := do
+  mk (if ← isReal a then real else int) [a, b] name
+
+def mkAdd (name : String) := mkNumeric .add .realAdd name
+def mkMul (name : String) := mkNumeric .mul .realMul name
+def mkLe (name : String) := mkNumeric .le .realLe name
+
 /-- SMT-LIB has no negative literals, so `(- 5)` is read as one. -/
 def mkNeg (a : Nat) : ReadM Nat := do
-  if let some n ← literal? a then mkInt (-n) else mk .mul [← mkInt (-1), a] "-"
+  if let some n ← literal? a then mkInt (-n)
+  else if let some q ← realLiteral? a then mkReal (-q)
+  else mkMul "-" (← if ← isReal a then mkReal (-1) else mkInt (-1)) a
 
-def mkSub (a b : Nat) : ReadM Nat := do mk .add [a, ← mkNeg b] "-"
+def mkSub (a b : Nat) : ReadM Nat := do mkAdd "-" a (← mkNeg b)
 
-def mkLt (a b : Nat) (name : String) : ReadM Nat := do mkNot (← mk .le [b, a] name) name
+def mkLt (a b : Nat) (name : String) : ReadM Nat := do mkNot (← mkLe name b a) name
+
+/-- Division of real numbers. By a literal other than `0`, it is a product, and SMT-LIB writes
+fractions as quotients of literals. -/
+def mkRatio (name : String) (a b : Nat) : ReadM Nat := do
+  match ← realLiteral? a, ← realLiteral? b with
+  | some x, some y => if y = 0 then mk .realDiv [a, b] name else mkReal (x / y)
+  | none, some y => if y = 0 then mk .realDiv [a, b] name else mkMul name (← mkReal y⁻¹) a
+  | _, none => mk .realDiv [a, b] name
 
 /-- `div` and `mod`, which have operators of their own for a literal other than `0`. -/
 def mkDivMod (byLiteral : Int → Op) (byTerm : Op) (name : String) (a b : Nat) : ReadM Nat := do
@@ -281,14 +322,18 @@ def wordOperators : List (String × Nat × Option Nat) :=
     ("bvuge", 2, some 2), ("bvslt", 2, some 2), ("bvsle", 2, some 2), ("bvsgt", 2, some 2),
     ("bvsge", 2, some 2), ("ubv_to_int", 1, some 1), ("sbv_to_int", 1, some 1)]
 
+/-- The operators on real numbers, whose names are also free in other scripts. -/
+def realOperators : List (String × Nat × Option Nat) :=
+  [("/", 2, none), ("to_real", 1, some 1), ("to_int", 1, some 1), ("is_int", 1, some 1)]
+
 /-- Names that belong to SMT-LIB's core and integers, and cannot be declared. -/
 def isTheorySymbol (s : String) : Bool :=
   s == "true" || s == "false" || operators.any (·.1 == s)
 
-/-- Apply an operator to a number of arguments that `operators` or
+/-- Apply an operator to a number of arguments that `operators`, `realOperators` or
 `wordOperators` allows. -/
-def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
-  match op, args with
+def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
+  match op, ← mixed args op with
   | "not", [a] => mkNot a op
   | "=>", as =>
     match as.reverse with
@@ -305,18 +350,22 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
   | "=", as => chain (fun a b => mk .eq [a, b] op) as
   | "distinct", as => mkDistinct as
   | "ite", [c, a, b] => mk .ite [c, a, b] op
-  | "+", as => leftAssoc (fun a b => mk .add [a, b] op) as
+  | "+", as => leftAssoc (mkAdd op) as
   | "-", [a] => mkNeg a
   | "-", as => leftAssoc mkSub as
-  | "*", as => leftAssoc (fun a b => mk .mul [a, b] op) as
+  | "*", as => leftAssoc (mkMul op) as
   | "div", as => leftAssoc (mkDivMod .div .quotient op) as
   | "mod", [a, b] => mkDivMod .mod .remainder op a b
   | "abs", [a] => do
-    let positive ← mk .le [← mkInt 0, a] op
+    let positive ← mkLe op (← if ← isReal a then mkReal 0 else mkInt 0) a
     mk .ite [positive, a, ← mkNeg a] op
-  | "<=", as => chain (fun a b => mk .le [a, b] op) as
+  | "/", as => do leftAssoc (mkRatio op) (← as.mapM (mkToReal · op))
+  | "to_real", [a] => mkToReal a op
+  | "to_int", [a] => mk .floor [a] op
+  | "is_int", [a] => do mk .eq [← mk .toReal [← mk .floor [a] op] op, a] op
+  | "<=", as => chain (mkLe op) as
   | "<", as => chain (fun a b => mkLt a b op) as
-  | ">=", as => chain (fun a b => mk .le [b, a] op) as
+  | ">=", as => chain (fun a b => mkLe op b a) as
   | ">", as => chain (fun a b => mkLt b a op) as
   | "concat", as => leftAssoc (fun a b => do mk (.concat (← widthOf b op)) [a, b] op) as
   | "bvnot", [a] => mkUnary .not op a
@@ -361,6 +410,7 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat :=
 def readSort : Sexp → ReadM Srt
   | .symbol "Bool" => return .bool
   | .symbol "Int" => return .int
+  | .symbol "Real" => return .real
   | .symbol s => do
     match (← get).sortNames[s]? with
     | some srt => return srt
@@ -396,7 +446,8 @@ inductive Task where
 def checkFresh (s : String) : ReadM Unit := do
   -- Logos uses functions with such names for selectors of the wrong constructor and for
   -- division by `0`.
-  if s.startsWith "@wrong_apply_sel_" || s == "@div_by_zero" || s == "@mod_by_zero" then
+  if s.startsWith "@wrong_apply_sel_" || s == "@div_by_zero" || s == "@mod_by_zero" ||
+      s == "@qdiv_by_zero" then
     unsupported s!"the reserved name {Sexp.quote s}"
   if isTheorySymbol s then malformed s!"{Sexp.quote s} is a symbol of the theory"
   if (← get).globals.contains s then malformed s!"{Sexp.quote s} is already declared"
@@ -447,6 +498,12 @@ def parseBits (text : String) : Option (Nat × Nat) :=
   | '#' :: 'x' :: ds => digits 16 4 ds
   | _ => none
 
+/-- The value of a decimal, such as `12.50`. -/
+def parseDecimal (text : String) : Option Rat := do
+  let [whole, part] := text.splitOn "." | none
+  guard (!whole.isEmpty && !part.isEmpty)
+  return mkRat ((← (whole ++ part).toNat?) : Nat) (10 ^ part.length)
+
 /-- Take off the attributes of a quantifier's body, and return its patterns. -/
 def splitPatterns : Sexp → Sexp × List (List Sexp)
   | .list (.reserved "!" :: t :: attributes) =>
@@ -463,7 +520,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
   let apply (args : List Sexp) (task : Task) : ReadM (Sum Nat (List Task)) :=
     return .inr (args.map (.read · locals) ++ [task])
   match t with
-  | .numeral n => return .inl (← mkInt n)
+  | .numeral n => return .inl (← if (← get).realNumerals then mkReal n else mkInt n)
   | .symbol s =>
     if let some i := locals.names[s]? then return .inl i
     match (← get).globals[s]? with
@@ -479,9 +536,10 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       unsupported s!"{Sexp.quote s} is not declared, or not known to Eremos"
   | .string _ => unsupported "strings"
   | .other text =>
-    match parseBits text with
-    | some (w, n) => return .inl (← mkWord w n)
-    | none => unsupported s!"the constant {text}"
+    match parseBits text, parseDecimal text with
+    | some (w, n), _ => return .inl (← mkWord w n)
+    | none, some q => return .inl (← mkReal q)
+    | none, none => unsupported s!"the constant {text}"
   | .list [.reserved "_", .symbol f, .numeral w] =>
     match f.dropPrefix? "bv" |>.bind (·.toNat?) with
     | some n =>
@@ -566,7 +624,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
         if let some (.constructor d c _) := (← get).globals[(f.drop 3).toString]? then
           if args.length ≠ 1 then malformed s!"wrong number of arguments for {Sexp.quote f}"
           return ← apply args (.node (.test d c) (Sexp.quote f) 1)
-      match (operators ++ wordOperators).find? (·.1 == f) with
+      match (operators ++ realOperators ++ wordOperators).find? (·.1 == f) with
       | none => unsupported s!"{Sexp.quote f} is not declared, or not known to Eremos"
       | some (_, least, greatest) =>
         if args.length < least || greatest.any (args.length > ·) then
@@ -705,6 +763,7 @@ where
     match ← readSort srt with
     | .bool => return .bool
     | .int => return .int
+    | .real => return .real
     | .word w => return .word w
     | .declared id => return .declared id
     | .datatype d => return .outer d.name d.block

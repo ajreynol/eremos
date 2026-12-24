@@ -27,7 +27,7 @@ theorem native_string_lit_ne {s t : String} (h : s ≠ t) :
 mutual
 
 theorem Field.toSmt_inj : ∀ {f g : Field}, f.toSmt = g.toSmt → f = g
-  | .bool, g, h | .int, g, h | .word _, g, h | .declared _, g, h => by
+  | .bool, g, h | .int, g, h | .real, g, h | .word _, g, h | .declared _, g, h => by
     cases g <;> simp_all [Field.toSmt]
   | .inner n, g, h => by
     cases g <;> simp only [Field.toSmt, SmtType.TypeRef.injEq, reduceCtorEq] at h
@@ -92,7 +92,8 @@ mutual
 
 theorem Field.inhabited : ∀ (f : Field) (all : Block), f.valid all = true → (∀ n, f ≠ .inner n) →
     __smtx_inhabited_type f.toSmt = true
-  | .bool, _, _, _ | .int, _, _, _ | .word _, _, _, _ | .declared _, _, _, _ => by
+  | .bool, _, _, _ | .int, _, _, _ | .real, _, _, _ | .word _, _, _, _
+  | .declared _, _, _, _ => by
     simp [Field.toSmt, __smtx_inhabited_type]
   | .inner n, _, _, h => absurd rfl (h n)
   | .outer n b, _, h, _ => by
@@ -157,7 +158,8 @@ mutual
 
 theorem Field.type_wf_rec : ∀ (f : Field) (all : Block), f.valid all = true → (∀ n, f ≠ .inner n) →
     __smtx_type_wf_rec f.toSmt = true
-  | .bool, _, _, _ | .int, _, _, _ | .word _, _, _, _ | .declared _, _, _, _ => by
+  | .bool, _, _, _ | .int, _, _, _ | .real, _, _, _ | .word _, _, _, _
+  | .declared _, _, _, _ => by
     simp [Field.toSmt, __smtx_type_wf_rec]
   | .inner n, _, _, h => absurd rfl (h n)
   | .outer n b, _, h, _ => by

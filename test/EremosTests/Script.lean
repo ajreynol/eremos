@@ -238,6 +238,17 @@ def multiples (rest : String) : String := wrapped s!"(and (< 0 u) {rest})"
 #guard outputs "(declare-const n Int) (declare-const p Int) (declare-const q Int) (assert (< 0 n))
   (assert (< (* n p) (* n q))) (assert (< (* n q) (+ (* n p) n))) (check-sat)" ["unsat"]
 
+/-! ## Real numbers -/
+
+-- Without integers, a numeral is a real number. A quotient of literals is one too.
+#guard outputs "(set-logic QF_LRA) (assert (= (+ 0.25 (/ 1 4)) 0.50)) (check-sat)" ["sat"]
+-- An integer among real numbers stands for a real number.
+#guard outputs "(declare-const n Int) (assert (< n (+ n 0.5))) (assert (= (to_real 2) 2.0))
+  (assert (= (to_int (- 0.5)) (- 1))) (assert (is_int 3.0)) (assert (not (is_int 0.5)))
+  (check-sat)" ["sat"]
+#guard outputs "(declare-const x Real) (assert (= x 0.0)) (check-sat) (get-model)"
+  ["sat", "(\n  (define-fun x () Real 0.0)\n)"]
+
 /-! ## Models with functions, declared sorts and datatypes -/
 
 #guard outputs "(declare-sort U 0) (declare-fun f (U Int) U) (declare-const a U) (declare-const b U)
@@ -422,13 +433,13 @@ def aligned (formula : String) : String :=
 
 /-! ## What Eremos does not support -/
 
-#guard outputs "(declare-const x Real) (check-sat)" ["unknown"]
+#guard outputs "(declare-const x String) (check-sat)" ["unknown"]
 #guard outputs "(declare-sort U 1) (check-sat)" ["unknown"]
-#guard outputs "(declare-const x Int) (assert (= (/ x 2) 1)) (check-sat)" ["unknown"]
+#guard outputs "(declare-const x Int) (assert (= (sin x) 1)) (check-sat)" ["unknown"]
 #guard outputs "(frobnicate) (check-sat)" ["unknown"]
 #guard outputs "(set-option :global-declarations true) (check-sat)" ["unknown"]
 -- It affects every later answer, also those after `pop`, until `reset`.
-#guard outputs "(push) (declare-const r Real) (pop) (check-sat) (reset-assertions)
+#guard outputs "(push) (declare-const r String) (pop) (check-sat) (reset-assertions)
   (check-sat) (reset) (check-sat)" ["unknown", "unknown", "sat"]
 #guard outputs "(check-sat-assuming (z)) (check-sat)" ["unknown", "unknown"]
 #guard outputs "(get-value (x)) (check-sat)" ["unsupported", "sat"]

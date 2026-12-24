@@ -117,6 +117,15 @@ def v : Node := ⟨.const "v" (.word 4), []⟩
 #guard reads "(f y)" [y, x, ⟨.add, [0, 1]⟩]
 #guard reads "(! p :note (a b) :flag)" [p]
 
+#guard reads "1.50" [⟨.real (3 / 2), []⟩]
+#guard reads "(- 1.5)" [⟨.real (-3 / 2), []⟩]
+#guard reads "(/ 1 3)" [⟨.real (1 / 3), []⟩]
+#guard reads "(/ x 2)" [x, ⟨.toReal, [0]⟩, ⟨.real (1 / 2), []⟩, ⟨.realMul, [2, 1]⟩]
+#guard reads "(+ x 1.5)" [x, ⟨.real (3 / 2), []⟩, ⟨.toReal, [0]⟩, ⟨.realAdd, [2, 1]⟩]
+#guard reads "(<= 1.5 x)" [⟨.real (3 / 2), []⟩, x, ⟨.toReal, [1]⟩, ⟨.realLe, [0, 2]⟩]
+#guard isMalformed "(div x 1.5)"
+#guard isMalformed "(to_int x)"
+
 #guard reads "#b0101" [⟨.word 4 5, []⟩]
 #guard reads "#xaF" [⟨.word 8 175, []⟩]
 #guard reads "(_ bv5 4)" [⟨.word 4 5, []⟩]
@@ -177,7 +186,7 @@ def patterns (text : String) : Option (Array (Nat × List Nat)) :=
 #guard isMalformed "(forall (z) p)"
 #guard isMalformed "(exists ((z Int)) p q)"
 #guard isMalformed "(forall ((x Int)) (x 1))"
-#guard isUnsupported "(forall ((z Real)) p)"
+#guard isUnsupported "(forall ((z String)) p)"
 #guard isUnsupported "(forall ((z Int)) (! (<= z 1) :named n))"
 
 #guard isMalformed "()"
@@ -217,8 +226,6 @@ def patterns (text : String) : Option (Array (Nat × List Nat)) :=
 
 #guard isUnsupported "z"
 #guard isUnsupported "(g x)"
-#guard isUnsupported "1.5"
 #guard isUnsupported "\"s\""
-#guard isUnsupported "(/ x 2)"
 
 end EremosTests.Reader

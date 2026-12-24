@@ -28,6 +28,7 @@ variable (names : Names)
 def showSort : Srt → String
   | .bool => "Bool"
   | .int => "Int"
+  | .real => "Real"
   | .word w => s!"(_ BitVec {w})"
   | .declared id => names.sorts.getD id s!"@{id}"
   | .datatype d => Sexp.quote d.name
@@ -39,6 +40,9 @@ def showVal : Val → String
   | .word w x => "#b" ++ String.ofList ((List.range w).reverse.map fun k =>
     if x.getLsbD k then '1' else '0')
   | .int n => if n < 0 then s!"(- {n.natAbs})" else toString n
+  | .real q =>
+    let size := if q.den = 1 then s!"{q.num.natAbs}.0" else s!"(/ {q.num.natAbs}.0 {q.den}.0)"
+    if q < 0 then s!"(- {size})" else size
   | .element s n => s!"(as @{n} {showSort names (.declared s)})"
   | .built d c fields =>
     let name := names.constructors.getD (d, c) s!"@{c}"

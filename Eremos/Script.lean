@@ -88,7 +88,11 @@ def block (s : Script) (what : String) : Outcome :=
 
 def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
   match name, args with
-  | "set-logic", [.symbol _] | "set-info", .keyword _ :: _ => done s
+  | "set-logic", [.symbol logic] =>
+    -- Without integers, a numeral is a real number.
+    let realNumerals := ["LRA", "NRA", "RDL"].any fun name => logic.endsWith name
+    done { s with builder := { s.builder with realNumerals } }
+  | "set-info", .keyword _ :: _ => done s
   | "set-option", [.keyword ":global-declarations", .symbol "true"] => s.block "global declarations"
   | "set-option", .keyword _ :: _ => done s
   | "declare-const", [.symbol x, srt] =>

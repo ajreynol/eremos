@@ -19,6 +19,7 @@ mutual
 inductive Field where
   | bool
   | int
+  | real
   | word (width : Nat)
   | declared (id : Nat)
   /-- A datatype of the block that the field is in. -/
@@ -75,7 +76,7 @@ mutual
 def Field.valid : Field → (all : Block) → Bool
   | .inner n, all => all.has n
   | .outer n b, _ => b.has n && b.validIn b
-  | .bool, _ | .int, _ | .word _, _ | .declared _, _ => true
+  | .bool, _ | .int, _ | .real, _ | .word _, _ | .declared _, _ => true
 
 def Fields.valid : Fields → (all : Block) → Bool
   | .nil, _ => true
@@ -114,6 +115,7 @@ instance : Repr Datatype := ⟨fun d _ => repr d.name⟩
 inductive Srt where
   | bool
   | int
+  | real
   /-- Bit-vectors of the given width. -/
   | word (width : Nat)
   /-- A sort that a script declares, about which nothing is known. The number tells such
@@ -128,6 +130,7 @@ def Field.srt (all : Block) (hall : all.validIn all = true) :
     (f : Field) → f.valid all = true → Srt
   | .bool, _ => .bool
   | .int, _ => .int
+  | .real, _ => .real
   | .word w, _ => .word w
   | .declared id, _ => .declared id
   | .inner n, h => .datatype ⟨n, all, by rw [hall, Bool.and_true]; simpa [Field.valid] using h⟩

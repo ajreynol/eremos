@@ -533,7 +533,7 @@ def _root_.Eremos.Val.dom : Val → Option Dom
   | .bool b => some (.bool b)
   | .int n => some (.num (.point n))
   | .word _ x => some (.num (.point x.toNat))
-  | .element _ _ => none
+  | .real _ | .element _ _ => none
   | .built d c _ => some (.oneOf d.size (2 ^ c))
 
 /-- Why a cover holds. -/

@@ -172,6 +172,37 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
       cases h
       simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
+  · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt, native_rat_to_real]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_plus, native_rplus]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_mult, native_rmult]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_leq, native_rleq]
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at h
+    · next hk =>
+      have := hm.values _ _ _ rfl h
+      simpa [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, Symbol.den, Symbol.ratio, native_qdiv_by_zero_id, functionType,
+        Srt.toSmt, __smtx_to_real_coerce, native_mk_real] using this
+    · next hk =>
+      cases h
+      simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, __smtx_model_eval_qdiv_total, native_rdiv_total,
+        __smtx_to_real_coerce, native_mk_real]
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_to_real,
+      native_int_to_real]
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, __smtx_model_eval_to_int,
+      native_real_to_int]
+    rfl
   · cases hts
     split at h
     · next hn => cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt, Nat.mod_eq_of_lt hn]

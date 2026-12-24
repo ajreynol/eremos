@@ -35,6 +35,7 @@ mutual
 noncomputable def Val.toSmt : Val → SmtValue
   | .bool b => .Boolean b
   | .int n => .Numeral n
+  | .real q => .Real q
   | .word w x => wordValue w x.toNat
   | .element s n => .UValue s (n : ℝ)
   | .built d c us => d.built c (Val.allToSmt us)
@@ -70,7 +71,7 @@ theorem Datatype.built_inj' {d e : Datatype} {c k : Nat} {us vs : List SmtValue}
 mutual
 
 theorem Val.toSmt_inj : ∀ {u v : Val}, u.toSmt = v.toSmt → u = v
-  | .bool _, v, h | .int _, v, h | .element _ _, v, h => by
+  | .bool _, v, h | .int _, v, h | .real _, v, h | .element _ _, v, h => by
     cases v with
     | built d c us =>
       rcases d.built_cases c (allToSmt us) with ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> simp [toSmt, h'] at h
@@ -120,7 +121,7 @@ mutual
 
 theorem Val.isValueOf {m : Model} : ∀ v : Val, v.proper m.sizes = true →
     IsValueOf m.sorts v.srt.toSmt v.toSmt
-  | .bool _, _ | .int _, _ => by
+  | .bool _, _ | .int _, _ | .real _, _ => by
     simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical]
   | .element s k, h => by
     have : (k : ModelId) ∈ m.sorts s := by

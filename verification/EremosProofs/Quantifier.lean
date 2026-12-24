@@ -418,7 +418,7 @@ theorem substitution_sound {env : Env} (henv : env.Good p) {pairs : List (Nat ×
 
 /-- The sorts whose values are all canonical because of their type. -/
 def Srt.isBasic : Srt → Bool
-  | .bool | .int | .word _ => true
+  | .bool | .int | .real | .word _ => true
   | .declared _ | .datatype _ => false
 
 omit hp in
@@ -487,6 +487,7 @@ theorem den_ranges {M : SmtModel} (hM : model_wf M) {i : Nat} {s : Srt}
     cases s with
     | bool => obtain ⟨b, hb⟩ := eq_boolean_of_typeof ht; simp [hb, __smtx_value_canonical]
     | int => obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht; simp [hn, __smtx_value_canonical]
+    | real => obtain ⟨x, hx⟩ := eq_real_of_typeof ht; simp [hx, __smtx_value_canonical]
     | word w =>
       obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
       rw [hn]

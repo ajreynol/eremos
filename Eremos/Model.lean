@@ -20,6 +20,8 @@ was found, but **"no `Val` works" does not mean "unsatisfiable"**. -/
 inductive Val where
   | bool (b : Bool)
   | int (n : Int)
+  /-- A rational number. No other real number is a value here. -/
+  | real (q : Rat)
   | word (width : Nat) (x : BitVec width)
   /-- One of the values of a declared sort. Different numbers are different values. -/
   | element (sort n : Nat)
@@ -33,6 +35,7 @@ mutual
 def Val.same : Val → Val → Bool
   | .bool a, .bool b => a == b
   | .int m, .int n => m == n
+  | .real p, .real q => p == q
   | .word u x, .word v y => u == v && x.toNat == y.toNat
   | .element s m, .element t n => s == t && m == n
   | .built d c us, .built e k vs => c == k && allSame us vs && decide (d = e)
@@ -48,7 +51,7 @@ end
 mutual
 
 theorem Val.same_iff : ∀ (u v : Val), u.same v = true ↔ u = v
-  | .bool _, v | .int _, v | .element _ _, v => by cases v <;> simp [Val.same]
+  | .bool _, v | .int _, v | .real _, v | .element _ _, v => by cases v <;> simp [Val.same]
   | .word u x, v => by
     cases v with
     | word v y =>
@@ -79,6 +82,7 @@ instance : DecidableEq Val := fun u v => decidable_of_iff _ (Val.same_iff u v)
 def Val.srt : Val → Srt
   | bool _ => .bool
   | int _ => .int
+  | real _ => .real
   | word w _ => .word w
   | element s _ => .declared s
   | built d _ _ => .datatype d
@@ -103,6 +107,7 @@ an obvious one. -/
 def Srt.default : Srt → Option Val
   | .bool => some (.bool false)
   | .int => some (.int 0)
+  | .real => some (.real 0)
   | .word w => some (.word w 0)
   | .declared s => some (.element s 0)
   | .datatype _ => none
@@ -120,6 +125,9 @@ def Symbol.quotient : Symbol := ⟨"@div_by_zero", [.int], .int⟩
 
 /-- `x mod 0`, as a function of `x`. -/
 def Symbol.remainder : Symbol := ⟨"@mod_by_zero", [.int], .int⟩
+
+/-- `x / 0`, as a function of `x`. -/
+def Symbol.ratio : Symbol := ⟨"@qdiv_by_zero", [.real], .real⟩
 
 /-- The field with index `k` that a selector for the constructor `c` gives, as a function of
 the values that other constructors build. -/
