@@ -422,11 +422,15 @@ quantifier can always produce more.
 
 **Products of terms that are equal to others (done).** The verifier writes `Mul x y` for `x * y`
 and says what it means with a quantifier, so the terms in a product are often known only up to
-equations. Five things deal with that:
+equations. Seven things deal with that:
 
 - **Products are functions for the closure,** and the order of their factors does not matter.
 - **The search asks for a product** if a factor equals a sum, or if two inequalities could
   then be multiplied and the solution of the simplex violates the result.
+- **A factor can equal a product.** Then `x * (y * z)` and `(x * y) * z` are one product of three
+  terms. A term can equal a product of itself, so this ends at degree 4.
+- **It asks for products that equal no term** if nothing else is left to do. `a < c` and `b ≤ d`
+  give `a * b < c * d` only through `a * d`, which the script does not have.
 - **It asks for a division by a literal** if the divisor equals that in the cell. The division by the
   literal is linear, and the two are equal because their arguments are.
 - **Bounds of sums are multiplied too.** A script says `Sub y x ≥ 1`, and `Sub y x = y - x` comes
@@ -446,6 +450,10 @@ take less than 2.
 Two inequalities that hold in the solution of the simplex can only have a product that does not if some
 product of their terms has a wrong value there. So only pairs with such terms are multiplied, which
 saves a fifth of the time in the files with products, and half in some.
+
+Two splits compete once the cell has no other gap: one for a product that is wrong, and one for a
+term that does not have the value that its arguments give it. Neither has to end. With the first one
+always ahead, two files with a model were lost, one of which took 0.02 seconds. So they take turns.
 
 Without functions the closure stays off. Turning it on for all products lost 2 of the 26 files of
 QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.
@@ -608,6 +616,22 @@ cvc5 refutes, Eremos refutes 212 in 5 seconds, and 183 without these parts. What
   come long after the first. The search only asked for the axioms of new terms, and so it stayed in
   cells that an axiom contradicts.
 
+**Masks as division (done).** Code that aligns addresses mixes `x & ~(2^25 - 1)` with sums and
+comparisons. Bit by bit, `x - (x & ~(2^25 - 1)) < 2^25` has a carry at each of 64 places. As
+integers, it is one division: the mask gives `2^25 * (x div 2^25)`, which the simplex knows. So an
+[axiom](../Eremos/Cover/Axioms.lean) says this of each `field`, that is, of consecutive bits that a
+constant mask, a shift by a constant or an extraction picks. Two things were needed for it to help:
+
+- **The constant is often a sum.** Nobody writes the mask as a literal. The axiom works out what
+  `~(size - 1)` is from the table of sums.
+- **Two words that differ are split by their order first,** if both are known as integers. The
+  position where they differ says nothing to the simplex.
+
+Six facts about multiples of `2^25` at width 64 take 0.01 seconds each, and none was refuted in 5
+before. In 5,500 random formulas with masks, shifts and extraction, Eremos and cvc5 never contradict
+each other. But of the last 4,000, half of which also have a function, 46 have a model that only cvc5
+finds in 5 seconds. For 42 of them this was so before.
+
 **The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
 seconds and with 14 at a time:
 
@@ -621,6 +645,11 @@ seconds and with 14 at a time:
 
 For the 817 files that both refute, Eremos takes 51 seconds and cvc5 365. cvc5 runs with its
 default options. No refutation was rejected.
+
+The target has a second family of 779 files, from projects that use more arithmetic. Half of them
+guided the work on products and masks. Of the 379 others, each in 5 seconds and with 11 at a time,
+Eremos refutes 329 and cvc5 287. Only Eremos refutes 49, and only cvc5 7. For the 280 that both
+refute, Eremos takes 27 seconds and cvc5 109.
 
 **Still to do:**
 

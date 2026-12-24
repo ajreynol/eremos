@@ -201,6 +201,24 @@ def dividing (rest : String) (lines : List String) : Bool :=
   (assert (not (= (E (* 8 x) 8) x))) (check-sat)" ["unsat"]
 #guard outputs "(declare-fun @div_by_zero (Int) Int) (check-sat)" ["unknown"]
 
+/-! ## Products that no term stands for -/
+
+/-- A problem in which a quantified definition hides the multiplication. -/
+def wrapped (rest : String) : String :=
+  "(declare-fun Mul (Int Int) Int) (declare-fun Mod (Int Int) Int) (declare-const x Int)
+  (declare-const y Int) (declare-const z Int) (declare-const u Int)
+  (assert (forall ((x Int) (y Int)) (! (= (Mul x y) (* x y)) :pattern ((Mul x y)))))
+  (assert (forall ((x Int) (y Int)) (! (= (Mod x y) (mod x y)) :pattern ((Mod x y)))))
+  (assert " ++ rest ++ ") (check-sat)"
+
+-- A factor that is itself a product.
+#guard outputs (wrapped "(distinct (Mul x (Mul y z)) (Mul (Mul x y) z))") ["unsat"]
+#guard outputs (wrapped "(and (= x (Mul y u)) (distinct (Mul x z) (Mul y (Mul u z))))") ["unsat"]
+-- Between the products of two inequalities.
+#guard outputs (wrapped "(and (< 0 x y) (< 0 z) (<= z u) (>= (Mul x z) (Mul y u)))") ["unsat"]
+#guard outputs (wrapped "(and (< 0 x) (distinct (Mod x x) 0))") ["unsat"]
+#guard outputs (wrapped "(and (<= 0 x) (< x y) (distinct (Mod x y) x))") ["unsat"]
+
 /-! ## Models with functions, declared sorts and datatypes -/
 
 #guard outputs "(declare-sort U 0) (declare-fun f (U Int) U) (declare-const a U) (declare-const b U)
@@ -358,6 +376,30 @@ def shifts (formula : String) : String :=
 -- Three equations together, modulo `2 ^ 64`.
 #guard outputs (shifts "(and (= y (bvsub n one)) (= j (bvadd s one)) (= s (bvor x y))
   (distinct (bvadd x (bvsub n (bvand x y))) j))") ["unsat"]
+
+/-! ## Masks as division -/
+
+/-- A problem about the multiples of `2 ^ 25`, in which `low x` is the largest one up to `x`. -/
+def aligned (formula : String) : String :=
+  "(define-sort W () (_ BitVec 64)) (declare-const x W) (declare-const y W) (declare-const s W)
+  (define-fun size () W (_ bv33554432 64)) (define-fun one () W (_ bv1 64))
+  (define-fun low ((x W)) W (bvand x (bvnot (bvsub size one))))
+  (assert " ++ formula ++ ") (check-sat)"
+
+#guard outputs (aligned "(bvuge (bvsub x (low x)) size)") ["unsat"]
+#guard outputs (aligned "(bvuge (bvsub x (low x)) (bvsub size one))") ["sat"]
+#guard outputs (aligned "(and (bvult (low x) (low y)) (bvult (low y) (bvadd (low x) size)))") ["unsat"]
+#guard outputs (aligned "(and (bvult (low x) (bvmul y size))
+  (bvult (bvmul y size) (bvadd (low x) size)))") ["unsat"]
+#guard outputs (aligned "(and (bvule (bvmul y size) x) (bvult x (bvadd (bvmul y size) size))
+  (distinct (low x) (bvmul y size)))") ["unsat"]
+#guard outputs (aligned "(and (bvult (bvmul y size) x) (bvule x (bvadd (bvmul y size) size))
+  (distinct (low (bvsub x one)) (bvmul y size)))") ["unsat"]
+#guard outputs (aligned "(and (bvule (bvmul y size) x) (bvule x (bvadd (bvmul y size) size))
+  (distinct (low x) (bvmul y size)))") ["sat"]
+-- The bits from 25 to 29, by a mask, by a shift and by extraction.
+#guard outputs (aligned "(distinct (bvlshr (bvand x (bvmul (_ bv31 64) size)) (_ bv25 64))
+  ((_ zero_extend 59) ((_ extract 29 25) x)))") ["unsat"]
 
 /-! ## What Eremos does not support -/
 

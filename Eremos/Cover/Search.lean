@@ -215,6 +215,9 @@ structure Search where
   /-- How often the search looked at fractions in the solution of the simplex, less how often it did
   something else. -/
   fractions : Nat := 0
+  /-- Whether the next split is for a product, and not for a term that has the wrong value. Neither
+  has to end. -/
+  forProduct : Bool := true
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -1094,16 +1097,23 @@ def matters (ctx : Context) (s : Search) (i : Nat) : Bool :=
 
 * they are equal in the solution of the simplex, or
 * they are factors of products that are wrong in it. Their order is an inequality, which can be
-  multiplied by others. -/
-def separate (ctx : Context) (s : Search) : Option Nat :=
+  multiplied by others.
+
+If `words` is true, this is about bit-vectors instead, of which both are sums or fields. -/
+def separate (ctx : Context) (s : Search) (words : Bool := false) : Option Nat :=
+  let numeric (t : Nat) : Bool := match ctx.sorts[t]! with
+    | some .int => !words
+    | some (.word _) => words &&
+      (ctx.graph.index.contains ⟨.wordToInt, [t]⟩ || ctx.linears[t]!.terms.isEmpty)
+    | _ => false
   let undecided (t : Nat) : Bool := s.doms[t]!.point?.isNone
   let factors := wrongFactors ctx s
   ctx.comparisons.findSome? fun (i, j, k) =>
     if !s.doms[i]!.itv.isFalse || !undecided j || !undecided k then none
-    else if ctx.sorts[ctx.graph.nodes[i]!.args.headD 0]! != some .int then none
+    else if !ctx.graph.nodes[i]!.args.all numeric then none
     else if !matters ctx s i then none
-    else match ctx.graph.nodes[i]!.args with
-      | [a, b] =>
+    else match ctx.graph.nodes[i]! with
+      | ⟨.eq, [a, b]⟩ =>
         let x := ctx.linears[a]!.sub ctx.linears[b]!
         let multiplied := !factors.isEmpty && !x.terms.isEmpty &&
           x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
@@ -1259,18 +1269,28 @@ def shared (ctx : Context) (s : Search) : Option (Nat × Nat) × List (Nat × Na
 /-- The most products to ask for at once. -/
 def maxProducts : Nat := 20
 
-/-- Products that equal others, because a factor is replaced by an equal term. They are of use if
-the solution of the simplex is wrong about a product, and
+/-- The highest degree of a product of products to ask for. A term can equal a product of itself, so
+there is no end without this. -/
+def maxDegree : Nat := 4
 
-* the other term is a sum, so that the product is one of other terms, or
-* two inequalities can be multiplied once the product is there. -/
-def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
+/-- Products that would be of use, because the solution of the simplex is wrong about one that there
+is. That is so if
+
+* a factor of that one equals a sum or a product, so that this is a sum of other products, or
+* two inequalities can be multiplied once the product is there, and the solution violates that.
+
+If `new` is false, then the products of the second kind have to equal others. If it is true, they
+have to be right in the solution so far, but there can be no term for them. All factors are terms
+that are factors already. -/
+def missingProducts (ctx : Context) (s : Search) (new : Bool := false) :
+    List (Nat × Nat) := Id.run do
   let a := ctx.arithmetic
   if !ctx.equations.enabled || a.products.isEmpty then return []
   let g := ctx.graph
   let value := s.bounds.valueOf a
   let root (t : Nat) : Nat := s.classes.root[t]!
   let known (t u : Nat) : Bool := g.index.contains ⟨.mul, [t, u]⟩ || g.index.contains ⟨.mul, [u, t]⟩
+  let degree (t : Nat) : Nat := g.polynomials[t]!.foldl (fun n (m, _) => max n m.length) 0
   let mut found := []
   let mut wrong := []
   for q in a.products do
@@ -1278,7 +1298,9 @@ def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run d
     wrong := (root q.a, root q.b) :: wrong
     for (t, u) in [(q.a, q.b), (q.b, q.a)] do
       for t' in s.classes.terms[root t]! do
-        if t' != t && g.linears[t']! != .term t' && !g.linears[t']!.terms.isEmpty && !known t' u then
+        let product := g.nodes[t']!.op matches .mul && degree t' + degree u ≤ maxDegree
+        if t' != t && (product || g.linears[t']! != .term t') && !g.linears[t']!.terms.isEmpty &&
+            !known t' u then
           found := (t', u) :: found
   -- The products by the classes of their factors.
   let classes := a.products.foldl (init := ({} : Std.HashMap (Nat × Nat) Nat)) fun m q =>
@@ -1287,13 +1309,19 @@ def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run d
   let about (x : Linear) : Bool := x.terms.all fun (t, _) => roots.contains (root t)
   let factors := Bounds.factorsIn a g.linears s.doms (a.sums.filter (about g.linears[·]!)) <|
     (Array.range a.bounds.size).filter (about a.bounds[·]!.expression)
-  let name (t u : Nat) : Option Nat := classes[(root t, root u)]?
+  -- What a product has too much in the solution.
+  let excess (t u : Nat) : Option Rat :=
+    match classes[(root t, root u)]? with
+    | some node => some (value (.term node) - value (.term t) * value (.term u))
+    | none => if new then some 0 else none
   for (i, j) in Bounds.suspects factors wrong root do
     if found.length ≥ maxProducts then break
     let (_, _, x) := factors[i]!
     let (_, _, y) := factors[j]!
-    let some e := x.times name y | continue
-    if value e < 0 then
+    let some e := x.terms.foldl (init := some (value x * value y)) fun e (t, a) =>
+      y.terms.foldl (init := e) fun e (u, b) => do return (← e) + ((a * b : Int) : Rat) * (← excess t u)
+      | continue
+    if e < 0 then
       for (t, _) in x.terms do
         for (u, _) in y.terms do
           if !known t u && !found.contains (t, u) then found := (t, u) :: found
@@ -1709,6 +1737,9 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         modify fun s => { s with work := s.work + ctx.problem.nodes.size }
         if ctx.problem.holds m then return .done (.candidate m)
     if ctx.rich then
+      if let some t := separate ctx s true then
+        guess t (.bool s.phase[t]!)
+        return ← loop limit restarts nextRestart
       let (split, bits) := positions ctx s
       if let some (t, d) := split then
         guess t d
@@ -1751,9 +1782,16 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       let mut requests := pairs.filterMap fun (a, b) =>
         if missing a b then some (.equation a b) else none
       requests := unfolds ++ knownDivisions ctx s ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
+      let mut (instances, waiting) := ([], false)
+      if ctx.justify then (instances, waiting) ← findInstances .relevant
+      if requests.isEmpty && instances.isEmpty then
+        requests := (missingProducts ctx s true).map fun (a, b) => .product a b
       if ctx.justify then
-        let mut (instances, waiting) ← findInstances .relevant
         -- Look further when there is nothing more to find.
+        if requests.isEmpty && instances.isEmpty then
+          if let some (t, d) := wrongProduct ctx s then
+            guess t d
+            return ← loop limit restarts nextRestart
         if requests.isEmpty && instances.isEmpty && !waiting then
           (instances, waiting) ← findInstances .ground
         requests := requests ++ instances
@@ -1772,6 +1810,11 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         if ctx.justify then
           if holds && b.wrong.isEmpty then return .examine b
         else if holds then return .done (.candidate (b.model ctx.graph))
+        modify fun s => { s with forProduct := !s.forProduct }
+        if s.forProduct then
+          if let some (t, d) := wrongProduct ctx s then
+            guess t d
+            return ← loop limit restarts nextRestart
         if let some split := repair ctx s b then
           match split with
           | .inl (t, d) =>
@@ -1780,10 +1823,10 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
           | .inr request => return .grow [request]
       if ctx.justify then
         modify fun s => { s with models := s.models + 1 }
-        let (instances, waiting) ← findInstances .sorts
-        let instances := if passed then instances.take maxPassed else instances
-        unless instances.isEmpty do return .grow instances
-        if waiting then
+        let (others, later) ← findInstances .sorts
+        let others := if passed then others.take maxPassed else others
+        unless others.isEmpty do return .grow others
+        if later then
           modify fun s => { s with generation := s.generation + 1 }
           backtrack 0
           return ← loop limit restarts nextRestart

@@ -49,6 +49,47 @@ theorem true_extend {p : Problem} (hp : p.wellFormed = true) (nodes : Array Node
 
 section
 
+/-- The bits of a mask, as arithmetic. -/
+theorem and_mask (x n l : Nat) :
+    x &&& ((2 ^ n - 1) * 2 ^ l) = x / 2 ^ l % 2 ^ n * 2 ^ l := Nat.eq_of_testBit_eq fun k => by
+  rw [Nat.testBit_and, Nat.testBit_mul_two_pow, Nat.testBit_mul_two_pow, Nat.testBit_mod_two_pow,
+    Nat.testBit_two_pow_sub_one, Nat.testBit_div_two_pow]
+  by_cases h : l ≤ k
+  · simp [h, Nat.sub_add_cancel h, Bool.and_comm]
+  · simp [h]
+
+/-- The number in a field, for one in the whole. -/
+def Field.apply (f : Field) (x : Nat) : Nat :=
+  (match f.width with
+    | some n => x / 2 ^ f.low % 2 ^ n
+    | none => x / 2 ^ f.low) * 2 ^ f.back
+
+theorem maskOf_apply {w a c x : Nat} {f : Field} (hx : x < 2 ^ w) (h : maskOf w a c = some f) :
+    f.arg = a ∧ f.apply x = x &&& c := by
+  unfold maskOf at h
+  dsimp only at h
+  generalize Bits.lowestOne c = l at h
+  generalize (c / 2 ^ l).log2 + 1 = n at h
+  split at h
+  · next hc =>
+    obtain rfl := Option.some.inj h
+    refine ⟨rfl, ?_⟩
+    rw [hc, and_mask, Field.apply]
+    split
+    · next m hm =>
+      split at hm
+      · simp at hm
+      · obtain rfl := Option.some.inj hm; rfl
+    · next hm =>
+      split at hm
+      · next hw =>
+        have : x / 2 ^ l < 2 ^ n := by
+          rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos l), ← Nat.pow_add, Nat.add_comm, ← hw]
+          exact hx
+        rw [Nat.mod_eq_of_lt this]
+      · simp at hm
+  · simp at h
+
 variable {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} (hM : model_wf M)
 include hp hM
 
@@ -351,6 +392,120 @@ theorem disjointCovers_sound {index : Index} {w i : Nat} {overlap value : Option
       rw [hiff', ← hxy'.1, ← hxy'.2]
       refine h o v ho hv ?_
       rw [hxy.1, hiff.1 rfl, ← hxy.2, (spec_word (spec_find hp hM hz)).1]
+  · simp
+
+theorem constantAt_eq {w i c x : Nat} (hx : x < 2 ^ w) (hi : p.den M i = wordValue w x)
+    (h : constantAt (p.sums p.linears) w i = some c) : c = x := by
+  unfold constantAt at h
+  split at h
+  · next k hk =>
+    have hsum := sums_sound (fun i hi => p.spec hp hM (i := i) hi) i w x hi hx
+    rw [hk] at hsum
+    have hsum := hsum.eq
+    simp only [Linear.eval, Linear.evalTerms, Int.add_zero] at hsum
+    rw [Int.emod_eq_of_lt (a := (x : Int)) (by omega) (by exact_mod_cast hx)] at hsum
+    obtain rfl := Option.some.inj h
+    rw [hsum, Int.toNat_natCast]
+  · simp at h
+
+/-- A node that is a field has the value that the field gives. -/
+theorem fieldOf_sound {i : Nat} {n : Node} {f : Field}
+    (hspec : n.op.Spec (n.args.map (p.den M)) (p.den M i))
+    (h : fieldOf (p.sums p.linears) n = some f) :
+    ∃ w w' x, x < 2 ^ w ∧ f.apply x < 2 ^ w' ∧ p.den M f.arg = wordValue w x ∧
+      p.den M i = wordValue w' (f.apply x) := by
+  unfold fieldOf at h
+  split at h
+  · next w a b =>
+    obtain ⟨x, y, hx, hy, hxy, hi⟩ := spec_wordBinary hspec
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+    rw [WordBinary.apply] at hi
+    split at h
+    · next c hc =>
+      obtain rfl := constantAt_eq hp hM hy hxy.2 hc
+      obtain ⟨rfl, hf⟩ := maskOf_apply hx h
+      have hlt : x &&& c < 2 ^ w := Nat.lt_of_le_of_lt Nat.and_le_left hx
+      rw [Nat.mod_eq_of_lt hlt] at hi
+      exact ⟨w, w, x, hx, hf ▸ hlt, hxy.1, hf ▸ hi⟩
+    · obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.1 h
+      obtain rfl := constantAt_eq hp hM hx hxy.1 hc
+      obtain ⟨rfl, hf⟩ := maskOf_apply hy h
+      have hlt : c &&& y < 2 ^ w := Nat.lt_of_le_of_lt Nat.and_le_left hx
+      rw [Nat.mod_eq_of_lt hlt] at hi
+      rw [Nat.and_comm] at hf
+      exact ⟨w, w, y, hy, hf ▸ hlt, hxy.2, hf ▸ hi⟩
+  · next w a b =>
+    obtain ⟨x, y, hx, hy, hxy, hi⟩ := spec_wordBinary hspec
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+    split at h
+    · next k hk =>
+      obtain rfl := constantAt_eq hp hM hy hxy.2 hk
+      split at h
+      · next hlt =>
+        obtain rfl := Option.some.inj h
+        have hle : x / 2 ^ k < 2 ^ w := Nat.lt_of_le_of_lt (Nat.div_le_self ..) hx
+        rw [WordBinary.apply, ite_eq_left hlt, Nat.mod_eq_of_lt hle] at hi
+        have hf : Field.apply { arg := a, low := k, width := none, back := 0 } x = x / 2 ^ k := by
+          simp [Field.apply]
+        exact ⟨w, w, x, hx, hf ▸ hle, hxy.1, hf ▸ hi⟩
+      · simp at h
+    · simp at h
+  · next h' l a =>
+    obtain rfl := Option.some.inj h
+    generalize hus : [a].map (p.den M) = us at hspec
+    generalize p.den M i = r at hspec
+    cases hspec with
+    | @extract w _ _ x _ _ hx =>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+      have hf : Field.apply { arg := a, low := l, width := some (h' + 1 - l), back := 0 } x =
+          x / 2 ^ l % 2 ^ (h' + 1 - l) := by simp [Field.apply]
+      exact ⟨w, h' + 1 - l, x, hx, hf ▸ Nat.mod_lt _ (Nat.two_pow_pos _), hus, by rw [hf]⟩
+  · simp at h
+
+theorem fieldCovers_sound {index : Index} {i : Nat} {n : Node}
+    (hspec : n.op.Spec (n.args.map (p.den M)) (p.den M i)) :
+    ∀ c ∈ fieldCovers p p.tables index i n, Holds c (p.den M) := by
+  unfold fieldCovers Problem.tables
+  dsimp only
+  split
+  · next e he =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+    obtain ⟨f, hf, a, ha, q, hq, r, hr, k, hk, t, ht, z, hz, he⟩ := he
+    obtain ⟨w, w', x, hx, hlt, harg, hi⟩ := fieldOf_sound hp hM hspec hf
+    obtain ⟨_, _, _, hargs, ha⟩ := spec_wordToInt (spec_find hp hM ha)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    obtain ⟨_, rfl⟩ := wordValue_inj (harg.symm.trans hargs)
+    obtain ⟨_, _, hargs, hq⟩ := spec_div (spec_find hp hM hq)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    obtain rfl := SmtValue.Numeral.inj (ha.symm.trans hargs)
+    have hr : p.den M r = .Numeral ((match f.width with
+        | some n => x / 2 ^ f.low % 2 ^ n
+        | none => x / 2 ^ f.low : Nat) : Int) := by
+      split at hr
+      · next n hn =>
+        obtain ⟨_, _, hargs, hr⟩ := spec_mod (spec_find hp hM hr)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+        obtain rfl := SmtValue.Numeral.inj (hq.symm.trans hargs)
+        rw [hr, hn]
+        push_cast
+        rfl
+      · next hn =>
+        obtain rfl := Option.some.inj hr
+        rw [hq, hn]
+        push_cast
+        rfl
+    have hk := spec_int (spec_find hp hM hk)
+    obtain ⟨_, _, hargs, ht⟩ := spec_mul (spec_find hp hM ht)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    obtain rfl := SmtValue.Numeral.inj (hk.symm.trans hargs.1)
+    obtain rfl := SmtValue.Numeral.inj (hr.symm.trans hargs.2)
+    obtain ⟨_, _, _, hargs, hz⟩ := spec_wordToInt (spec_find hp hM hz)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    obtain ⟨_, rfl⟩ := wordValue_inj (hi.symm.trans hargs)
+    refine equation_true (spec_find hp hM he) ?_
+    rw [hz, ht, Field.apply]
+    push_cast
+    rw [Int.mul_comm]
   · simp
 
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
@@ -711,7 +866,7 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
           rw [abs_of_neg (by omega)] at this
           omega
         · simp
-  · simp
+  · exact fieldCovers_sound hp hM hspec
 
 theorem Axiom.covers_sound {index : Index} {known : Option Known}
     (hknown : ∀ k, known = some k → k.Right p M) (a : Axiom) :

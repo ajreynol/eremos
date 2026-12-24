@@ -20,6 +20,7 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
   expressed by products of single terms in a fixed order.
 * A sum or a product with a constant of bit-vectors is a sum of integers modulo `2 ^ w`.
   This is how linear arithmetic applies to bit-vectors.
+* Consecutive bits of a bit-vector are its quotient by a power of two, modulo another one.
 * A value of a datatype is what a constructor builds from its fields, or another
   constructor builds it.
 * A quantifier is false, or its instance is true.
@@ -77,6 +78,64 @@ def disjointCovers (p : Problem) (index : Index) (w i : Nat) (overlap value : Op
     return (test, ← find p index ⟨.eq, [i, ← value]⟩)
   match found with
   | some (test, e) => [[(test, .bool false), (e, .bool true)]]
+  | none => []
+
+/-! ## Fields
+
+Masks, shifts and extraction pick consecutive bits of a bit-vector. That is division by a power of
+two, which linear arithmetic knows: `x & 0xf0` is `(x / 16) mod 16 * 16`. -/
+
+/-- The bits of `arg` from `low` on, `width` of them or all, put at `back`. -/
+structure Field where
+  arg : Nat
+  low : Nat
+  width : Option Nat
+  back : Nat
+deriving Repr, Inhabited
+
+/-- The number that a bit-vector of width `w` is, if it is a sum of constants. -/
+def constantAt (sums : Array Linear) (w i : Nat) : Option Nat :=
+  match sums.getD i (.term i) with
+  | ⟨c, []⟩ => some (c % (2 ^ w : Nat)).toNat
+  | _ => none
+
+/-- `a & c`, if the bits of `c` that are one are consecutive. -/
+def maskOf (w a c : Nat) : Option Field :=
+  let l := Bits.lowestOne c
+  let n := (c / 2 ^ l).log2 + 1
+  if c = (2 ^ n - 1) * 2 ^ l then
+    some { arg := a, low := l, width := if w = l + n then none else some n, back := l }
+  else none
+
+/-- The field that a node is. -/
+def fieldOf (sums : Array Linear) (n : Node) : Option Field :=
+  match n with
+  | ⟨.wordBinary .and w, [a, b]⟩ =>
+    match constantAt sums w b with
+    | some c => maskOf w a c
+    | none => (constantAt sums w a).bind (maskOf w b)
+  | ⟨.wordBinary .lshr w, [a, b]⟩ =>
+    match constantAt sums w b with
+    | some k => if k < w then some { arg := a, low := k, width := none, back := 0 } else none
+    | none => none
+  | ⟨.extract h l, [a]⟩ => some { arg := a, low := l, width := some (h + 1 - l), back := 0 }
+  | _ => none
+
+/-- A field is what division gives. -/
+def fieldCovers (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : List Cover :=
+  let find := find p index
+  let equation := do
+    let f ← fieldOf t.sums n
+    let x ← find ⟨.wordToInt, [f.arg]⟩
+    let q ← find ⟨.div (2 ^ f.low : Nat), [x]⟩
+    let rest := match f.width with
+      | some n => find ⟨.mod (2 ^ n : Nat), [q]⟩
+      | none => some q
+    let r ← rest
+    let t ← find ⟨.mul, [← find ⟨.int (2 ^ f.back : Nat), []⟩, r]⟩
+    find ⟨.eq, [← find ⟨.wordToInt, [i]⟩, t]⟩
+  match equation with
+  | some e => [[(e, .bool true)]]
   | none => []
 
 /-- The covers that hold because of what one node means. -/
@@ -194,7 +253,7 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
       (match do find ⟨.le, [← find ⟨.int 0, []⟩, ← find ⟨.add, [b, i]⟩]⟩ with
       | some j => [[(b, .num (.atLeast 0)), (j, .bool false)]]
       | none => [])
-  | _ => []
+  | n => fieldCovers p t index i n
 where
   /-- What the second number is more than the first. -/
   difference (a b : Nat) : Linear :=

@@ -525,6 +525,16 @@ def addChoices (i : Nat) : GraphM Unit := do
   modify fun g => { g with
     pending := g.pending.push (.finite i found), choices := g.choices.insert i found }
 
+/-- Add the terms that say what a field of a bit-vector is. -/
+def addField (i : Nat) (f : Field) : GraphM Unit := do
+  let x ← add ⟨.wordToInt, [f.arg]⟩
+  let q ← add ⟨.div (2 ^ f.low : Nat), [x]⟩
+  let r ← match f.width with
+    | some n => addMod (2 ^ n : Nat) q
+    | none => pure q
+  let t ← add ⟨.mul, [← add ⟨.int (2 ^ f.back : Nat), []⟩, r]⟩
+  let _ ← add ⟨.eq, [← add ⟨.wordToInt, [i]⟩, t]⟩
+
 /-- Add the terms that the axioms need for the nodes from `start` on. -/
 def addTerms (start : Nat) : GraphM Unit := do
   let g ← get
@@ -538,6 +548,8 @@ def addTerms (start : Nat) : GraphM Unit := do
     if g.model.isSome then
       for a in g.nodes[i]!.args do tellValue a
       addChoices i
+    unless g.synthetic.contains i do
+      if let some f := fieldOf g.sums g.nodes[i]! then addField i f
     match g.nodes[i]! with
     | ⟨.eq, [a, b]⟩ => addComparisons a b
     | ⟨.apply f ps s, args⟩ => addRows i ⟨f, ps, s⟩ args
