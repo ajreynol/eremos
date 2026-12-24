@@ -545,7 +545,44 @@ def array (assertions : String) : List String := Script.output (
 #guard fails "(declare-const a (Array Int Real)) (assert (= (select a 0.5) 0.5))"
 #guard fails "(declare-const a (Array Int Real)) (assert (= (store a 1 1) a))"
 
+/-! ## What names stand for in a definition
+
+The body of a function has the meaning that it had where the function was defined. -/
+
+def tester (assertion : String) : List String := Script.output (
+  "(declare-datatypes ((L 0)) (((nil) (cons (head Int) (tail L)))))
+  (define-fun t ((x L)) Bool (is-cons x)) (define-fun u ((x L)) Bool (t x))
+  (declare-fun is-cons (L) Bool)" ++ assertion ++ "(check-sat)")
+
+#guard tester "(assert (not (t (cons 1 nil))))" == ["unsat"]
+#guard tester "(assert (not (u (cons 1 nil))))" == ["unsat"]
+#guard tester "(assert (not (= (t (cons 1 nil)) (is-cons (cons 1 nil)))))" == ["sat"]
+-- After a call, names have their new meaning again.
+#guard tester "(assert (and (t (cons 1 nil)) (not (is-cons (cons 1 nil)))))" == ["sat"]
+#guard outputs "(define-fun f ((x Real)) Int (to_int x)) (declare-fun to_int (Real) Int)
+  (assert (distinct (f 1.5) 1)) (check-sat)" ["unsat"]
+#guard outputs "(declare-const c Int) (define-const d Real 2.0) (push)
+  (define-fun f ((x Int)) Bool (< d (+ x c))) (assert (f 1)) (assert (= c 1)) (check-sat) (pop)
+  (define-fun f ((x Int)) Bool (= x c)) (assert (not (f c))) (check-sat)" ["unsat", "unsat"]
+-- A body is checked where it is, also if the function is never called.
+#guard fails "(define-fun f ((x Int)) Int (+ x true))"
+#guard fails "(define-fun f ((x Int)) Bool x)"
+#guard fails "(define-fun f ((x Int)) Int x) (define-fun g ((x Bool)) Int (f x))"
+-- What Eremos does not know matters only where the function is called.
+#guard outputs "(define-fun f ((x Int)) Int (+ x c)) (declare-const c Int) (assert false)
+  (check-sat)" ["unsat"]
+#guard outputs "(define-fun f ((x Int)) Int (+ x c)) (declare-const c Int) (assert (= (f 1) 2))
+  (check-sat)" ["unknown"]
+
+#guard outputs "(set-logic QF_UFLRA) (reset-assertions) (declare-fun f (Real) Real)
+  (assert (= (f 1) 2)) (check-sat)" ["sat"]
+#guard outputs "(declare-const x Real) (assert (distinct x 1 2)) (check-sat)" ["sat"]
+#guard outputs "(declare-const x Real) (assert (distinct x 1 1.0)) (check-sat)" ["unsat"]
+#guard outputs "(assert (= (_ bv1_0 8) (_ bv10 8))) (check-sat)" ["unknown"]
+
 /-! ## Errors -/
+
+#guard fails "(|assert| false)"
 
 #guard fails "(assert"
 #guard fails "(assert 1) (check-sat)"

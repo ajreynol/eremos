@@ -139,7 +139,8 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
   | "reset", [] => done { limits := s.limits }
   | "reset-assertions", [] =>
     -- Declarations are assertions too unless they are global, which is unsupported.
-    done { limits := s.limits, blocked := s.blocked }
+    let builder : Builder := { realNumerals := s.builder.realNumerals }
+    done { limits := s.limits, blocked := s.blocked, builder }
   | "echo", [.string t] => .continue s [quoteString t]
   | "exit", [] => .exit
   | "get-model", [] =>
@@ -160,7 +161,11 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
     else s.block s!"the command {name}"
 
 def step (s : Script) : Sexp → Outcome
-  | .list (.reserved name :: args) | .list (.symbol name :: args) => s.command name args
+  | .list (.reserved name :: args) => s.command name args
+  | .list (.symbol name :: args) =>
+    -- `|assert|` is a symbol, and not the name of a command.
+    if Sexp.reservedWords.contains name then .error s!"{Sexp.quote name} is not a command"
+    else s.command name args
   | _ => .error "expected a command"
 
 /-- Run a script. `print` gets each line of output, and `explain` the reason for

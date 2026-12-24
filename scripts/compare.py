@@ -204,6 +204,35 @@ class Generator:
             f"(=> (forall ((k {index})) (= (select {a} k) (select {b} k))) (= {a} {b}))",
         ])
 
+    def renamed(self):
+        """A question about a function whose body uses a name that has another meaning afterwards."""
+        rng = self.rng
+        sort = rng.choice(list(self.datatypes))
+        names = [name for name, _ in self.datatypes[sort] if "|" not in name]
+        if not names:
+            return []
+        name = rng.choice(names)
+        x = rng.choice([self.value(sort), rng.choice(self.names[sort] or [self.value(sort)])])
+        # The tester in `early` is that of the constructor, and `is-` with its name is not any more.
+        inner = "(early x)" if rng.random() < 0.5 else f"(is-{name} x)"
+        formula = rng.choice([
+            f"(= (later {x}) ((_ is {name}) {x}))", f"(= (later {x}) (is-{name} {x}))",
+            f"(and (later {x}) (not (is-{name} {x})))", f"(=> (is-{name} {x}) (later {x}))"])
+        if rng.random() < 0.5:
+            formula = f"(not {formula})"
+        return ["(push 1)", f"(define-fun early ((x {sort})) Bool (is-{name} x))",
+                f"(define-fun later ((x {sort})) Bool {inner})", f"(declare-fun is-{name} ({sort}) Bool)",
+                f"(assert {formula})", "(check-sat)", "(pop 1)"]
+
+    def mixture(self):
+        """An assertion that several terms are distinct, of which some are integers."""
+        rng = self.rng
+        terms = [self.term("Real", 1, self.names)] + [
+            str(rng.randint(0, 3)) if rng.random() < 0.6 else self.leaf("Real", self.names)
+            for _ in range(rng.randint(2, 3))]
+        rng.shuffle(terms)
+        return ["(push 1)", f"(assert (distinct {' '.join(terms)}))", "(check-sat)", "(pop 1)"]
+
     def new_name(self, prefix):
         self.fresh += 1
         name = f"{prefix}{self.fresh}"
@@ -642,6 +671,10 @@ class Generator:
         for formula in closed:
             for t in (formula, f"(not {formula})"):
                 self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
+        for _ in range(4 if self.datatypes else 0):
+            self.lines += self.renamed()
+        for _ in range(4 if "Real" in self.sorts else 0):
+            self.lines += self.mixture()
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
 

@@ -33,7 +33,9 @@ inductive Global where
   | declared (params : List Srt) (result : Srt)
   /-- A defined constant or a term with a `:named` attribute. -/
   | term (node : Nat)
-  | function (params : List (String × Srt)) (result : Srt) (body : Sexp)
+  /-- A defined function with parameters. `Builder.scopes` has at the index `scope` what the names
+  in its body stand for, which later declarations do not change. -/
+  | function (params : List (String × Srt)) (result : Srt) (body : Sexp) (scope : Nat)
   /-- The constructor with index `c` of a datatype, which has so many fields. -/
   | constructor (d : Datatype) (c arity : Nat)
   | selector (d : Datatype) (c field : Nat)
@@ -43,6 +45,11 @@ structure Locals where
   names : Std.TreeMap String Nat := {}
   /-- How many variables the quantifiers around a term bind. -/
   depth : Nat := 0
+
+/-- What all names stand for at some place in a script. -/
+structure Names where
+  globals : Std.TreeMap String Global := {}
+  sortNames : Std.TreeMap String Srt := {}
 
 structure Builder where
   nodes : Array Node := #[]
@@ -62,6 +69,12 @@ structure Builder where
   /-- The results of applying defined functions, so that none is computed twice.
   Valid for the current `globals`. -/
   calls : Std.HashMap (String × List Nat) Nat := {}
+  /-- What names stood for where each function with parameters was defined. -/
+  scopes : Array Names := #[]
+  /-- If the body of a definition is read only to check it: the sorts of the nodes that names can
+  stand for. This builder does not have these nodes, so that nothing has to be copied. Functions
+  that the body calls are not expanded, because their bodies have been checked. -/
+  checking : Option (Array Srt) := none
   /-- Whether `1` is a real number, as in a logic that has no integers. -/
   realNumerals : Bool := false
 
@@ -453,12 +466,13 @@ inductive Task where
   | node (op : Op) (name : String) (arity : Nat)
   /-- Check the sort of a term. -/
   | sort (srt : Srt)
-  | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp) (depth : Nat)
+  | call (f : String) (params : List (String × Srt)) (result : Srt) (body : Sexp) (scope : Nat)
+    (depth : Nat)
   /-- Bind variables from level `depth` on. The results are the body, and then the terms of
   each pattern. -/
   | quantify (exist : Bool) (depth : Nat) (sorts : List Srt) (patterns : List Nat)
-  /-- Check the sort of a call's result and remember it. -/
-  | return (f : String) (args : List Nat) (result : Srt)
+  /-- Check the sort of a call's result and remember it. From here on, names stand for `names`. -/
+  | return (f : String) (args : List Nat) (result : Srt) (names : Names)
   | bind (names : List String) (body : Sexp) (locals : Locals)
   | name (s : String)
   /-- Say that terms are distinct, where that has to be true. -/
@@ -547,7 +561,9 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     if let some i := locals.names[s]? then return .inl i
     match (← get).globals[s]? with
     | some (.const srt) => return .inl (← mk (.const s srt) [] s)
-    | some (.term i) => return .inl i
+    | some (.term i) => match (← get).checking with
+      | none => return .inl i
+      | some sorts => return .inl (← mk (.const s!"@{i}" (sorts.getD i .bool)) [] s)
     | some (.constructor d c 0) => return .inl (← mk (.construct d c) [] s)
     | some (.function ..) | some (.declared ..) | some (.constructor ..) | some (.selector ..) =>
       malformed s!"{Sexp.quote s} needs arguments"
@@ -563,7 +579,8 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     | none, some q => return .inl (← mkReal q)
     | none, none => unsupported s!"the constant {text}"
   | .list [.reserved "_", .symbol f, .numeral w] =>
-    match f.dropPrefix? "bv" |>.bind (·.toNat?) with
+    -- `String.toNat?` accepts underscores between digits.
+    match f.dropPrefix? "bv" |>.bind fun n => if n.any (· == '_') then none else n.toNat? with
     | some n =>
       checkWidth w
       if n ≥ 2 ^ w then malformed s!"{n} needs more than {w} bits"
@@ -625,10 +642,12 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     if args.isEmpty then malformed s!"{Sexp.quote f} is applied to nothing"
     if locals.names.contains f then malformed s!"{Sexp.quote f} is not a function"
     match (← get).globals[f]? with
-    | some (.function params result body) =>
+    | some (.function params result body scope) =>
       if args.length ≠ params.length then
         malformed s!"wrong number of arguments for {Sexp.quote f}"
-      apply args (.call f params result body locals.depth)
+      if (← get).checking.isSome then
+        apply args (.node (.apply f (params.map (·.2)) result) (Sexp.quote f) params.length)
+      else apply args (.call f params result body scope locals.depth)
     | some (.declared params result) =>
       if args.length ≠ params.length then
         malformed s!"wrong number of arguments for {Sexp.quote f}"
@@ -658,6 +677,14 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
 def popArgs (n : Nat) (done : List Nat) : List Nat × List Nat :=
   ((done.take n).reverse, done.drop n)
 
+/-- Let names stand for what they did at the definition of a function. Returns what they stood for
+before. -/
+def enter (scope : Nat) : ReadM Names :=
+  modifyGet fun b =>
+    let before : Names := { globals := b.globals, sortNames := b.sortNames }
+    let names := b.scopes[scope]?.getD before
+    (before, { b with globals := names.globals, sortNames := names.sortNames })
+
 /-- Do the tasks. `done` has the terms that are read, the last one first. -/
 partial def run : List Task → (done : List Nat) → ReadM Nat
   | [], [i] => return i
@@ -677,11 +704,11 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
     run tasks ((← mk op args name) :: done)
   | .distinct arity :: tasks, done => do
     let (args, done) := popArgs arity done
-    run tasks ((← mkAllDistinct args) :: done)
+    run tasks ((← mkAllDistinct (← mixed args "distinct")) :: done)
   | .sort srt :: tasks, done => do
     if (← get).sorts[done.headD 0]? != some srt then malformed "a term has the wrong sort"
     run tasks done
-  | .call f params result body depth :: tasks, done => do
+  | .call f params result body scope depth :: tasks, done => do
     let (args, done) := popArgs params.length done
     let b ← get
     for (_, srt) in params, a in args do
@@ -690,8 +717,10 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
     if let some i := b.calls[(f, args)]? then run tasks (i :: done)
     else
       let locals := { names := .ofList ((params.map (·.1)).zip args), depth }
-      run (.read body locals :: .return f args result :: tasks) done
-  | .return f args result :: tasks, done => do
+      let names ← enter scope
+      run (.read body locals :: .return f args result names :: tasks) done
+  | .return f args result names :: tasks, done => do
+    modify fun b => { b with globals := names.globals, sortNames := names.sortNames }
     if let i :: _ := done then
       if (← get).sorts[i]? != some result then
         malformed s!"the definition of {Sexp.quote f} has the wrong sort"
@@ -845,6 +874,24 @@ def declareDatatypes (datatypes : List (String × Sexp)) : ReadM Unit := do
           for ((f, _), k) in c.fields.zipIdx do addGlobal f (.selector d i k)
   else unsupported "these datatypes"
 
+/-- Check the body of a function where it is defined. Nothing is kept of it: each call reads it
+again, because what a term becomes can depend on the arguments. -/
+def checkBody (s : String) (params : List (String × Srt)) (result : Srt) (body : Sexp) :
+    ReadM Unit := do
+  let check : ReadM Unit := do
+    let args ← params.mapM fun (x, srt) => return (x, ← mk (.const x srt) [] x)
+    let i ← run [.read body { names := .ofList args }] []
+    if (← get).sorts[i]? != some result then
+      malformed s!"the definition of {Sexp.quote s} has the wrong sort"
+  let b ← get
+  let inner : Builder := {
+    globals := b.globals, sortNames := b.sortNames, realNumerals := b.realNumerals
+    checking := some b.sorts }
+  match check.run inner with
+  | .error (.malformed m) => malformed m
+  -- What Eremos does not know matters only if the function is called.
+  | .error (.unsupported _) | .ok _ => return ()
+
 def define (s : String) (params : List Sexp) (srt body : Sexp) : ReadM Unit := do
   checkFresh s
   let result ← readSort srt
@@ -854,7 +901,11 @@ def define (s : String) (params : List Sexp) (srt body : Sexp) : ReadM Unit := d
       | .list [.symbol x, srt] => return (x, ← readSort srt)
       | _ => malformed "expected a parameter"
     readBindings.checkDuplicates (params.map (·.1))
-    addGlobal s (.function params result body)
+    checkBody s params result body
+    let scope := (← get).scopes.size
+    modify fun b => { b with
+      scopes := b.scopes.push { globals := b.globals, sortNames := b.sortNames } }
+    addGlobal s (.function params result body scope)
 
 /-! ## The problem -/
 
