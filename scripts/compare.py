@@ -37,7 +37,7 @@ def word(width):
 
 def width_of(sort):
     """The width of a sort of bit-vectors, or `None` for other sorts."""
-    return int(sort.split()[-1].rstrip(")")) if "BitVec" in sort else None
+    return int(sort.split()[-1].rstrip(")")) if sort.startswith("(_ BitVec") else None
 
 
 class Generator:
@@ -61,6 +61,16 @@ class Generator:
         if self.rng.random() < 0.3:
             self.declared = ["U", "|a sort|"][:self.rng.randint(1, 2)]
             self.sorts = self.declared + self.sorts
+        # The sorts of arrays, each with the sorts of its indices and elements.
+        self.arrays = {}
+        if self.rng.random() < 0.35:
+            for _ in range(self.rng.randint(1, 2)):
+                # cvc5 has no arrays with arrays as indices.
+                index = self.rng.choice([s for s in self.sorts if s not in self.arrays])
+                element = self.rng.choice(self.sorts)
+                if f"(Array {index} {element})" not in self.arrays:
+                    self.arrays[f"(Array {index} {element})"] = index, element
+                    self.sorts.insert(0, f"(Array {index} {element})")
         # For each datatype, its constructors, each with its selectors and their sorts. The
         # terms of the first constructor in `base` do not need others of the same datatype.
         self.datatypes, self.base = {}, {}
@@ -172,6 +182,28 @@ class Generator:
 
         return rng.choice([selected, selected, misapplied, tested, equal, rebuilt, covered, exclusive])()
 
+    def elements(self):
+        """A formula about arrays that is often valid, or the opposite of a valid one."""
+        rng = self.rng
+        sort = rng.choice(list(self.arrays))
+        index, element = self.arrays[sort]
+        a, b = (self.term(sort, rng.choice([0, 0, 1]), self.names) for _ in range(2))
+        i, j = (self.term(index, rng.choice([0, 0, 1]), self.names) for _ in range(2))
+        e, f = (self.term(element, rng.choice([0, 0, 1]), self.names) for _ in range(2))
+        return rng.choice([
+            f"(= (select (store {a} {i} {e}) {j}) (ite (= {i} {j}) {e} (select {a} {j})))",
+            f"(=> (distinct {i} {j}) (= (store (store {a} {i} {e}) {j} {f}) (store (store {a} {j} {f}) {i} {e})))",
+            f"(= (store (store {a} {i} {e}) {j} {f}) (store (store {a} {j} {f}) {i} {e}))",
+            f"(= (store (store {a} {i} {e}) {i} {f}) (store {a} {i} {f}))",
+            f"(= (store {a} {i} (select {a} {rng.choice([i, i, j])})) {a})",
+            f"(=> (= (store {a} {i} {e}) (store {b} {i} {f})) (= (select {a} {j}) (select {b} {j})))",
+            f"(=> (and (= (store {a} {i} {e}) (store {b} {i} {f})) (distinct {i} {j}))"
+            f" (= (select {a} {j}) (select {b} {j})))",
+            f"(=> (= {a} (store {b} {i} {e})) (= (select {a} {rng.choice([i, i, j])}) {e}))",
+            f"(=> (distinct {a} {b}) (exists ((k {index})) (distinct (select {a} k) (select {b} k))))",
+            f"(=> (forall ((k {index})) (= (select {a} k) (select {b} k))) (= {a} {b}))",
+        ])
+
     def new_name(self, prefix):
         self.fresh += 1
         name = f"{prefix}{self.fresh}"
@@ -210,6 +242,8 @@ class Generator:
             return f"element{self.declared.index(sort)}"
         if sort in self.datatypes:
             return f"some{list(self.datatypes).index(sort)}"
+        if sort in self.arrays:
+            return f"array{list(self.arrays).index(sort)}"
         if sort == "Real":
             return self.real_literal()
         return self.word_literal(width_of(sort)) if width_of(sort) else self.literal()
@@ -308,7 +342,14 @@ class Generator:
             return f"({self.use(name)} {args})"
         if rng.random() < 0.12:
             return f"(ite {terms('Bool', 1, 1)} {terms(sort, 2, 2)})"
-        if sort in self.declared or sort in self.datatypes:
+        if sort in self.arrays and rng.random() < 0.7:
+            index, element = self.arrays[sort]
+            return f"(store {terms(sort, 1, 1)} {terms(index, 1, 1)} {terms(element, 1, 1)})"
+        arrays = [a for a, (_, element) in self.arrays.items() if element == sort]
+        if arrays and rng.random() < 0.3:
+            a = rng.choice(arrays)
+            return f"(select {terms(a, 1, 1)} {terms(self.arrays[a][0], 1, 1)})"
+        if sort in self.declared or sort in self.datatypes or sort in self.arrays:
             return self.leaf(sort, scope)
         if width_of(sort):
             return self.word_term(width_of(sort), depth, scope)
@@ -337,6 +378,8 @@ class Generator:
             ])()
         if sort == "Bool" and self.declared and rng.random() < 0.5:
             return f"({rng.choice(['=', '=', 'distinct'])} {terms(rng.choice(self.declared), 2, 3)})"
+        if sort == "Bool" and self.arrays and rng.random() < 0.3:
+            return f"({rng.choice(['=', '=', 'distinct'])} {terms(rng.choice(list(self.arrays)), 2, 3)})"
         if sort == "Bool" and self.datatypes and rng.random() < 0.5:
             s = rng.choice(list(self.datatypes))
             # A variable can hide a constructor without fields. The name in a tester means the
@@ -545,6 +588,7 @@ class Generator:
         for i, sort in enumerate(self.declared):
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
         self.lines += self.declarations
+        self.lines += [f"(declare-const array{i} {sort})" for i, sort in enumerate(self.arrays)]
         self.lines += [f"(declare-const some{i} {sort})" for i, sort in enumerate(self.datatypes)]
         for _ in range(rng.randint(2, 6)):
             self.declare()
@@ -593,6 +637,7 @@ class Generator:
                     self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
         closed = [self.closed() for _ in range(12 if self.quantifiers else 0)]
         closed += [self.structural() for _ in range(20 if self.datatypes else 0)]
+        closed += [self.elements() for _ in range(20 if self.arrays else 0)]
         closed += [self.masks() for _ in range(12 if self.words() else 0)]
         for formula in closed:
             for t in (formula, f"(not {formula})"):

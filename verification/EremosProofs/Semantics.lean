@@ -1,5 +1,7 @@
+import Cpc.Proofs.Canonical.TypeDefaultBasic
 import Cpc.Proofs.ModelEval
 import EremosProofs.Datatype
+import EremosProofs.Maps
 import EremosProofs.Problem
 
 /-!
@@ -84,6 +86,14 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
       (hbuilt : ∀ us, u = d.built c us → us[k]? = some v) : Spec (.select d c k) [u] v
   | test {d : Datatype} {c u} {b : Bool} (hu : __smtx_typeof_value u = Srt.toSmt (.datatype d))
       (hb : b = true ↔ ∃ us, u = d.built c us) : Spec (.test d c) [u] (.Boolean b)
+  | read {m i} : Spec .read [.Map m, i] (__smtx_map_lookup m i)
+  | write {m n i e} (ht : __smtx_typeof_map_value n = __smtx_typeof_map_value m)
+      (h : ∀ j, __smtx_map_lookup n j = if j = i then e else __smtx_map_lookup m j) :
+      Spec .write [.Map m, i, e] (.Map n)
+  | difference {m n i A B} (hm : __smtx_typeof_map_value m = .Map A B)
+      (hi : __smtx_typeof_value i = A)
+      (h : m ≠ n → __smtx_map_lookup m i ≠ __smtx_map_lookup n i) :
+      Spec .difference [.Map m, .Map n] i
 
 /-- What `distinctTerm` says about the values of its arguments. -/
 noncomputable def distinctValue : List SmtValue → SmtValue
@@ -268,6 +278,30 @@ theorem eval_tester {u : SmtValue} (hu : __smtx_typeof_value u = Srt.toSmt (.dat
 
 end Datatype
 
+/-! ### Arrays -/
+
+/-- The index that Logos picks for two arrays. -/
+theorem difference_ranges {M : SmtModel} (hM : model_wf M) {A B : SmtType}
+    (hA : __smtx_type_wf_component A = true) {m n : SmtMap}
+    (hm : __smtx_typeof_map_value m = .Map A B) (hn : __smtx_typeof_map_value n = .Map A B)
+    (hcm : __smtx_map_canonical M.usortDom m = true)
+    (hcn : __smtx_map_canonical M.usortDom n = true) :
+    Ranges M A (__smtx_map_diff M (.Map m) (.Map n)) ∧
+      (m ≠ n → __smtx_map_lookup m (__smtx_map_diff M (.Map m) (.Map n)) ≠
+        __smtx_map_lookup n (__smtx_map_diff M (.Map m) (.Map n))) := by
+  simp only [__smtx_map_diff, hm, hn, native_ite, native_Teq, SmtEval.native_and, decide_true,
+    Bool.and_self, ite_true]
+  split
+  · next h =>
+    refine ⟨⟨h.choose_spec.1, h.choose_spec.2.1⟩, fun _ => ?_⟩
+    simpa [native_veq] using h.choose_spec.2.2
+  · next h =>
+    refine ⟨?_, fun hne => absurd (map_ext hM.2.2.2 hA hcm hcn hm hn fun i hi hc => ?_) hne⟩
+    · simp only [__smtx_type_wf_component, SmtEval.native_and, Bool.and_eq_true] at hA
+      exact type_default_kernel hM.2.2.2 A hA.1 hA.2
+    · by_contra hne
+      exact h ⟨i, hi, hc, by simpa [native_veq] using hne⟩
+
 open Classical in
 /-- What Logos's `choice` picks. -/
 noncomputable def pick (P Q : SmtValue → Prop) : SmtValue :=
@@ -293,12 +327,13 @@ theorem pick_ranges {M : SmtModel} (hM : model_wf M) (s : Srt) (P : SmtValue →
     · next h =>
       exact absurd ⟨_, hM.1 true [] _ s.type_wf, hM.2.1 true [] _ s.type_wf⟩ h
 
-/-- The value of an application meets the specification of its operator, if the
-values of the arguments have the right sorts. -/
+/-- The value of an application meets the specification of its operator, if a variable of the
+right sort ranges over the value of each argument. -/
 theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt} {s : Srt}
     (hs : op.sort ss = some s) {ts : List SmtTerm}
-    (hts : List.Forall₂ (fun t s => __smtx_typeof_value (__smtx_model_eval M t) = Srt.toSmt s) ts ss) :
+    (hranges : List.Forall₂ (fun t s => Ranges M (Srt.toSmt s) (__smtx_model_eval M t)) ts ss) :
     op.Spec (ts.map (__smtx_model_eval M)) (__smtx_model_eval M (op.toSmt ts)) := by
+  have hts := hranges.imp fun _ _ h => h.1
   unfold Op.sort at hs
   split at hs
   -- Constants and literals.
@@ -555,6 +590,34 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
       rw [hb]
       exact .test ha h
     · simp at hs
+  -- Arrays.
+  · obtain _ | ⟨ha, _ | ⟨_, _ | _⟩⟩ := hts
+    obtain ⟨m, hm, _⟩ := eq_map_of_typeof ha
+    simpa only [Op.toSmt, List.map, __smtx_model_eval, hm, __smtx_model_eval_select,
+      __smtx_map_select] using Spec.read
+  · obtain _ | ⟨ha, _ | ⟨hi, _ | ⟨he, _ | _⟩⟩⟩ := hranges
+    split at hs
+    · next h =>
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨m, hm, ht⟩ := eq_map_of_typeof ha.1
+      have hc := ha.2
+      simp only [hm, __smtx_value_canonical] at hc
+      simp only [Op.toSmt, List.map, __smtx_model_eval, hm, __smtx_model_eval_store, __smtx_map_store]
+      exact .write ((typeof_update hi.1 he.1 ht).trans ht.symm) fun j => lookup_update j hc
+    · simp at hs
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hranges
+    split at hs
+    · next h =>
+      subst h
+      obtain ⟨m, hm, htm⟩ := eq_map_of_typeof ha.1
+      obtain ⟨n, hn, htn⟩ := eq_map_of_typeof hb.1
+      have hcm := ha.2
+      have hcn := hb.2
+      simp only [hm, hn, __smtx_value_canonical] at hcm hcn
+      simp only [Op.toSmt, List.map, __smtx_model_eval, hm, hn]
+      have := difference_ranges hM (Srt.type_wf_component _) htm htn hcm hcn
+      exact .difference htm this.1.1 this.2
+    · simp at hs
   · simp at hs
 
 /-- The result has the sort that the operator gives it. -/
@@ -612,10 +675,123 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
     cases b <;> simp only [Op.sort, reduceCtorEq, Option.ite_none_right_eq_some, h, Option.bind_some,
       hs', Option.some.injEq] at hs
     rw [← hs.2, hv]
+  | read =>
+    obtain ⟨t, rfl⟩ := Op.sort_read hs
+    obtain _ | ⟨ha, _⟩ := hus
+    exact typeof_lookup _ ha
+  | write ht =>
+    obtain ⟨t, u, rfl, rfl⟩ := Op.sort_write hs
+    obtain _ | ⟨ha, _⟩ := hus
+    exact ht.trans ha
+  | difference hm hi =>
+    obtain ⟨t, rfl⟩ := Op.sort_difference hs
+    obtain _ | ⟨ha, _⟩ := hus
+    exact hi.trans (SmtType.Map.inj (hm.symm.trans ha)).1
   | _ =>
     unfold Op.sort at hs
     split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
     all_goals simp_all [__smtx_typeof_value, Srt.toSmt]
+
+/-! ### Canonical values -/
+
+/-- The sorts whose values are all canonical because of their type. -/
+def Srt.isBasic : Srt → Bool
+  | .bool | .int | .real | .word _ => true
+  | .declared _ | .datatype _ | .array _ _ => false
+
+/-- An operator gives a canonical value if its arguments have such values. -/
+theorem Op.canonical {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt} {s : Srt}
+    (hop : op.sort ss = some s) (hs : s.isBasic = false) {ts : List SmtTerm}
+    (hranges : List.Forall₂ (fun t s => Ranges M (Srt.toSmt s) (__smtx_model_eval M t)) ts ss) :
+    __smtx_value_canonical M.usortDom (__smtx_model_eval M (op.toSmt ts)) = true := by
+  have htyped := hranges.imp fun _ _ h => h.1
+  have hall : ∀ t ∈ ts, __smtx_value_canonical M.usortDom (__smtx_model_eval M t) = true := by
+    intro t ht
+    obtain ⟨_, _, h⟩ := Problem.exists_of_mem hranges t ht
+    exact h.2
+  unfold Op.sort at hop
+  split at hop
+  all_goals try (split at hop)
+  all_goals try simp only [Option.some.injEq, reduceCtorEq] at hop
+  all_goals try (subst hop; simp [Srt.isBasic] at hs; done)
+  · rw [List.forall₂_nil_right_iff.1 hranges]
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact hM.2.1 false _ _ (Srt.type_wf _)
+  · next h =>
+    obtain ⟨_, rfl⟩ := h
+    rw [hop]
+    refine (application_ranges (s := s) hM (by simp) (by simp) ⟨?_, ?_⟩ htyped).2 <;>
+      simp only [__smtx_model_eval]
+    · exact hM.1 false _ _ (functionType_wf _ _)
+    · exact hM.2.1 false _ _ (functionType_wf _ _)
+  · rw [List.forall₂_nil_right_iff.1 hranges]
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact hM.2.1 true _ _ (Srt.type_wf _)
+  · obtain _ | ⟨_, _ | _⟩ := hranges
+    simp only [Op.toSmt, eval_choice]
+    exact (pick_ranges hM _ _).2
+  · next h =>
+    subst h
+    obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hranges
+    obtain ⟨c, hc⟩ := eq_boolean_of_typeof hc.1
+    simp only [Op.toSmt, __smtx_model_eval, hc]
+    cases c
+    · simpa [__smtx_model_eval_ite] using hb.2
+    · simpa [__smtx_model_eval_ite] using ha.2
+  · next d c h =>
+    have := d.eval_construct (M := M) (c := c) (ts := ts)
+      (f := .DtCons (native_string_lit d.name) d.block.toSmt c) (us := []) (by simp) (by simp)
+      (by simp only [__smtx_model_eval]; rfl) (by
+        intro t ht
+        obtain ⟨s, _, h⟩ := Problem.exists_of_mem htyped t ht
+        exact ne_notValue h)
+    rw [Op.toSmt, this, d.canonical_built]
+    simpa using hall
+  · next d c k e he =>
+    subst he
+    obtain _ | ⟨ha, _ | _⟩ := hranges
+    obtain ⟨ss, h, hs⟩ := Option.bind_eq_some_iff.1 hop
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact (e.eval_sel hM h hs ha.1 rfl).2.2 ha.2
+  · obtain _ | ⟨ha, _ | ⟨_, _ | _⟩⟩ := hranges
+    obtain ⟨m, hm, _⟩ := eq_map_of_typeof ha.1
+    have hc := ha.2
+    simp only [hm, __smtx_value_canonical] at hc
+    simp only [Op.toSmt, __smtx_model_eval, hm, __smtx_model_eval_select, __smtx_map_select]
+    exact canonical_lookup _ hc
+  · obtain _ | ⟨ha, _ | ⟨hi, _ | ⟨he, _ | _⟩⟩⟩ := hranges
+    obtain ⟨m, hm, _⟩ := eq_map_of_typeof ha.1
+    have hc := ha.2
+    simp only [hm, __smtx_value_canonical] at hc
+    simp only [Op.toSmt, __smtx_model_eval, hm, __smtx_model_eval_store, __smtx_map_store,
+      __smtx_value_canonical]
+    exact canonical_update hi.2 he.2 hc
+  · next h =>
+    subst h
+    obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hranges
+    obtain ⟨m, hm, htm⟩ := eq_map_of_typeof ha.1
+    obtain ⟨n, hn, htn⟩ := eq_map_of_typeof hb.1
+    have hcm := ha.2
+    have hcn := hb.2
+    simp only [hm, hn, __smtx_value_canonical] at hcm hcn
+    simp only [Op.toSmt, __smtx_model_eval, hm, hn]
+    exact (difference_ranges hM (Srt.type_wf_component _) htm htn hcm hcn).1.2
+
+/-- A value of a basic sort is one that a variable of the sort ranges over. -/
+theorem ranges_of_isBasic {M : SmtModel} {s : Srt} (hs : s.isBasic = true) {v : SmtValue}
+    (ht : __smtx_typeof_value v = s.toSmt) : Ranges M s.toSmt v := by
+  refine ⟨ht, ?_⟩
+  cases s with
+  | bool => obtain ⟨b, hb⟩ := eq_boolean_of_typeof ht; simp [hb, __smtx_value_canonical]
+  | int => obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht; simp [hn, __smtx_value_canonical]
+  | real => obtain ⟨x, hx⟩ := eq_real_of_typeof ht; simp [hx, __smtx_value_canonical]
+  | word w =>
+    obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
+    rw [hn]
+    simp only [__smtx_value_canonical, native_ite, native_zleq, native_zeq,
+      native_mod_total, pow2_natCast, ← Int.natCast_mod, Nat.mod_eq_of_lt hlt]
+    simp
+  | declared _ | datatype _ | array _ _ => simp [Srt.isBasic] at hs
 
 namespace Problem
 
@@ -635,9 +811,9 @@ theorem term_node {i : Nat} (hi : i < p.nodes.size) (hlt : ∀ a ∈ p.nodes[i].
   exact List.map_congr_left fun a ha => by simp [hlt a ha, term, terms]
 
 omit hp in
-private theorem spec_and_typeof (i : Nat) (s : Srt) (h : p.sortOf i = some s) :
+private theorem spec_and_ranges (i : Nat) (s : Srt) (h : p.sortOf i = some s) :
     ∃ hi : i < p.nodes.size, p.nodes[i].op.Spec (p.nodes[i].args.map (p.den M)) (p.den M i) ∧
-      __smtx_typeof_value (p.den M i) = s.toSmt := by
+      Ranges M s.toSmt (p.den M i) := by
   induction i using Nat.strongRecOn generalizing s with
   | ind i ih =>
     obtain ⟨hi, ss, hs, hargs⟩ := sortOf_node h
@@ -645,25 +821,36 @@ private theorem spec_and_typeof (i : Nat) (s : Srt) (h : p.sortOf i = some s) :
       intro a ha
       obtain ⟨_, _, h⟩ := exists_of_mem hargs a ha
       exact h.1
-    have htyped : List.Forall₂ (fun a s => __smtx_typeof_value (p.den M a) = Srt.toSmt s)
-        p.nodes[i].args ss :=
+    have hranges : List.Forall₂ (fun a s => Ranges M (Srt.toSmt s) (p.den M a)) p.nodes[i].args ss :=
       hargs.imp fun a t h => (ih a h.1 t h.2).2.2
-    have hspec := Op.spec_toSmt hM hs (ts := p.nodes[i].args.map p.term)
-      (List.forall₂_map_left_iff.2 htyped)
-    rw [← term_node hi hlt, List.map_map] at hspec
-    exact ⟨hi, hspec, hspec.typeof hs (List.forall₂_map_left_iff.2 htyped)⟩
+    have hterms : List.Forall₂ (fun t s => Ranges M (Srt.toSmt s) (__smtx_model_eval M t))
+        (p.nodes[i].args.map p.term) ss := List.forall₂_map_left_iff.2 hranges
+    have hspec := Op.spec_toSmt hM hs hterms
+    rw [List.map_map] at hspec
+    have htyped := hspec.typeof hs (List.forall₂_map_left_iff.2 (hranges.imp fun _ _ h => h.1))
+    refine ⟨hi, ?_⟩
+    simp only [den, term_node hi hlt]
+    refine ⟨hspec, ?_⟩
+    cases hb : s.isBasic with
+    | true => exact ranges_of_isBasic hb htyped
+    | false => exact ⟨htyped, Op.canonical hM hs hb hterms⟩
+
+omit hp in
+/-- The value of a node is one that a variable of its sort ranges over. -/
+theorem den_ranges {i : Nat} {s : Srt} (h : p.sortOf i = some s) : Ranges M s.toSmt (p.den M i) :=
+  (spec_and_ranges hM i s h).2.2
 
 omit hp in
 /-- The value of a node has the node's sort. -/
 theorem typeof_den {i : Nat} {s : Srt} (h : p.sortOf i = some s) :
     __smtx_typeof_value (p.den M i) = s.toSmt :=
-  (spec_and_typeof hM i s h).2.2
+  (p.den_ranges hM h).1
 
 /-- The value of a node meets the specification of its operator. -/
 theorem spec {i : Nat} (hi : i < p.nodes.size) :
     p.nodes[i].op.Spec (p.nodes[i].args.map (p.den M)) (p.den M i) := by
   obtain ⟨s, hs⟩ := exists_sortOf hp hi
-  exact (spec_and_typeof hM i s hs).2.1
+  exact (spec_and_ranges hM i s hs).2.1
 
 end Problem
 

@@ -105,6 +105,12 @@ inductive Request where
   | equation (a b : Nat)
   /-- What the constructor with index `c` builds from the fields of `x`. -/
   | unfold (x c : Nat)
+  /-- The element that the node `w` writes. -/
+  | written (w : Nat)
+  /-- The element at the index `j` of what `w` writes, because of the node `r`. -/
+  | kept (w j r : Nat)
+  /-- Where the arrays in the equation `e` differ. -/
+  | difference (e : Nat)
   /-- The product of two integers. -/
   | product (a b : Nat)
   /-- The product of `b` and that of the terms in `m`. -/
@@ -199,8 +205,9 @@ structure Search where
   marks : Array (Nat × Nat) := #[]
   /-- Those that are not constants, by the first node with the same operator. -/
   byHead : Array (Array Nat) := #[]
-  /-- The instances that were added, with their quantifiers. They matter if these do. -/
-  added : Array (Nat × Made) := #[]
+  /-- The nodes that were added, with others. They matter if these do. For an instance, that is
+  the quantifier. -/
+  added : Array Wanted := #[]
   /-- How many assertions and how many elements of `added`, from the first on, have nothing left to
   split on. -/
   settled : Nat × Nat := (0, 0)
@@ -1042,12 +1049,12 @@ def nextSplit : SearchM (Option (Nat × Bool)) := do
     if let some (i, split) := first then
       settle (i, n)
       return some split
-    -- An instance that was added later also matters if its quantifier does.
+    -- What was added later also matters if the other node does.
     for i in [n:(← get).added.size] do
       let s ← get
-      let (q, made) := s.added[i]!
-      if s.relevant[q]! && made.witness != s.doms[q]!.itv.isTrue then
-        if let some split ← justify made.result then
+      let w := s.added[i]!
+      if s.relevant[w.because]! && w.exception.all (· != s.doms[w.because]!.itv.isTrue) then
+        if let some split ← justify w.node then
           settle (asserts.size, i)
           return some split
     settle (asserts.size, (← get).added.size)
@@ -1545,6 +1552,50 @@ def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Reques
     | .oneOf n set, none => return (some (t, .oneOf n (2 ^ Bits.lowestOne set)), [])
     | _, none => pure ()
   return (none, found.reverse)
+
+/-- What the cell needs to know of the elements of arrays: those that are written, those that are
+read before or after that, and one that shows that two arrays are different. -/
+def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
+  let g := ctx.graph
+  let u := g.uses
+  if u.writes.isEmpty && u.arrays.isEmpty then return []
+  let root (t : Nat) : Nat := s.classes.root[t]!
+  let mut found := []
+  for e in u.arrays do
+    if matters ctx s e && s.doms[e]!.itv.isFalse && !g.asked.contains (e, e) then
+      found := .difference e :: found
+  -- The nodes that write an array or are written, by the classes of both.
+  let mut writes : Std.HashMap Nat (List (Nat × Nat)) := {}
+  for w in u.writes do
+    if !matters ctx s w then continue
+    unless g.asked.contains (w, w) do found := .written w :: found
+    if let [a, i, _] := g.nodes[w]!.args then
+      let add (m : Std.HashMap Nat (List (Nat × Nat))) (t : Nat) :=
+        m.alter (root t) fun l => some ((w, i) :: l.getD [])
+      writes := add writes w
+      if root a != root w then writes := add writes a
+  let mut seen : Std.HashSet (Nat × Nat) := {}
+  for r in u.reads do
+    if !matters ctx s r then continue
+    if let [b, j] := g.nodes[r]!.args then
+      for (w, i) in writes.getD (root b) [] do
+        if root i == root j || seen.contains (w, root j) then continue
+        seen := seen.insert (w, root j)
+        let known := (g.kept.getD w []).any fun (k, o) =>
+          root k == root j && (matters ctx s o || g.asked.contains (r, o))
+        unless known do found := .kept w j r :: found
+  return found.reverse
+
+/-- A node that says that an element is as before, where that is not known, and neither is whether
+something was written there. -/
+def undecidedElement (ctx : Context) (s : Search) : Option Nat :=
+  if ctx.justify then none
+  else ctx.graph.uses.writes.findSome? fun w =>
+    (ctx.graph.kept.getD w []).findSome? fun (_, o) =>
+      match ctx.graph.nodes[o]!.args with
+      | [q, c] =>
+        if s.doms[q]!.point?.isNone && s.doms[c]!.point?.isNone then some q else none
+      | _ => none
 
 /-- A divisor that can still be on both sides of `0`, or `0` and something else, with a side to
 split on. The axioms about a division say nothing before that is known. -/
@@ -2175,6 +2226,11 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         modify fun s => { s with work := s.work + ctx.words.size }
         guess t d
         return ← loop limit restarts nextRestart
+      let elements := missingElements ctx s
+      unless elements.isEmpty do return .grow elements
+      if let some q := undecidedElement ctx s then
+        guess q (.bool true)
+        return ← loop limit restarts nextRestart
       let (split, unfolds) := incomplete ctx s
       if let some (t, d) := split then
         guess t d
@@ -2306,9 +2362,9 @@ def maxKeptCuts : Nat := 1000
 
 /-- Go on in a graph with new nodes, those from `start` on, in the cell where the search is. `new`
 has covers that are new, `comparisons` are those of `Context.comparisons` that are, and `added`
-are new instances. -/
+are new nodes that matter if others do. -/
 def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
-    (new : Array (Cover × Axiom)) (comparisons : Array (Nat × Nat × Nat)) (added : Array (Nat × Made)) :
+    (new : Array (Cover × Axiom)) (comparisons : Array (Nat × Nat × Nat)) (added : Array Wanted) :
     Context × Search := Id.run do
   let n := g.nodes.size
   let nodes := g.groundFrom start
@@ -2419,6 +2475,18 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := g.generation[x]! })
       if let some (.datatype d) := g.sorts[x]! then Graph.unfold d c x
+    | .written w =>
+      let g ← get
+      modify ({ · with current := g.generation[w]!, asked := g.asked.insert (w, w) })
+      covers := covers ++ (← Graph.addWritten w)
+    | .kept w j r =>
+      let g ← get
+      modify ({ · with current := max g.generation[w]! g.generation[j]! })
+      covers := covers ++ (← Graph.addKept w j r)
+    | .difference e =>
+      let g ← get
+      modify ({ · with current := g.generation[e]!, asked := g.asked.insert (e, e) })
+      covers := covers ++ (← Graph.addDifference e)
     | .product a b =>
       let g ← get
       modify ({ · with current := max g.generation[a]! g.generation[b]! })
@@ -2540,8 +2608,10 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
     | _ => none
   let added := new.filterMap fun
     | ((q, d) :: _, .instance i) =>
-      some (q, { terms := i.terms, result := i.result, witness := d == .bool true })
+      some { because := q, node := i.result, exception := some (d == .bool true) }
     | _ => none
+  let added := added ++ g.wanted
+  let g := { g with wanted := #[] }
   let (ctx, s) := s.extend ctx g start (new ++ axioms) comparisons added
   let conflicts := s.conflicts
   let run : SearchM Outcome := do

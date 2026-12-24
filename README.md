@@ -11,7 +11,7 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end, on a small language and at low strength.** It
-reads SMT-LIB files with Booleans, integers, bit-vectors, datatypes, functions and
+reads SMT-LIB files with Booleans, integers, bit-vectors, arrays, datatypes, functions and
 quantifiers, and gives up on many problems that other solvers find easy. The
 [plan](docs/plan.md) describes what comes next.
 
@@ -40,18 +40,19 @@ theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt t
 
 ## Scope
 
-**Today:** constants and functions over `Bool`, `Int`, `Real`, `(_ BitVec w)`, declared sorts and
-datatypes without parameters, the Boolean operators, quantifiers with or without patterns,
+**Today:** constants and functions over `Bool`, `Int`, `Real`, `(_ BitVec w)`, arrays, declared
+sorts and datatypes without parameters, the Boolean operators, quantifiers with or without patterns,
 constructors, selectors and testers, the operators on bit-vectors, integer arithmetic
-including multiplication, `div` and `mod`, linear arithmetic with real numbers, `let`,
-`define-fun`, and incremental commands such as `push` and `check-sat-assuming`. Products of
-real numbers are read, but little is known about them.
+including multiplication, `div` and `mod`, linear arithmetic with real numbers, `select`,
+`store`, `let`, `define-fun`, and incremental commands such as `push` and
+`check-sat-assuming`. Products of real numbers are read, but little is known about them. Arrays
+have no values yet, so that an assertion about one can be refuted, and is `unknown` otherwise.
 
 With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
 finitely many rows, and one value for everything else. `get-model` prints functions as such
 tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
 
-**Next:** arrays. **Strings, sequences and regular expressions are out of scope
+**Next:** models with arrays. **Strings, sequences and regular expressions are out of scope
 to start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on

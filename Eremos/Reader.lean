@@ -326,14 +326,19 @@ def wordOperators : List (String × Nat × Option Nat) :=
 def realOperators : List (String × Nat × Option Nat) :=
   [("/", 2, none), ("to_real", 1, some 1), ("to_int", 1, some 1), ("is_int", 1, some 1)]
 
+/-- The operators on arrays, whose names are also free in other scripts. -/
+def arrayOperators : List (String × Nat × Option Nat) :=
+  [("select", 2, some 2), ("store", 3, some 3)]
+
 /-- Names that belong to SMT-LIB's core and integers, and cannot be declared. -/
 def isTheorySymbol (s : String) : Bool :=
   s == "true" || s == "false" || operators.any (·.1 == s)
 
-/-- Apply an operator to a number of arguments that `operators`, `realOperators` or
-`wordOperators` allows. -/
+/-- Apply an operator to a number of arguments that `operators`, `realOperators`, `arrayOperators`
+or `wordOperators` allows. -/
 def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
-  match op, ← mixed args op with
+  -- An index and an element of an array have nothing to do with each other.
+  match op, ← if arrayOperators.any (·.1 == op) then pure args else mixed args op with
   | "not", [a] => mkNot a op
   | "=>", as =>
     match as.reverse with
@@ -367,6 +372,8 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
   | "<", as => chain (fun a b => mkLt a b op) as
   | ">=", as => chain (fun a b => mkLe op b a) as
   | ">", as => chain (fun a b => mkLt b a op) as
+  | "select", [a, i] => mk .read [a, i] op
+  | "store", [a, i, e] => mk .write [a, i, e] op
   | "concat", as => leftAssoc (fun a b => do mk (.concat (← widthOf b op)) [a, b] op) as
   | "bvnot", [a] => mkUnary .not op a
   | "bvneg", [a] => mkUnary .neg op a
@@ -407,6 +414,17 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
 
 /-! ## Reading terms -/
 
+/-- The most arrays in a sort. With `define-sort`, a short script can have a sort that contains
+exponentially many. -/
+def maxArrays : Nat := 1000
+
+/-- What is left of a number after taking one away for each array in a sort. -/
+def withoutArrays (n : Nat) : Srt → Nat
+  | .array s t => match n with
+    | 0 => 0
+    | n + 1 => withoutArrays (withoutArrays n s) t
+  | _ => n
+
 def readSort : Sexp → ReadM Srt
   | .symbol "Bool" => return .bool
   | .symbol "Int" => return .int
@@ -418,6 +436,10 @@ def readSort : Sexp → ReadM Srt
   | .list [.reserved "_", .symbol "BitVec", .numeral w] => do
     checkWidth w
     return .word w
+  | .list [.symbol "Array", s, t] => do
+    let srt := .array (← readSort s) (← readSort t)
+    if withoutArrays maxArrays srt == 0 then unsupported "a sort with too many arrays"
+    return srt
   | .list (_ :: _) => unsupported "a sort with arguments"
   | _ => malformed "expected a sort"
 
@@ -624,7 +646,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
         if let some (.constructor d c _) := (← get).globals[(f.drop 3).toString]? then
           if args.length ≠ 1 then malformed s!"wrong number of arguments for {Sexp.quote f}"
           return ← apply args (.node (.test d c) (Sexp.quote f) 1)
-      match (operators ++ realOperators ++ wordOperators).find? (·.1 == f) with
+      match (operators ++ realOperators ++ arrayOperators ++ wordOperators).find? (·.1 == f) with
       | none => unsupported s!"{Sexp.quote f} is not declared, or not known to Eremos"
       | some (_, least, greatest) =>
         if args.length < least || greatest.any (args.length > ·) then
@@ -760,13 +782,15 @@ where
   readField (srt : Sexp) : ReadM Field := do
     if let .symbol s := srt then
       if inner.contains s then return .inner s
-    match ← readSort srt with
-    | .bool => return .bool
-    | .int => return .int
-    | .real => return .real
-    | .word w => return .word w
-    | .declared id => return .declared id
-    | .datatype d => return .outer d.name d.block
+    return fieldOf (← readSort srt)
+  fieldOf : Srt → Field
+    | .bool => .bool
+    | .int => .int
+    | .real => .real
+    | .word w => .word w
+    | .declared id => .declared id
+    | .datatype d => .outer d.name d.block
+    | .array s t => .array (fieldOf s) (fieldOf t)
 
 /-- Put datatypes in an order in which each has a constructor whose fields refer only to
 later ones. -/
@@ -799,9 +823,12 @@ def declareDatatypes (datatypes : List (String × Sexp)) : ReadM Unit := do
   readBindings.checkDuplicates names
   for s in names do checkFresh s
   let sizes := (← get).datatypeSizes
-  let size := (declared.flatMap (·.2)).foldl (init := 0) fun n c => c.fields.foldl (init := n) fun
-    | n, (_, .outer s _) => n + 1 + sizes.getD s 0
-    | n, _ => n + 1
+  let rec sizeOf : Field → Nat
+    | .outer s _ => 1 + sizes.getD s 0
+    | .array f g => 1 + sizeOf f + sizeOf g
+    | _ => 1
+  let size := (declared.flatMap (·.2)).foldl (init := 0) fun n c =>
+    c.fields.foldl (fun n (_, f) => n + sizeOf f) n
   if size > maxFields then unsupported "datatypes that contain too many others"
   let fields (c : Declared) : Fields := c.fields.foldr (fun (_, f) fs => .cons f fs) .nil
   let block : Block := (← orderBlock declared).foldr (init := .nil) fun (s, cs) b =>

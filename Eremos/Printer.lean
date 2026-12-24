@@ -32,6 +32,7 @@ def showSort : Srt → String
   | .word w => s!"(_ BitVec {w})"
   | .declared id => names.sorts.getD id s!"@{id}"
   | .datatype d => Sexp.quote d.name
+  | .array s t => s!"(Array {showSort s} {showSort t})"
 
 mutual
 

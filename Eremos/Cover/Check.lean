@@ -75,7 +75,7 @@ def domOfSort : Option Srt → Dom
   | some (.word w) => .num ⟨some 0, some (2 ^ w - 1 : Nat)⟩ ⟨0, 2 ^ w⟩
   | some (.datatype d) => .oneOf d.size (Bits.mask d.size)
   | some .real => .real .top
-  | some (.declared _) | none => .any
+  | some (.declared _) | some (.array ..) | none => .any
 
 /-- The cell that every step so far leads to. -/
 structure Root where

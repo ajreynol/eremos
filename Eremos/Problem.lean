@@ -94,6 +94,13 @@ inductive Op where
   | select (d : Datatype) (c field : Nat)
   /-- Whether the constructor with index `c` builds a value. -/
   | test (d : Datatype) (c : Nat)
+  /-- The element of an array at an index. -/
+  | read
+  /-- The array with another element at an index: `write a i e`. -/
+  | write
+  /-- An index at which two arrays have different elements, if there is one. No script has this
+  operator. The search uses it. -/
+  | difference
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 def Op.sort : Op → List Srt → Option Srt
@@ -137,6 +144,9 @@ def Op.sort : Op → List Srt → Option Srt
   | .construct d c, args => if d.fields c = some args then some (.datatype d) else none
   | .select d c k, [.datatype e] => if e = d then (d.fields c).bind (·[k]?) else none
   | .test d c, [.datatype e] => if e = d ∧ (d.fields c).isSome then some .bool else none
+  | .read, [.array s t, u] => if u = s then some t else none
+  | .write, [.array s t, u, v] => if u = s ∧ v = t then some (.array s t) else none
+  | .difference, [.array s t, u] => if u = .array s t then some s else none
   | _, _ => none
 
 /-- The variable that an operator binds in its argument, if any. -/

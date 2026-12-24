@@ -519,6 +519,125 @@ theorem fieldCovers_sound {index : Index} {i : Nat} {n : Node}
     rw [Int.mul_comm]
   · simp
 
+/-! ### Arrays -/
+
+omit hp hM in
+theorem spec_read {us : List SmtValue} {w : SmtValue} (h : Op.Spec .read us w) :
+    ∃ m i, us = [.Map m, i] ∧ w = __smtx_map_lookup m i := by cases h; exact ⟨_, _, rfl, rfl⟩
+
+omit hp hM in
+theorem spec_write {us : List SmtValue} {w : SmtValue} (h : Op.Spec .write us w) :
+    ∃ m n i e, us = [.Map m, i, e] ∧ w = .Map n ∧
+      ∀ j, __smtx_map_lookup n j = if j = i then e else __smtx_map_lookup m j := by
+  cases h with | write _ h => exact ⟨_, _, _, _, rfl, rfl, h⟩
+
+omit hp hM in
+theorem spec_difference {us : List SmtValue} {i : SmtValue} (h : Op.Spec .difference us i) :
+    ∃ m n, us = [.Map m, .Map n] ∧ (m ≠ n → __smtx_map_lookup m i ≠ __smtx_map_lookup n i) := by
+  cases h with | difference _ _ h => exact ⟨_, _, rfl, h⟩
+
+theorem isWritten_sound {r e : Nat} (h : isWritten p r e = true) : p.den M r = p.den M e := by
+  unfold isWritten at h
+  split at h
+  · next w i hr =>
+    split at h
+    · next a j x hw =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨m, k, hm, hr⟩ := spec_read (spec_node hp hM hr)
+      obtain ⟨m', n, k', y, hargs, hw, hn⟩ := spec_write (spec_node hp hM hw)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hm hargs
+      rw [hw, SmtValue.Map.injEq] at hm
+      rw [hr, ← hm.1, hn, ← hm.2, hargs.2.1, ite_eq_left rfl, hargs.2.2]
+    · simp at h
+  · simp at h
+
+theorem isKept_sound {c r s : Nat} (h : isKept p c r s = true) :
+    p.den M c = .Boolean true ∨ p.den M r = p.den M s := by
+  unfold isKept at h
+  split at h
+  · next x y w j a k hc hr hs =>
+    split at h
+    · next b i e hw =>
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, rfl⟩, hxy⟩ := h
+      obtain ⟨m, u, hm, hr⟩ := spec_read (spec_node hp hM hr)
+      obtain ⟨m', u', hm', hs⟩ := spec_read (spec_node hp hM hs)
+      obtain ⟨m'', n, v, z, hargs, hw, hn⟩ := spec_write (spec_node hp hM hw)
+      obtain ⟨x', y', t, hx, hc, ht⟩ := spec_eq (spec_node hp hM hc)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hm hm' hargs hx
+      rw [hw, SmtValue.Map.injEq] at hm
+      rw [hm'.1, SmtValue.Map.injEq] at hargs
+      by_cases h : u = v
+      · left
+        rw [hc, ht.2]
+        rw [← hx.1, ← hx.2]
+        rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rw [hargs.2.1, hm.2, h]
+      · right
+        rw [hr, ← hm.1, hn, ite_eq_right h, hs, hargs.1, ← hm.2, hm'.2]
+    · simp at h
+  · simp at h
+
+theorem isDifference_sound {a b r s : Nat} (h : isDifference p a b r s = true)
+    (hne : p.den M a ≠ p.den M b) : p.den M r ≠ p.den M s := by
+  unfold isDifference at h
+  split at h
+  · next x d y e hr hs =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hd⟩ := h
+    obtain ⟨m, i, hm, hr⟩ := spec_read (spec_node hp hM hr)
+    obtain ⟨n, j, hn, hs⟩ := spec_read (spec_node hp hM hs)
+    obtain ⟨m', n', hargs, h⟩ := spec_difference (spec_node hp hM hd)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hm hn hargs
+    rw [hm.1, hn.1] at hargs hne
+    simp only [SmtValue.Map.injEq, ne_eq] at hargs hne
+    rw [hr, hs, ← hm.2, ← hn.2, hargs.1, hargs.2]
+    exact h (hargs.1 ▸ hargs.2 ▸ hne)
+  · simp at h
+
+theorem Element.covers_sound (e : Element) : ∀ c ∈ e.covers p, Holds c (p.den M) := by
+  unfold Element.covers
+  split
+  · split
+    · next r e hq =>
+      split
+      · next h => simpa using equation_true (spec_node hp hM hq) (isWritten_sound hp hM h)
+      · simp
+    · simp
+  · split
+    · next q c ho =>
+      split
+      · next r s hq =>
+        split
+        · next h =>
+          obtain ⟨x, y, hxy, ho⟩ := spec_or (spec_node hp hM ho)
+          obtain ⟨u, v, t, huv, hq, ht⟩ := spec_eq (spec_node hp hM hq)
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy huv
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left, ho,
+            Dom.mem_bool]
+          rcases isKept_sound hp hM h with h | h
+          · rw [hxy.2, SmtValue.Boolean.injEq] at h; simp [h]
+          · rw [hq, SmtValue.Boolean.injEq] at hxy
+            rw [huv.1, huv.2] at h
+            simp [← hxy.1, ht.2 h]
+        · simp
+      · simp
+    · simp
+  · split
+    · next a b r s he hq =>
+      split
+      · next h =>
+        obtain ⟨u, v, t, huv, he, ht⟩ := spec_eq (spec_node hp hM he)
+        obtain ⟨u', v', t', huv', hq, ht'⟩ := spec_eq (spec_node hp hM hq)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at huv huv'
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_or_imp,
+          exists_eq_left, he, hq, Dom.mem_bool]
+        have h := isDifference_sound hp hM h
+        rw [huv.1, huv.2, huv'.1, huv'.2] at h
+        cases t <;> cases t' <;> simp_all
+      · simp
+    · simp
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
@@ -960,6 +1079,7 @@ theorem Axiom.covers_sound {index : Index} {known : Option Known}
     exact ⟨(l.1, .bool l.2), List.mem_map_of_mem hl, by rw [hval]; exact Dom.mem_bool.2 rfl⟩
   | position b => exact b.covers_sound hp hM
   | combine w e others => exact combineCovers_sound hp hM
+  | element e => exact e.covers_sound hp hM
   | value | row | default | finite => exact given
 
 end

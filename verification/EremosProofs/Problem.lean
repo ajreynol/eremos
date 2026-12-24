@@ -7,7 +7,32 @@ import Mathlib.Data.List.Forall2
 What a pass over a problem computes, and what being well-formed gives.
 -/
 
-namespace Eremos.Problem
+namespace Eremos
+
+/-! ## Operators on arrays -/
+
+theorem Op.sort_read {ss : List Srt} {s : Srt} (h : Op.sort .read ss = some s) :
+    ∃ t, ss = [.array t s, t] := by
+  unfold Op.sort at h
+  split at h <;> try contradiction
+  · obtain ⟨hu, hs⟩ := Option.ite_none_right_eq_some.1 h
+    exact ⟨_, by rw [hu, Option.some.inj hs]⟩
+
+theorem Op.sort_write {ss : List Srt} {s : Srt} (h : Op.sort .write ss = some s) :
+    ∃ t u, ss = [.array t u, t, u] ∧ s = .array t u := by
+  unfold Op.sort at h
+  split at h <;> try contradiction
+  · obtain ⟨⟨rfl, rfl⟩, h⟩ := Option.ite_none_right_eq_some.1 h
+    exact ⟨_, _, rfl, (Option.some.inj h).symm⟩
+
+theorem Op.sort_difference {ss : List Srt} {s : Srt} (h : Op.sort .difference ss = some s) :
+    ∃ t, ss = [.array s t, .array s t] := by
+  unfold Op.sort at h
+  split at h <;> try contradiction
+  · obtain ⟨hu, hs⟩ := Option.ite_none_right_eq_some.1 h
+    exact ⟨_, by rw [hu, Option.some.inj hs]⟩
+
+namespace Problem
 
 /-! ## Passes -/
 
@@ -158,4 +183,6 @@ theorem sortOf_assert {a : Nat} (ha : a ∈ p.asserts) : p.sortOf a = some .bool
   simp only [wellFormed, Bool.and_eq_true, Array.all_eq_true'] at hp
   simpa [sortOf] using hp.2 a ha
 
-end Eremos.Problem
+end Problem
+
+end Eremos

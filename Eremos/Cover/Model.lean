@@ -46,7 +46,7 @@ datatypes that are known. -/
 def sizeOf (s : Supply) : Srt → Option Nat
   | .bool => some 2
   | .word w => some (2 ^ w)
-  | .int | .real | .declared _ => none
+  | .int | .real | .declared _ | .array _ _ => none
   | .datatype d => s.sizes[d]?
 
 /-- Different values of a sort for different numbers, as long as there are any. -/
@@ -57,6 +57,7 @@ partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
   | .real => some (.real n)
   | .word w => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .declared id => some (.element id n)
+  | .array _ _ => none
   | .datatype d =>
     match s.wide[d]? with
     | some (c, k) => do
@@ -233,7 +234,7 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
   let cell ← read
   let d := cell.doms.getD t .any
   match cell.graph.sorts[t]! with
-  | none => return none
+  | none | some (.array ..) => return none
   | some .bool => return some (.bool ((d.point?.map (· != 0)).getD (cell.phase t)))
   | some .int => return some (.int ((d.point?).getD (cell.number t d)))
   | some .real => return some (.real (cell.real t d))
@@ -435,6 +436,7 @@ def Graph.given (g : Graph) (m : Model) (values : Array (Option Val)) : Graph :=
   return { g with
     model := some m, values := all, elements, told := {}, tests := {}, choices := {}, loose := true
     instances := {}, shared := {}, bits := {}, positions := {}, synthetic := {}, roots := #[]
-    asked := {}, same := {}, overlaps := {}, compared := {}, pending := #[], current := 0 }
+    asked := {}, same := {}, overlaps := {}, compared := {}, kept := {}, wanted := #[]
+    pending := #[], current := 0 }
 
 end Eremos.Cover

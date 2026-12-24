@@ -487,6 +487,41 @@ def aligned (formula : String) : String :=
 #guard outputs "(check-sat-assuming (z)) (check-sat)" ["unknown", "unknown"]
 #guard outputs "(get-value (x)) (check-sat)" ["unsupported", "sat"]
 
+/-! ## Arrays -/
+
+/-- The answer for assertions about two arrays from integers to integers, one whose elements are
+arrays, and four integers. -/
+def array (assertions : String) : List String := Script.output (
+  "(declare-const a (Array Int Int)) (declare-const b (Array Int Int))
+  (declare-const c (Array Int (Array Int Int))) (declare-const i Int) (declare-const j Int)
+  (declare-const x Int) (declare-const y Int) (declare-fun f ((Array Int Int)) Int)" ++
+  assertions ++ "(check-sat)")
+
+#guard array "(assert (distinct (select (store a i x) i) x))" == ["unsat"]
+#guard array "(assert (< i j)) (assert (distinct (select (store a i x) j) (select a j)))" == ["unsat"]
+#guard array "(assert (= b (store a i x))) (assert (< (select b j) (select a j))) (assert (< i j))"
+  == ["unsat"]
+#guard array "(assert (= (store a i x) (store b i y))) (assert (< (select a j) (select b j)))
+  (assert (< j i))" == ["unsat"]
+-- Arrays with the same elements are equal.
+#guard array "(assert (distinct (store (store a i x) j y) (store (store a j y) i x)))
+  (assert (distinct i j))" == ["unsat"]
+#guard array "(assert (distinct (store a i (select a i)) a))" == ["unsat"]
+#guard array "(assert (distinct (f (store (store a i x) i y)) (f (store a i y))))
+  (assert (= (store a i y) (store (store a i x) i y)))" == ["unsat"]
+#guard array "(assert (distinct a b)) (assert (forall ((k Int)) (= (select a k) (select b k))))"
+  == ["unsat"]
+#guard array "(assert (distinct (store c i (store (select c i) j (select (select c i) j))) c))"
+  == ["unsat"]
+#guard array "(assert (forall ((k Int)) (=> (<= 0 k) (= (select a k) 0)))) (assert (<= 0 i j))
+  (assert (= b (store a i 1))) (assert (< (select b j) 0))" == ["unsat"]
+-- A datatype with an array.
+#guard outputs "(declare-datatype R ((mk (data (Array Int Bool)) (size Int)))) (declare-const r R)
+  (declare-const s R) (assert (= s (mk (store (data r) 3 true) (size r))))
+  (assert (not (select (data s) 3))) (check-sat)" ["unsat"]
+#guard fails "(declare-const a (Array Int Real)) (assert (= (select a 0.5) 0.5))"
+#guard fails "(declare-const a (Array Int Real)) (assert (= (store a 1 1) a))"
+
 /-! ## Errors -/
 
 #guard fails "(assert"

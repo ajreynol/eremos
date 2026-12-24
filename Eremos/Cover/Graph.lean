@@ -15,9 +15,10 @@ Nothing here is proven. The checker computes everything again for the last graph
 namespace Eremos.Cover
 
 /-- Whether an operator is a function whose values the search compares: a declared function,
-or one of a datatype. -/
+one of a datatype or one of arrays. -/
 def _root_.Eremos.Op.isFunction : Op → Bool
   | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder => true
+  | .read | .write | .difference => true
   | _ => false
 
 /-- Ground nodes that the search looks up by what they are, in order. -/
@@ -38,8 +39,12 @@ structure Uses where
   datatypes : Array (Nat × Datatype) := #[]
   /-- The equations between terms of datatypes. -/
   structural : Array Nat := #[]
-  /-- The applications of declared functions. -/
+  /-- The applications of declared functions, and the nodes that read arrays. -/
   applications : Array Nat := #[]
+  /-- The nodes that read arrays, those that write them, and the equations between arrays. -/
+  reads : Array Nat := #[]
+  writes : Array Nat := #[]
+  arrays : Array Nat := #[]
   /-- The divisions by terms. -/
   divisions : Array Nat := #[]
   /-- The shifts by terms. -/
@@ -51,7 +56,8 @@ deriving Inhabited
 /-- Whether no rule says anything about the nodes with an operator, because of it or of the sort.
 What is known of them comes from other nodes. -/
 def quiet (op : Op) (sort : Option Srt) : Bool :=
-  op matches .const .. | .apply .. | .forall .. | .witness .. && !(sort matches some (.word _))
+  op matches .const .. | .apply .. | .forall .. | .witness .. | .read | .write | .difference &&
+    !(sort matches some (.word _))
 
 /-- Take note of a ground node. `sorts` has the sort of every node up to it, `product` says
 whether it is a product of terms, and `shift` whether it is a shift by a term. -/
@@ -74,10 +80,15 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
   match n with
   | ⟨.const .., _⟩ => if sorts[i]! matches some .int then { u with constants := u.constants.push i } else u
   | ⟨.apply .., _⟩ => { u with applications := u.applications.push i }
+  | ⟨.read, _⟩ => { u with applications := u.applications.push i, reads := u.reads.push i }
+  | ⟨.write, _⟩ => { u with writes := u.writes.push i }
   | ⟨.quotient, _⟩ | ⟨.remainder, _⟩ => { u with divisions := u.divisions.push i }
   | ⟨.eq, [a, _]⟩ =>
     let u := { u with equations := use u.equations args }
-    if sorts[a]! matches some (.datatype _) then { u with structural := u.structural.push i } else u
+    match sorts[a]! with
+    | some (.datatype _) => { u with structural := u.structural.push i }
+    | some (.array ..) => { u with arrays := u.arrays.push i }
+    | _ => u
   | ⟨.ite, [c, _, _]⟩ => { u with branches := use u.branches [c] }
   | _ => u
 
@@ -86,6 +97,14 @@ structure Made where
   terms : List Nat
   result : Nat
   witness : Bool
+deriving Inhabited
+
+/-- A node that matters wherever another one does. -/
+structure Wanted where
+  because : Nat
+  node : Nat
+  /-- It does not matter if the other one has this value. -/
+  exception : Option Bool := none
 deriving Inhabited
 
 /-- What the bit of a term at a position depends on. -/
@@ -218,6 +237,11 @@ structure Graph where
   compared : Std.HashMap Nat Nat := {}
   /-- Terms for sums that are positions. -/
   sumsOf : Std.HashMap Linear Nat := {}
+  /-- For each node that writes an array, the indices for which there is a node that says whether the
+  element there is as before, and these nodes. -/
+  kept : Std.HashMap Nat (List (Nat × Nat)) := {}
+  /-- Nodes that matter because of others, where that is new. -/
+  wanted : Array Wanted := #[]
   /-- Axioms that are new, about positions and about terms that were there before. -/
   pending : Array Axiom := #[]
   /-- The model that is given, if the search is about that one. -/
@@ -290,7 +314,7 @@ def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
     | _ => g
   if n.op.isFunction then { g with functional := true }.addMembers (i :: n.args)
   else if n.op == .distinct then { g with functional := true }.addMembers n.args
-  else if g.sorts[i]! matches some (.declared _) | some (.datatype _) then
+  else if g.sorts[i]! matches some (.declared _) | some (.datatype _) | some (.array ..) then
     { g with functional := true }.addMembers [i]
   else if product then g.addMembers (i :: n.args)
   else g
@@ -320,8 +344,9 @@ def push (g : Graph) (n : Node) : Graph :=
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
   let g := g.evaluateLast n
-  let numeric := head == i && n.op matches .apply .. && n.args.any fun a =>
-    g.sorts[a]! matches some .int | some .real | some (.word _) | some (.datatype _)
+  -- All nodes that read arrays have the same operator.
+  let numeric := head == i && (n.op == .read || n.op matches .apply .. && n.args.any fun a =>
+    g.sorts[a]! matches some .int | some .real | some (.word _) | some (.datatype _))
   let g := if numeric then { g with numeric := g.numeric.push i } else g
   let product := n.op matches .mul && linear == .term i
   let g := g.enroll i n product
@@ -459,6 +484,41 @@ equation that says that it is the term. -/
 def unfold (d : Datatype) (c x : Nat) : GraphM Unit := do
   let fields ← (List.range ((d.fields c).getD []).length).mapM fun k => add ⟨.select d c k, [x]⟩
   let _ ← add ⟨.eq, [x, ← add ⟨.construct d c, fields⟩]⟩
+
+/-- Take note that the node `n` matters wherever `i` does. -/
+def want (i n : Nat) (exception : Option Bool := none) : GraphM Unit :=
+  modify fun g => { g with wanted := g.wanted.push { because := i, node := n, exception } }
+
+/-- Say what the element at the index is that `w` writes. -/
+def addWritten (w : Nat) : GraphM (List (Cover × Axiom)) := do
+  let ⟨.write, [_, i, e]⟩ := (← get).nodes[w]! | return []
+  let q ← add ⟨.eq, [← add ⟨.read, [w, i]⟩, e]⟩
+  want w q
+  return [([(q, .bool true)], .element (.written q))]
+
+/-- Say that the element of `w` at the index `j` is as before if that is not the index that `w`
+writes. This matters because of the node `r`. -/
+def addKept (w j r : Nat) : GraphM (List (Cover × Axiom)) := do
+  let ⟨.write, [a, i, _]⟩ := (← get).nodes[w]! | return []
+  let q ← add ⟨.eq, [← add ⟨.read, [w, j]⟩, ← add ⟨.read, [a, j]⟩]⟩
+  let c ← match (← get).equation i j with
+    | some c => pure c
+    | none => add ⟨.eq, [i, j]⟩
+  let o ← add ⟨.or, [q, c]⟩
+  want r o
+  let known := (← get).kept.getD w []
+  modify fun g => { g with asked := g.asked.insert (r, o) }
+  if known.any (·.1 == j) then return []
+  modify fun g => { g with kept := g.kept.insert w ((j, o) :: known) }
+  return [([(o, .bool true)], .element (.kept o))]
+
+/-- Say where the arrays in the equation `e` differ if they are not equal. -/
+def addDifference (e : Nat) : GraphM (List (Cover × Axiom)) := do
+  let ⟨.eq, [a, b]⟩ := (← get).nodes[e]! | return []
+  let d ← add ⟨.difference, [a, b]⟩
+  let q ← add ⟨.eq, [← add ⟨.read, [a, d]⟩, ← add ⟨.read, [b, d]⟩]⟩
+  want e q true
+  return [([(e, .bool true), (q, .bool false)], .element (.difference e q))]
 
 /-- Add the comparisons that belong to the equation between two terms. -/
 def addComparisons (a b : Nat) : GraphM Unit := do
@@ -858,7 +918,7 @@ def anyOf (s : Srt) : GraphM Nat := do
   | .int => add ⟨.int 0, []⟩
   | .real => add ⟨.real 0, []⟩
   | .word w => add ⟨.word w 0, []⟩
-  | .declared _ | .datatype _ => add ⟨.witness 0 s, [← add ⟨.bool true, []⟩]⟩
+  | .declared _ | .datatype _ | .array _ _ => add ⟨.witness 0 s, [← add ⟨.bool true, []⟩]⟩
 
 /-- Instances that show that a quantifier is false, for all of its variables. -/
 partial def refute (q : Nat) : GraphM (List Instance) := do
@@ -899,7 +959,7 @@ def choosePatterns (g : Graph) (q : Nat) : List (List Nat) := Id.run do
     let n := g.nodes[a]!
     let free := g.free[a]!
     if n.args.any inside.contains then inside := inside.insert a
-    else if n.op matches .apply .. | .construct .. | .select .. then
+    else if n.op matches .apply .. | .construct .. | .select .. | .read | .write then
       if free.isEmpty || !free.all vars.contains then continue
       if vars.all free.contains then
         found := [a] :: found

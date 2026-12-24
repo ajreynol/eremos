@@ -35,6 +35,9 @@ theorem Field.toSmt_inj : ∀ {f g : Field}, f.toSmt = g.toSmt → f = g
   | .outer n b, g, h => by
     cases g <;> simp only [Field.toSmt, SmtType.Datatype.injEq, reduceCtorEq] at h
     rw [native_string_lit_inj h.1, Block.toSmt_inj h.2]
+  | .array f f', g, h => by
+    cases g <;> simp only [Field.toSmt, SmtType.Map.injEq, reduceCtorEq] at h
+    rw [Field.toSmt_inj h.1, Field.toSmt_inj h.2]
 
 theorem Fields.toSmt_inj : ∀ {fs gs : Fields}, fs.toSmt = gs.toSmt → fs = gs
   | .nil, gs, h => by cases gs <;> simp_all [Fields.toSmt]
@@ -57,13 +60,19 @@ theorem Block.toSmt_inj : ∀ {b c : Block}, b.toSmt = c.toSmt → b = c
 end
 
 theorem Srt.toSmt_inj {s t : Srt} (h : s.toSmt = t.toSmt) : s = t := by
-  cases s <;> cases t <;> simp_all [toSmt]
-  next d e =>
-    obtain ⟨n, b, _⟩ := d
-    obtain ⟨m, c, _⟩ := e
-    obtain rfl := native_string_lit_inj h.1
-    obtain rfl := Block.toSmt_inj h.2
-    rfl
+  induction s generalizing t with
+  | datatype d =>
+    cases t <;> simp only [toSmt, SmtType.Datatype.injEq, reduceCtorEq] at h
+    next e =>
+      obtain ⟨n, b, _⟩ := d
+      obtain ⟨m, c, _⟩ := e
+      obtain rfl := native_string_lit_inj h.1
+      obtain rfl := Block.toSmt_inj h.2
+      rfl
+  | array s t hs ht =>
+    cases t <;> simp only [toSmt, SmtType.Map.injEq, reduceCtorEq] at h
+    rw [hs h.1, ht h.2]
+  | _ => cases t <;> simp_all [toSmt]
 
 /-! ## Logos accepts every sort -/
 
@@ -88,6 +97,10 @@ theorem Block.toSmt_has (n : String) :
     · simp [h]
     · simp [h, native_string_lit_ne h]
 
+theorem Field.ne_inner {f : Field} (h : f.closed = true) (n : String) : f ≠ .inner n := by
+  rintro rfl
+  simp [Field.closed] at h
+
 mutual
 
 theorem Field.inhabited : ∀ (f : Field) (all : Block), f.valid all = true → (∀ n, f ≠ .inner n) →
@@ -100,6 +113,10 @@ theorem Field.inhabited : ∀ (f : Field) (all : Block), f.valid all = true → 
     simp only [Field.valid, Bool.and_eq_true] at h
     rw [Field.toSmt, __smtx_inhabited_type]
     exact Block.inhabited b b h.2 n h.1
+  | .array f g, all, h, _ => by
+    simp only [Field.valid, Bool.and_eq_true] at h
+    rw [Field.toSmt, __smtx_inhabited_type]
+    exact Field.inhabited g all h.2 (Field.ne_inner h.1.1.2)
 
 theorem Fields.inhabited : ∀ (fs : Fields) (all rest : Block), fs.valid all = true →
     fs.grounded rest = true →
@@ -167,6 +184,13 @@ theorem Field.type_wf_rec : ∀ (f : Field) (all : Block), f.valid all = true �
     simp only [Field.toSmt, __smtx_type_wf_rec, SmtEval.native_and, Block.toSmt_has, h.1,
       Bool.true_and]
     exact Block.decl_wf_rec b b h.2 (Block.inhabited b b h.2)
+  | .array f g, all, h, _ => by
+    simp only [Field.valid, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨hf, hg⟩, hf'⟩, hg'⟩ := h
+    simp [Field.toSmt, __smtx_type_wf_rec, SmtEval.native_and,
+      Field.inhabited f all hf' (Field.ne_inner hf), Field.inhabited g all hg' (Field.ne_inner hg),
+      Field.type_wf_rec f all hf' (Field.ne_inner hf),
+      Field.type_wf_rec g all hg' (Field.ne_inner hg)]
 
 theorem Fields.cons_wf_rec : ∀ (fs : Fields) (all : Block), fs.valid all = true →
     __smtx_dt_cons_wf_rec all.toSmt fs.toSmt = true
@@ -219,8 +243,12 @@ theorem Datatype.type_wf_component (d : Datatype) :
 
 /-- A sort of Eremos can be the type of a parameter. -/
 theorem Srt.type_wf_component (s : Srt) : __smtx_type_wf_component s.toSmt = true := by
-  cases s with
+  induction s with
   | datatype d => exact d.type_wf_component
+  | array s t hs ht =>
+    simp only [__smtx_type_wf_component, SmtEval.native_and, Bool.and_eq_true] at hs ht
+    simp [toSmt, __smtx_type_wf_component, SmtEval.native_and, __smtx_type_wf_rec,
+      __smtx_inhabited_type, hs, ht]
   | _ => simp [toSmt, __smtx_type_wf_component, SmtEval.native_and, __smtx_type_wf_rec,
       __smtx_inhabited_type]
 
@@ -248,11 +276,25 @@ theorem Srt.toSmt_ne_none (s : Srt) : s.toSmt ≠ .None := by cases s <;> simp [
 def constructorType (T : SmtType) (ss : List Srt) : SmtType :=
   ss.foldr (fun s U => .DtcAppType s.toSmt U) T
 
+theorem Field.toSmt_srt {all : Block} (hall : all.validIn all = true) :
+    ∀ {f : Field} (h : f.valid all = true), f.closed = true → (f.srt all hall h).toSmt = f.toSmt
+  | .inner _, _, h => by simp [Field.closed] at h
+  | .array f g, h, _ => by
+    have h' := h
+    simp only [Field.valid, Bool.and_eq_true] at h'
+    simp only [Field.srt, Field.toSmt, Srt.toSmt, toSmt_srt hall h'.1.2 h'.1.1.1,
+      toSmt_srt hall h'.2 h'.1.1.2]
+  | .bool, _, _ | .int, _, _ | .real, _, _ | .word _, _, _ | .declared _, _, _ | .outer _ _, _, _ => by
+    simp [Field.srt, Field.toSmt, Srt.toSmt]
+
 theorem Field.resolve {all : Block} (hall : all.validIn all = true) {f : Field}
     (h : f.valid all = true) (fs : SmtDatatypeCons) :
     __smtx_dtc_resolve (.cons f.toSmt fs) all.toSmt =
       .cons (f.srt all hall h).toSmt (__smtx_dtc_resolve fs all.toSmt) := by
-  cases f <;> simp [Field.toSmt, Field.srt, Srt.toSmt, __smtx_dtc_resolve]
+  by_cases hf : f.closed = true
+  · rw [Field.toSmt_srt hall h hf]
+    cases f <;> simp_all [Field.toSmt, Field.closed, __smtx_dtc_resolve]
+  · cases f <;> simp_all [Field.toSmt, Field.closed, Field.srt, Srt.toSmt, __smtx_dtc_resolve]
 
 section
 

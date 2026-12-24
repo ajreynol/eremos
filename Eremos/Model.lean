@@ -110,7 +110,7 @@ def Srt.default : Srt → Option Val
   | .real => some (.real 0)
   | .word w => some (.word w 0)
   | .declared s => some (.element s 0)
-  | .datatype _ => none
+  | .datatype _ | .array _ _ => none
 
 /-- What a model gives a value to: a function, or a constant if there are no parameters.
 Symbols of different sorts are different, even if they share a name. -/

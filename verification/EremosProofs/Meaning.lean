@@ -23,6 +23,7 @@ def Field.toSmt : Field → SmtType
   | .declared id => .USort id
   | .inner n => .TypeRef (native_string_lit n)
   | .outer n b => .Datatype (native_string_lit n) b.toSmt
+  | .array f g => .Map f.toSmt g.toSmt
 
 def Fields.toSmt : Fields → SmtDatatypeCons
   | .nil => .unit
@@ -45,6 +46,7 @@ def Srt.toSmt : Srt → SmtType
   | .word w => .BitVec w
   | .declared id => .USort id
   | .datatype d => .Datatype (native_string_lit d.name) d.block.toSmt
+  | .array s t => .Map s.toSmt t.toSmt
 
 /-- Whether bit `k` of a term is one. -/
 def bitTerm (a : SmtTerm) (k : Nat) : SmtTerm :=
@@ -136,6 +138,9 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
     args.foldl .Apply (.DtCons (native_string_lit d.name) d.block.toSmt c)
   | .select d c k, [a] => .Apply (.DtSel (native_string_lit d.name) d.block.toSmt c k) a
   | .test d c, [a] => .Apply (.DtTester (native_string_lit d.name) d.block.toSmt c) a
+  | .read, [a, i] => .select a i
+  | .write, [a, i, e] => .store a i e
+  | .difference, [a, b] => .map_diff a b
   | _, _ => .None
 
 /-- The Logos term for every node. -/

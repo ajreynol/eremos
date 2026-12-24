@@ -260,7 +260,7 @@ theorem Known.covers_sound (a : Axiom) : ∀ c ∈ k.covers p p.sorts a, Holds c
         · next h =>
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
           subst hc
-          have hranges := den_ranges hp hM (i := i) (s := .declared s) hs
+          have hranges := p.den_ranges hM (i := i) (s := .declared s) hs
           obtain ⟨x, hx⟩ := eq_uvalue_of_typeof hranges.1
           have hcanon := hranges.2
           rw [hx, hk.agree.sorts] at hcanon

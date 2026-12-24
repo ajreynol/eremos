@@ -837,6 +837,28 @@ The gap is in `LRA`, for formulas with up to ten alternations of quantifiers, an
 search for a counterexample does not reuse the instances of inner quantifiers that an earlier one
 found, although they could be instances for other values of the outer variables too.
 
+### Milestone 5: arrays
+
+**The search knows three facts about arrays,** each an [axiom](../Eremos/Cover/Axioms.lean) with a
+proof, and adds them for the terms of the cell that need them:
+
+- An element that was written is read again.
+- At another index, writing changes nothing. This is asked for if the array that is read has the
+  class of the result, or of the array before.
+- Arrays that are different have different elements at some index. Logos has an operator for such
+  an index, `map_diff`. No script can use it, but the search does.
+
+Reading and writing are functions for the closure and for triggers. So arrays needed no new reason
+in the checker.
+
+**Canonical values.** An array in Logos is a list of indices with their elements, and equal arrays
+are equal lists only if these are ordered and have no element that is the same as elsewhere. Every
+value in a model is like that. The proof that a node's value has its sort therefore also says that
+it is [canonical](../verification/EremosProofs/Semantics.lean).
+
+**What is missing:** values of arrays, without which nothing with an array is `sat`, and constant
+arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term.
+
 ## Measuring success
 
 - **Correctness:** the theorems, plus differential testing for the reader.

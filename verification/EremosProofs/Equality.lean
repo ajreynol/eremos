@@ -72,6 +72,11 @@ theorem Similar.select {M N : SmtModel} (h : Similar M N) (s : native_String)
   unfold __smtx_model_eval_dt_sel
   rw [h.values, h.apply]
 
+theorem Similar.difference {M N : SmtModel} (h : Similar M N) (a b : SmtValue) :
+    __smtx_map_diff M a b = __smtx_map_diff N a b := by
+  unfold __smtx_map_diff
+  rw [h.sorts]
+
 -- There is a case for each operator and number of arguments.
 set_option maxHeartbeats 400000 in
 /-- The value of a term without binders depends only on the values of its arguments. -/
@@ -120,7 +125,8 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
            · simp only [Op.toSmt, __smtx_model_eval]
            · exact absurd rfl (hvar _ _))
         | (simp [Op.binds] at hbinds; done)
-        | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply, hMN.select]; done)
+        | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply, hMN.select,
+            hMN.difference]; done)
         | exact WordUnary.eval_congr _ h
         | (rename_i f w; cases f <;>
             simp only [Op.toSmt, WordBinary.toSmt, __smtx_model_eval, h])

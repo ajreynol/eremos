@@ -552,6 +552,56 @@ def _root_.Eremos.Val.dom : Val → Option Dom
   | .element _ _ => none
   | .built d c _ => some (.oneOf d.size (2 ^ c))
 
+/-! ## Arrays -/
+
+/-- The node `r` reads an element where `e` was written. -/
+def isWritten (p : Problem) (r e : Nat) : Bool :=
+  match p.nodes[r]? with
+  | some ⟨.read, [w, i]⟩ => match p.nodes[w]? with
+    | some ⟨.write, [_, j, x]⟩ => i == j && x == e
+    | _ => false
+  | _ => false
+
+/-- The node `r` reads an element where something was written, and `s` reads it before that. Both
+are the same unless `c` holds. -/
+def isKept (p : Problem) (c r s : Nat) : Bool :=
+  match p.nodes[c]?, p.nodes[r]?, p.nodes[s]? with
+  | some ⟨.eq, [x, y]⟩, some ⟨.read, [w, j]⟩, some ⟨.read, [a, k]⟩ => match p.nodes[w]? with
+    | some ⟨.write, [b, i, _]⟩ => a == b && j == k && (x == i && y == j || x == j && y == i)
+    | _ => false
+  | _, _, _ => false
+
+/-- The nodes `r` and `s` read the arrays `a` and `b` where these are different, if they are. -/
+def isDifference (p : Problem) (a b r s : Nat) : Bool :=
+  match p.nodes[r]?, p.nodes[s]? with
+  | some ⟨.read, [x, d]⟩, some ⟨.read, [y, e]⟩ =>
+    x == a && y == b && d == e && p.nodes[d]? == some ⟨.difference, [a, b]⟩
+  | _, _ => false
+
+/-- What is known of the elements of arrays. -/
+inductive Element where
+  /-- The equation `q` says that an array has the element that was written. -/
+  | written (q : Nat)
+  /-- The node `o` says that the element is as before, or that something was written there. -/
+  | kept (o : Nat)
+  /-- The arrays in the equation `e` are equal, or the elements in the equation `q` are not. -/
+  | difference (e q : Nat)
+deriving Repr, Inhabited
+
+def Element.covers (p : Problem) : Element → List Cover
+  | .written q => match p.nodes[q]? with
+    | some ⟨.eq, [r, e]⟩ => if isWritten p r e then [[(q, .bool true)]] else []
+    | _ => []
+  | .kept o => match p.nodes[o]? with
+    | some ⟨.or, [q, c]⟩ => match p.nodes[q]? with
+      | some ⟨.eq, [r, s]⟩ => if isKept p c r s then [[(o, .bool true)]] else []
+      | _ => []
+    | _ => []
+  | .difference e q => match p.nodes[e]?, p.nodes[q]? with
+    | some ⟨.eq, [a, b]⟩, some ⟨.eq, [r, s]⟩ =>
+      if isDifference p a b r s then [[(e, .bool true), (q, .bool false)]] else []
+    | _, _ => []
+
 /-- Why a cover holds. -/
 inductive Axiom where
   /-- What the node with this index means. -/
@@ -561,6 +611,7 @@ inductive Axiom where
   | position (b : Position)
   /-- What equations of bit-vectors of width `w` say together about the equation `e`. -/
   | combine (w e : Nat) (others : List (Nat × Int))
+  | element (e : Element)
   /-- The value of a node in the model that is given. -/
   | value (i : Nat)
   /-- A function has the value of a row there if its arguments are those, which `r` says. The
@@ -615,6 +666,7 @@ def Axiom.covers (p : Problem) (t : Tables) (index : Index) (known : Option Know
     | none => []
   | .position b => b.covers p t
   | .combine w e others => combineCovers p t w e others
+  | .element e => e.covers p
   | .instance i => (i.covers p t.sorts t.free).map (·.map fun (j, b) => (j, .bool b))
   | a => match known with
     | some k => k.covers p t.sorts a
