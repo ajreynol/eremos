@@ -489,6 +489,25 @@ quarter less time, and 23 of 162 files that had not ended in 3 seconds now do.
 it saves. In two of five rounds some instance does, from 1.4 quantifiers in the mean. With the
 instances of only one of them, the search needs more rounds.
 
+**Going back less far.** What a learned cover implies often holds at a level far below that of the
+conflict. Going back there undid 300 to 1,300 of about 10,000 deductions for each conflict in large
+files, and nearly all of them were made again. The search now undoes the level that the conflict depends on, and
+at most 3 more. It looks at the cover again whenever it goes back further. Each deduction knows its
+basis, which is the level that its reasons depend on, and a conflict is explained by that. Without it,
+the search mistakes a late deduction for one that depends on the last split. Then each conflict only
+goes back one level, there are 8 to 35 times as many, and files get slower. How far to go back does
+not matter much: with a limit between 0 and 60, times differ by at most a tenth.
+
+**Links only for conflicts.** The links that show that two terms are equal are worked out when a
+conflict needs them, and not for each deduction. In the forest of a class, the path between two terms
+does not change before the search goes back. The two changes together save 40% of the time in 94
+files that took more than 0.8 seconds, and a quarter in others.
+
+**Which quantifiers matter.** Of the instances in 36 large files, the refutation uses 17% in the
+median, and 38% come from quantifiers that it does not use at all. But it is not known
+in advance which these are. Letting a quantifier wait whose instances were in few conflicts made
+these files a tenth slower, and sorting instances by that lost four of them.
+
 **Bounds that creep.** Without sums, `x < y` and `y < x` raise the bounds of `x` and `y` step by
 step without end, so a term is only followed for some changes after each split. For integers,
 these small steps were 90% of all deductions in the target, and the simplex finds what they

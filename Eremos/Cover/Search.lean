@@ -38,9 +38,15 @@ structure Entry where
   old : Dom
   /-- The previous entry for the term plus one, or `0`. -/
   previous : Nat
-  /-- Why it was changed, or `none` if it was a guess. -/
+  /-- Why it was changed, or `none` if it was a guess, or if there is a `goal`. -/
   reason : Option Reason
+  /-- What followed from equal terms. The links between these are only worked out for a conflict.
+  They are the same later, because the path between two terms does not change while there is one. -/
+  goal : Option Goal := none
   level : Nat
+  /-- What it follows from holds at this level already. That can be lower than `level` if it was not
+  looked at there. It is at least that of the previous entry. -/
+  basis : Nat
 deriving Inhabited
 
 /-- Facts that cannot all hold. -/
@@ -165,6 +171,8 @@ structure Search where
   /-- How often each term has changed since the last split. -/
   changes : Array Nat := #[]
   changed : Array Nat := #[]
+  /-- What is deduced may follow from what held before the last guess. -/
+  late : Bool := false
   /-- `follow` was done in this cell, with these terms. -/
   followed : Bool := false
   conflict : Option Conflict := none
@@ -356,13 +364,52 @@ def notify (ctx : Context) (s : Search) (t : Nat) : Search := Id.run do
       s := { s with nodes := s.nodes.push u, waiting := s.waiting.set! u true }
   return s
 
-/-- Restrict a term to a domain. Returns whether that changed anything. -/
-def assign (t : Nat) (d : Dom) (reason : Option Reason) : SearchM Bool := do
+/-- The reason for what follows from equal terms. -/
+def reasonFor (goal : Goal) : SearchM Reason := do
+  let ctx ← read
+  let args (i : Nat) : List Nat := ctx.graph.nodes[i]!.args
+  let pairs := match goal with
+    | .same a b => [(a, b)]
+    | .equation e => (args e).zip (args e).tail
+    | .clash d i j => [((args d)[i]!, (args d)[j]!)]
+    | .apart e d i j => (args e).zip [(args d)[i]!, (args d)[j]!]
+  return .equal ((← get).classes.explain ctx.graph pairs) goal
+
+/-- The lowest level at which what a reason needs holds, or a higher one. It restricts the term
+`t`. -/
+def basisOf (ctx : Context) (s : Search) (t : Nat) (reason : Reason) : Nat :=
+  let last (n u : Nat) : Nat := match s.last[u]! with
+    | 0 => n
+    | e + 1 => max n s.trail[e]!.basis
+  let start := last 0 t
+  match reason with
+  | .cover j => s.covers[j]!.foldl (init := start) (start := 1) fun n l => last n l.1
+  | .node i => ctx.graph.nodes[i]!.args.foldl last (last start i)
+  | .linear _ => s.levels.size
+  | .equal links goal =>
+    let start := match goal with
+      | .same a b => last (last start a) b
+      | .equation e => last start e
+      | .clash d _ _ => last start d
+      | .apart e d _ _ => last (last start e) d
+    links.foldl (init := start) fun n => fun
+      | .equation e => last n e
+      | .branch i => last n (ctx.graph.nodes[i]!.args.headD 0)
+      | .value a b => last (last n a) b
+      | .congruence .. | .product .. | .field .. | .argument .. => n
+
+/-- Restrict a term to a domain, for a reason or because of equal terms. Returns whether that
+changed anything. -/
+def assign (t : Nat) (d : Dom) (reason : Option Reason) (goal : Option Goal := none) :
+    SearchM Bool := do
   let s ← get
   let old := s.doms.getD t .any
   if old.subset d then return false
   let new := old.meet d
   if new.isEmpty then
+    let reason ← match goal with
+      | some goal => some <$> reasonFor goal
+      | none => pure reason
     let facts ← match reason with
       | some r => explain r t .empty s.trail.size
       | none => pure []
@@ -373,10 +420,17 @@ def assign (t : Nat) (d : Dom) (reason : Option Reason) : SearchM Bool := do
   let new := if sort == some .int then old.clip ctx.greatest new else new
   if new == old then return false
   let lvl := s.levels.size
+  -- The links are only worked out here if they show that this holds at a lower level.
+  let (reason, goal) ← match goal with
+    | some g => if s.late then pure (some (← reasonFor g), none) else pure (reason, goal)
+    | none => pure (reason, none)
+  let basis := match reason with
+    | some r => if s.late then basisOf ctx s t r else lvl
+    | none => lvl
   modify fun s => Id.run do
     let previous := s.last[t]!
     let mut s := { s with
-      trail := s.trail.push { term := t, old, previous, reason, level := lvl }
+      trail := s.trail.push { term := t, old, previous, reason, goal, level := lvl, basis }
       last := s.last.set! t (s.trail.size + 1)
       doms := s.doms.set! t new }
     if lvl == 0 then s := { s with root := s.root.set! t new }
@@ -500,18 +554,18 @@ def checkClasses : SearchM Bool := do
   for (goal, t) in found do
     let s ← get
     if s.conflict.isSome then break
-    let args (i : Nat) : List Nat := ctx.problem.nodes[i]!.args
-    let (pairs, d) := match goal with
-      | .same a b => ([(a, b)], s.doms[if t == a then b else a]!)
-      | .equation e => ((args e).zip (args e).tail, .bool true)
-      | .clash d i j => ([((args d)[i]!, (args d)[j]!)], .bool false)
-      | .apart e d i j => ((args e).zip [(args d)[i]!, (args d)[j]!], .bool false)
+    let d := match goal with
+      | .same a b => s.doms[if t == a then b else a]!
+      | .equation _ => .bool true
+      | .clash .. | .apart .. => .bool false
     let old := s.doms[t]!
     if old.meet d == old then continue
-    let reason := .equal (s.classes.explain ctx.graph pairs) goal
-    if ← assign t d (some reason) then
-      record reason
-      restricted := true
+    if s.levels.isEmpty then
+      let reason ← reasonFor goal
+      if ← assign t d (some reason) then
+        record reason
+        restricted := true
+    else if ← assign t d none goal then restricted := true
   return restricted
 
 /-- Apply every rule and cover, and look for equal terms, until nothing changes or there is a
@@ -557,7 +611,7 @@ def backtrack (target : Nat) : SearchM Unit := do
     let start := s.levels[target]!
     -- Take the arrays out of the state, so that they are updated in place.
     let mut (doms, trail, last) := (s.doms, s.trail, s.last)
-    let mut s := { s with doms := #[], trail := #[], last := #[], followed := false }
+    let mut s := { s with doms := #[], trail := #[], last := #[], followed := false, late := true }
     while trail.size > start do
       let entry := trail.back!
       let t := entry.term
@@ -586,6 +640,11 @@ def backtrack (target : Nat) : SearchM Unit := do
     while s.batches.back?.any (·.level > target) do
       again := again.append s.batches.back!
       s := { s with batches := s.batches.pop }
+    -- A cover is watched from here on if neither of the members that it is watched by is excluded.
+    again := { again with covers := again.covers.filter fun j =>
+      let c := s.covers[j]!
+      let excluded (l : Nat × Dom) : Bool := s.doms[l.1]!.disjoint l.2
+      c.size < 2 || excluded c[0]! || excluded c[1]! }
     s := s.look ctx again
     return if target == 0 then s else { s with batches := s.batches.push again }
 
@@ -608,86 +667,87 @@ def Search.addAxiom (s : Search) (c : Cover) (a : Axiom) : Search :=
     { s with watches := (s.watches.modify t (·.push (j, d))).modify u (·.push (j, e)) }
   | _ => s
 
-/-- Learn from a conflict, and go back to where the learned cover implies something.
-Returns whether the problem is refuted. -/
+/-- How many levels to undo at most, beyond the one that a conflict depends on, to get to the lowest
+one where the learned cover implies something. That is often much lower. But most of what is between
+them is about other parts of the problem, and would have to be found again. -/
+def maxJump : Nat := 3
+
+/-- Learn from a conflict, and undo at least the level that it depends on. Returns whether the
+problem is refuted. -/
 def learn (conflict : Conflict) : SearchM Bool := do
   modify fun s => { s with
     conflict := none, conflicts := s.conflicts + 1
     needed := s.needed ++ Array.replicate (s.trail.size - s.needed.size) .any }
-  -- Mark the entries that established a domain as needed. Returns the levels of those that
-  -- were not marked before.
-  let need (t : Nat) (d : Dom) (e : Nat) : SearchM (List Nat) := do
-    let mut levels := []
+  let size := (← get).trail.size
+  -- Mark the entries that established a domain as needed. Those that were not marked before are
+  -- added to a set that is ordered by their basis, and then by their place.
+  let need (left : Std.TreeSet Nat) (t : Nat) (d : Dom) (e : Nat) : SearchM (Std.TreeSet Nat) := do
+    let mut left := left
     for fact in d.facts do
       let s ← get
       let i := established s fact (before s t e).2
       if i == 0 then continue
-      let level := s.trail[i - 1]!.level
-      if level == 0 then continue
-      if s.needed[i - 1]! == .any then levels := level :: levels
+      let entry := s.trail[i - 1]!
+      if entry.level == 0 then continue
+      if s.needed[i - 1]! == .any then left := left.insert (entry.basis * size + (i - 1))
       modify fun s => { s with needed := s.needed.modify (i - 1) (·.meet fact) }
       bumpTerm t
-    return levels
-  let size := (← get).trail.size
-  let mut found : List Nat := []
-  for (t, d) in conflict.facts do found := (← need t d size) ++ found
-  let mut top := found.foldl max 0
-  -- Replace the latest needed fact by its explanation, until only one is left at its
-  -- level.
-  let mut count := found.countP (· == top)
-  let mut hints : List Reason := conflict.hint.toList
-  let mut i := size
-  let mut unique : Option (Nat × Dom) := none
-  while top > 0 && unique.isNone && i > 0 do
-    i := i - 1
+    return left
+  let mut left : Std.TreeSet Nat := {}
+  for (t, d) in conflict.facts do left ← need left t d size
+  -- Replace the latest needed fact by its explanation, until only one is left with its basis. The
+  -- others have a lower one. Those that hold at level `0` are explained too.
+  let mut hints : List (Nat × Reason) := []
+  let mut unique : Option (Entry × Dom) := none
+  let mut others : Array (Nat × Dom) := #[]
+  let mut implied := 0
+  while !left.isEmpty do
+    let key := left.maxD 0
+    left := left.erase key
+    let i := key % size
     let s ← get
     let fact := s.needed[i]!
     let entry := s.trail[i]!
-    if fact == .any || entry.level != top then continue
     modify fun s => { s with needed := s.needed.set! i .any }
-    match entry.reason, count == 1 && fact.hasOpposite with
-    | none, _ | _, true => unique := some (entry.term, fact)
-    | some r, _ =>
-      hints := r :: hints
-      count := count - 1
-      for (t, d) in ← explain r entry.term fact i do
-        count := count + (← need t d i).count top
-      -- A deduction can be made at a later level than its reasons. Then go on with the
-      -- latest level that is left.
-      if count == 0 then
-        let s ← get
-        let left := (List.range i).filter fun j => s.needed[j]! != .any
-        top := left.foldl (fun l j => max l s.trail[j]!.level) 0
-        count := left.countP fun j => s.trail[j]!.level == top
+    let settled := entry.basis > 0 && (unique.isSome ||
+      fact.hasOpposite && left.max?.all (· / size < entry.basis))
+    let reason ← if settled then pure none else match entry.goal with
+      | some goal => some <$> reasonFor goal
+      | none => pure entry.reason
+    match reason with
+    | some r =>
+      hints := (i, r) :: hints
+      for (t, d) in ← explain r entry.term fact i do left ← need left t d i
+    | none =>
+      if unique.isNone then unique := some (entry, fact)
+      else
+        implied := max implied entry.basis
+        let parts := if fact.hasOpposite then [fact] else fact.facts
+        others := others ++ (parts.map (entry.term, ·)).toArray
+  let reasons := (hints.mergeSort fun a b => a.1 ≤ b.1).map (·.2) ++ conflict.hint.toList
   modify fun s => { s with bump := s.bump * 1.05 }
   if (← get).bump > 1e100 then
     modify fun s => { s with bump := s.bump * 1e-100, heap := s.heap.rescale 1e-100 }
   match unique with
   | none =>
     -- The facts hold at level 0.
-    let j ← addCover [] hints
+    let j ← addCover [] reasons
     modify fun s => { s with steps := s.steps.push (.shrink (.cover j)) }
     return true
-  | some (t, fact) =>
-    let mut others : List (Nat × Nat × Dom) := []
-    while i > 0 do
-      i := i - 1
-      let s ← get
-      let fact := s.needed[i]!
-      if fact != .any then
-        let entry := s.trail[i]!
-        let parts := if fact.hasOpposite then [fact] else fact.facts
-        others := parts.map (entry.level, entry.term, ·) ++ others
-        modify fun s => { s with needed := s.needed.set! i .any }
-    others := others.mergeSort fun a b => a.1 ≥ b.1
+  | some (entry, fact) =>
     let root := (← get).root
     let negate (t : Nat) (fact : Dom) : Nat × Dom := (t, (root.getD t .any).complement fact)
-    let first := negate t fact
-    let c := first :: others.map fun (_, t, fact) => negate t fact
-    backtrack ((others.head?.map (·.1)).getD 0)
-    let j ← addCover c hints
-    let _ ← assign first.1 first.2 (some (.cover j))
-    record (.cover j)
+    let c := negate entry.term fact :: others.toList.map fun (t, fact) => negate t fact
+    let target := if implied + maxJump < entry.basis then entry.basis - 1
+      else min implied (entry.basis - 1)
+    backtrack target
+    let j ← addCover c reasons
+    -- It may imply the same at lower levels, so it is looked at again there.
+    let ctx ← read
+    let batch := { level := target, covers := #[j] }
+    modify fun s =>
+      let s := s.look ctx batch
+      if target == 0 then s else { s with batches := s.batches.push batch }
     return false
 
 /-! ## Splitting -/
@@ -716,7 +776,7 @@ def guess (t : Nat) (d : Dom) : SearchM Unit := do
     -- contradict each other, so look at it again.
     modify fun s => notify ctx { s with work := s.work + 1 } t
   else
-    modify fun s => { s with levels := s.levels.push s.trail.size, followed := false }
+    modify fun s => { s with levels := s.levels.push s.trail.size, followed := false, late := false }
     let _ ← assign t d none
 
 /-- The Boolean term with the highest score that has no value yet. -/
@@ -900,9 +960,11 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
   let mut found := false
   for t in ctx.equations.numbers do
     let some (u, _) := s.classes.edge[t]! | continue
-    let e := ctx.linears[u]!.sub ctx.linears[t]!
-    let value := before.valueOf ctx.arithmetic e
-    if value == 0 then continue
+    let (x, y) := (ctx.linears[u]!, ctx.linears[t]!)
+    let (v, w) := (before.valueOf ctx.arithmetic x, before.valueOf ctx.arithmetic y)
+    if v == w then continue
+    let value := v - w
+    let e := x.sub y
     let links := s.classes.explain ctx.graph [(t, u)]
     let (source, e) : Source × Linear := if value < 0 then (.equal links t u, e)
       else (.equal links u t, e.scale (-1))

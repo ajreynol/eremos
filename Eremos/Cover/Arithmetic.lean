@@ -405,7 +405,10 @@ def row (s : Bounds) (a : Arithmetic) (x : Linear) : Nat × Int × Bounds :=
 
 /-- The value of an expression in the solution that the simplex has. -/
 def valueOf (s : Bounds) (a : Arithmetic) (x : Linear) : Rat :=
-  x.terms.foldl (fun sum (t, c) => sum + (c : Rat) * s.simplex.value[a.varOf.getD t 0]!) x.const
+  match x with
+  | { terms := [(t, 1)], const := 0 } => s.simplex.value[a.varOf.getD t 0]!
+  | _ => x.terms.foldl (init := x.const) fun sum (t, c) =>
+    sum + (c : Rat) * s.simplex.value[a.varOf.getD t 0]!
 
 /-- The most cuts to keep. -/
 def maxCuts : Nat := 5000
