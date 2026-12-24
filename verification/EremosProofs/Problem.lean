@@ -142,8 +142,8 @@ theorem valueOf_node {p : Problem} {m : Model} {i : Nat} {v : Val} (h : p.valueO
   fold_lift p (Op.eval m) h
 
 theorem holds_iff {p : Problem} {m : Model} :
-    p.holds m = true ↔ ∀ a ∈ p.asserts, p.valueOf m a = some (.bool true) := by
-  simp only [holds, valueOf, Array.all_eq_true', beq_iff_eq]
+    p.holds m = true ↔ m.proper = true ∧ ∀ a ∈ p.asserts, p.valueOf m a = some (.bool true) := by
+  simp only [holds, valueOf, Bool.and_eq_true, Array.all_eq_true', beq_iff_eq]
 
 variable {p : Problem} (hp : p.wellFormed = true)
 include hp

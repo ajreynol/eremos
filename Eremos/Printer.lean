@@ -1,0 +1,81 @@
+import Eremos.Reader
+
+/-!
+# Printing models
+
+Prints the values of the symbols that a script declares, as definitions. A value of a
+declared sort has no name in SMT-LIB, so it is printed as an abstract one, `(as @0 U)`.
+-/
+
+namespace Eremos.Printer
+
+/-- The names that a script gives to sorts and constructors. -/
+structure Names where
+  sorts : Std.HashMap Nat String := {}
+  constructors : Std.HashMap (Datatype × Nat) String := {}
+
+def Names.ofBuilder (b : Builder) : Names where
+  sorts := b.sortNames.foldl (init := {}) fun names x s => match s with
+    | .declared id => names.insertIfNew id (Sexp.quote x)
+    | _ => names
+  constructors := b.globals.foldl (init := {}) fun names x g => match g with
+    | .constructor d c _ => names.insert (d, c) (Sexp.quote x)
+    | _ => names
+
+variable (names : Names)
+
+def showSort : Srt → String
+  | .bool => "Bool"
+  | .int => "Int"
+  | .word w => s!"(_ BitVec {w})"
+  | .declared id => names.sorts.getD id s!"@{id}"
+  | .datatype d => Sexp.quote d.name
+
+mutual
+
+def showVal : Val → String
+  | .bool b => toString b
+  | .word w x => "#b" ++ String.ofList ((List.range w).reverse.map fun k =>
+    if x.getLsbD k then '1' else '0')
+  | .int n => if n < 0 then s!"(- {n.natAbs})" else toString n
+  | .element s n => s!"(as @{n} {showSort names (.declared s)})"
+  | .built d c fields =>
+    let name := names.constructors.getD (d, c) s!"@{c}"
+    match fields with
+    | [] => name
+    | v :: vs => s!"({name} {showVal v}{showVals vs})"
+
+/-- Each value after a space. -/
+def showVals : List Val → String
+  | [] => ""
+  | v :: vs => " " ++ showVal v ++ showVals vs
+
+end
+
+/-- A definition of a symbol that has these values. -/
+def showTable (name : String) (params : List Srt) (result : Srt) (t : Table) : String :=
+  let xs := (List.range params.length).map fun k => s!"x{k}"
+  let binders := (xs.zip params).map fun (x, s) => s!"({x} {showSort names s})"
+  let body := t.rows.fold (init := showVal names t.default) fun rest args v =>
+    if v = t.default then rest else
+    let tests := (xs.zip args).map fun (x, u) => s!"(= {x} {showVal names u})"
+    let test := match tests with
+      | [test] => test
+      | _ => s!"(and {" ".intercalate tests})"
+    s!"(ite {test} {showVal names v} {rest})"
+  s!"  (define-fun {Sexp.quote name} ({" ".intercalate binders}) {showSort names result} {body})"
+
+/-- The values of the symbols that are declared. -/
+def showModel (b : Builder) (m : Model) : String :=
+  let names := Names.ofBuilder b
+  let lines := b.globals.toList.filterMap fun (x, g) =>
+    let symbol : Option Symbol := match g with
+      | .const s => some ⟨x, [], s⟩
+      | .declared ps s => some ⟨x, ps, s⟩
+      | _ => none
+    symbol.bind fun f =>
+      let table : Option Table := m.tables[f]? <|> f.result.default.map fun v => { default := v }
+      table.map (showTable names x f.params f.result)
+  "\n".intercalate (["("] ++ lines ++ [")"])
+
+end Eremos.Printer

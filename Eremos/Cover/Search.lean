@@ -2,6 +2,7 @@ import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
+import Eremos.Cover.Model
 import Eremos.Engine
 
 /-!
@@ -827,6 +828,20 @@ def solutionOf (ctx : Context) (s : Search) (x : Linear) : Option Rat :=
     some (s.bounds.valueOf ctx.arithmetic x)
   else none
 
+/-- What the cell says about the values of terms, when there are functions. -/
+def sketch (ctx : Context) (s : Search) : Sketch where
+  graph := ctx.graph
+  doms := s.doms
+  root := s.classes.root
+  terms := s.classes.terms
+  built := s.classes.built
+  phase := (s.phase[·]!)
+  number t d :=
+    let start := ((solutionOf ctx s ctx.linears[t]!).getD 0).floor
+    match ctx.sorts[t]! with
+    | some (.word w) => (wordFrom w d start).toNat
+    | _ => closest start d.itv
+
 /-- The most pivots for one cell. -/
 def maxPivots : Nat := 2000
 
@@ -1157,7 +1172,7 @@ def numberOf : Option Val → Int
   | some (.bool b) => if b then 1 else 0
   | some (.int n) => n
   | some (.word _ x) => x.toNat
-  | none => 0
+  | _ => 0
 
 /-- A term and a domain to split on, because node `i` has a value that is not in its domain.
 The split is about an argument, and if that is a bit-vector, about the bit that matters
@@ -1180,7 +1195,8 @@ def splitFor (ctx : Context) (s : Search) (number : Nat → Int) (i : Nat) : Opt
   -- The bits that are not as they have to be.
   let wrong := Bits.diff d.bits.ones (number i).toNat ||| (d.bits.zeros &&& (number i).toNat)
   let value : Option (Nat × Dom) := do
-    let t ← n.args.find? fun t => (s.doms.getD t .any).point?.isNone
+    let t ← n.args.find? fun t =>
+      ctx.sorts[t]!.any (· matches .bool | .int | .word _) && (s.doms.getD t .any).point?.isNone
     let v := number t
     return (t, .num (if (s.doms.getD t .any).itv.hi == some v then .atLeast v else .atMost v))
   let lowest := do
@@ -1244,6 +1260,22 @@ def mismatchedWord (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run 
       values := values.insert i
         (computed.getD (.word w (wordFrom w d (suggestion ctx.arithmetic s i).floor)))
   return none
+
+/-- What to do about the first term that does not get the value that it has in the cell: split on
+something, or ask for the equation between two arguments. -/
+def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ Request) :=
+  b.wrong.findSome? fun
+    | .value i =>
+      match ctx.graph.nodes[i]! with
+      | ⟨.select _ c _, [x]⟩ | ⟨.test _ c, [x]⟩ => match s.doms[x]! with
+        | .oneOf n set =>
+          if set != 2 ^ set.log2 && set.testBit c then some (.inl (x, .oneOf n (2 ^ c))) else none
+        | _ => none
+      | _ => (splitFor ctx s (fun t => numberOf (b.values[t]!)) i).map .inl
+    | .equal u v =>
+      match ctx.graph.equation u v with
+      | none => some (.inr (.equation u v))
+      | some e => if s.doms[e]!.point?.isNone then some (.inl (e, .bool true)) else none
 
 /-- The most equations between bit-vectors to look at together. -/
 def maxLines : Nat := 500
@@ -1581,6 +1613,17 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
           backtrack 0
           return ← loop limit restarts nextRestart
       unless requests.isEmpty do return .grow requests
+      if !ctx.justify then
+        let b := (sketch ctx s).build
+        modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+        if ctx.problem.asserts.all fun a => b.values[a]! == some (.bool true) then
+          return .done (.sat b.model)
+        if let some split := repair ctx s b then
+          match split with
+          | .inl (t, d) =>
+            guess t d
+            return ← loop limit restarts nextRestart
+          | .inr request => return .grow [request]
     else
       if ctx.linear then
         if let some (t, x) := fractional a s then

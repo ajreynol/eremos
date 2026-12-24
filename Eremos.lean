@@ -6,6 +6,7 @@ import Eremos.Cover.Classes
 import Eremos.Cover.Graph
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
+import Eremos.Cover.Model
 import Eremos.Cover.Search
 import Eremos.Cover.Simplex
 import Eremos.Dom
@@ -13,7 +14,9 @@ import Eremos.Engine
 import Eremos.Equality
 import Eremos.Itv
 import Eremos.Linear
+import Eremos.Model
 import Eremos.Polynomial
+import Eremos.Printer
 import Eremos.Problem
 import Eremos.Quantifier
 import Eremos.Reader

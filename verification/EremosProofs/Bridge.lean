@@ -49,28 +49,55 @@ theorem unsat_of_den {p : Problem} (hp : p.wellFormed = true)
 
 /-! ## Evaluation -/
 
-theorem Val.toSmt_inj {u v : Val} : u.toSmt = v.toSmt ↔ u = v := by
-  cases u <;> cases v <;> simp [toSmt]
-  next w x v y =>
-    rintro rfl
-    exact ⟨fun h => heq_of_eq (BitVec.eq_of_toNat_eq h), fun h => congrArg _ (eq_of_heq h)⟩
+theorem Val.toSmt_iff {u v : Val} : u.toSmt = v.toSmt ↔ u = v :=
+  ⟨Val.toSmt_inj, congrArg _⟩
 
 theorem Val.eval_eq (u v : Val) :
     __smtx_model_eval_eq u.toSmt v.toSmt = .Boolean (decide (u = v)) := by
   unfold __smtx_model_eval_eq
   split
-  · next h _ => cases u <;> simp [toSmt] at h
-  · simp only [native_veq, toSmt_inj]
+  · next h _ => exact absurd h (u.toSmt_ne_regLan _)
+  · simp only [native_veq, toSmt_iff]
+
+/-- Applying a symbol to terms gives what it says for their values. -/
+theorem eval_foldl_apply {M : SmtModel} : ∀ {ts : List SmtTerm} {f : SmtTerm},
+    (∀ s d i j, f ≠ .DtSel s d i j) → (∀ s d i, f ≠ .DtTester s d i) →
+    __smtx_model_eval M (ts.foldl .Apply f) =
+      (ts.map (__smtx_model_eval M)).foldl (__smtx_model_eval_apply M) (__smtx_model_eval M f)
+  | [], _, _, _ => rfl
+  | t :: ts, f, hsel, htest => by
+    rw [List.foldl_cons, eval_foldl_apply (f := .Apply f t) (by simp) (by simp),
+      eval_apply hsel htest]
+    rfl
+
+theorem native_string_lit_append (s t : String) :
+    native_string_lit (s ++ t) = native_string_lit s ++ native_string_lit t := by
+  simp [native_string_lit]
+
+/-- Logos has a function for what a selector gives for a value of another constructor. -/
+theorem Symbol.select_name (d : Datatype) (c k : Nat) (s : Srt) :
+    native_string_lit (Symbol.select d c k s).name = native_wrong_apply_sel_id c k := by
+  simp only [select, native_string_lit_append, native_wrong_apply_sel_id]
 
 /-- Where the evaluator gives a value, Logos gives the same one. -/
 theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs : List Val}
     {v : Val} (h : op.eval m vs = some v) {ts : List SmtTerm}
     (hts : List.Forall₂ (fun t u => __smtx_model_eval M t = Val.toSmt u) ts vs) :
     __smtx_model_eval M (op.toSmt ts) = v.toSmt := by
+  have hmap : ts.map (__smtx_model_eval M) = vs.map Val.toSmt := by
+    clear h
+    induction hts with
+    | nil => rfl
+    | cons h _ ih => simp only [List.map_cons, h, ih]
   unfold Op.eval at h
   split at h
   · cases hts
-    simpa [Op.toSmt, __smtx_model_eval] using hm _ _ _ h
+    simpa [Op.toSmt, __smtx_model_eval, Symbol.den, functionType] using hm _ _ _ rfl h
+  · split at h
+    · next hlen =>
+      rw [Op.toSmt, eval_foldl_apply (by simp) (by simp), hmap]
+      simpa [__smtx_model_eval, Symbol.den] using hm _ _ _ hlen h
+    · simp at h
   · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt]
   · cases hts; cases h; simp [Op.toSmt, __smtx_model_eval, Val.toSmt]
   · obtain _ | ⟨ha, _ | _⟩ := hts
@@ -89,15 +116,11 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
     simp only [Op.toSmt, __smtx_model_eval, ha, hb]
     exact Val.eval_eq _ _
   · cases h
-    have hmap : ts.map (__smtx_model_eval M) = vs.map Val.toSmt := by
-      induction hts with
-      | nil => rfl
-      | cons h _ ih => simp only [List.map_cons, h, ih]
     obtain ⟨b, hb, hiff⟩ := distinctValue_eq (us := vs.map Val.toSmt) (List.pairwise_map.2
-      (List.pairwise_of_forall fun u v => ⟨_, Val.eval_eq u v, by simp [Val.toSmt_inj]⟩))
+      (List.pairwise_of_forall fun u v => ⟨_, Val.eval_eq u v, by simp [Val.toSmt_iff]⟩))
     rw [Op.toSmt, eval_distinct, hmap, hb, Val.toSmt, SmtValue.Boolean.injEq, Bool.eq_iff_iff,
       hiff, List.pairwise_map]
-    simp only [ne_eq, Val.toSmt_inj, decide_eq_true_eq]
+    simp only [ne_eq, Val.toSmt_iff, decide_eq_true_eq]
   · next c u w =>
     obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hts
     cases h
@@ -128,14 +151,22 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
         __smtx_model_eval_ite, __smtx_model_eval_mod_total, native_mod_total]
   · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
     split at h
-    · simp at h
+    · next hk =>
+      have := hm _ _ _ rfl h
+      simpa [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, Symbol.den, Symbol.quotient, native_div_by_zero_id, functionType,
+        Srt.toSmt] using this
     · next hk =>
       cases h
       simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
         __smtx_model_eval_ite, __smtx_model_eval_div_total, native_div_total]
   · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
     split at h
-    · simp at h
+    · next hk =>
+      have := hm _ _ _ rfl h
+      simpa [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
+        __smtx_model_eval_ite, Symbol.den, Symbol.remainder, native_mod_by_zero_id, functionType,
+        Srt.toSmt] using this
     · next hk =>
       cases h
       simp [Op.toSmt, __smtx_model_eval, Val.toSmt, ha, hb, __smtx_model_eval_eq, native_veq, hk,
@@ -192,6 +223,52 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
   · obtain _ | ⟨ha, _ | _⟩ := hts
     cases h
     simpa only [Op.toSmt, Val.toSmt, BitVec.toNat_ofInt] using eval_intToWord ha
+  · next vs d c =>
+    cases h
+    have := d.eval_construct (M := M) (c := c) (ts := ts)
+      (f := .DtCons (native_string_lit d.name) d.block.toSmt c) (us := []) (by simp) (by simp)
+      (by simp only [__smtx_model_eval]; rfl) (by
+        intro t ht
+        obtain ⟨v, _, h⟩ := Problem.exists_of_mem hts t ht
+        exact h ▸ v.toSmt_ne_notValue)
+    rw [Op.toSmt, this, List.nil_append, hmap, Val.toSmt, Val.allToSmt_eq]
+  · next d c k e c' vs =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next ss hss =>
+      split at h
+      · simp at h
+      · next he =>
+        obtain rfl : e = d := by simpa using he
+        simp only [Op.toSmt, __smtx_model_eval, ha, Val.toSmt, __smtx_model_eval_dt_sel, e.head_built,
+          native_ite, native_veq, SmtValue.DtCons.injEq, true_and, decide_eq_true_eq]
+        split at h
+        · next hc =>
+          subst hc
+          split at h
+          · next hlen =>
+            obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 h
+            have hlen' : (Val.allToSmt vs).length = ss.length := by simpa [Val.allToSmt_eq] using hlen
+            have hk' : k < (Val.allToSmt vs).length := by simpa [Val.allToSmt_eq] using hk
+            rw [ite_eq_left rfl, e.num_sels hss, ← hlen', Datatype.built, nth_foldl_apply _ _ hk']
+            simp [Val.allToSmt_eq]
+          · simp at h
+        · next hc =>
+          obtain ⟨s, hs, h⟩ := Option.bind_eq_some_iff.1 h
+          have := hm _ _ _ rfl h
+          rw [ite_eq_right hc, e.typeof_selector hss, hs]
+          rw [Symbol.den, Symbol.select_name] at this
+          simp only [List.map_cons, List.map_nil, List.foldl_cons, List.foldl_nil, Val.toSmt] at this
+          exact this
+    · simp at h
+  · next d c e c' vs =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next he =>
+      subst he; cases h
+      simp [Op.toSmt, __smtx_model_eval, ha, Val.toSmt, __smtx_model_eval_dt_tester, e.head_built,
+        native_veq, beq_eq_decide]
+    · simp at h
   · simp at h
 
 theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m) (i : Nat)
@@ -210,9 +287,10 @@ theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m)
 /-- A problem is satisfiable in Logos if its assertions evaluate to `true`. -/
 theorem sat_of_holds {p : Problem} (hp : p.wellFormed = true) {m : Model} (h : p.holds m = true) :
     smt_satisfiability p.toSmt true := by
-  obtain ⟨M, hM, hm⟩ := exists_agree m
+  obtain ⟨hm, h⟩ := p.holds_iff.1 h
+  obtain ⟨M, hM, hm⟩ := exists_agree hm
   obtain ⟨b, hb, hiff⟩ := eval_toSmt hp hM
   refine .intro_true _ ⟨M, hM, ?_⟩
-  rw [hb, hiff.2 fun a ha => den_of_valueOf hm a _ (p.holds_iff.1 h a ha)]
+  rw [hb, hiff.2 fun a ha => den_of_valueOf hm a _ (h a ha)]
 
 end Eremos

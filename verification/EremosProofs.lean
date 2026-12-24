@@ -5,6 +5,7 @@ import EremosProofs.Cover.Axioms
 import EremosProofs.Cover.Check
 import EremosProofs.Dom
 import EremosProofs.Equality
+import EremosProofs.Interpretation
 import EremosProofs.Itv
 import EremosProofs.Linear
 import EremosProofs.Meaning

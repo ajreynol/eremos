@@ -158,13 +158,14 @@ def toVal : Srt → Int → Val
   | .bool, n => .bool (n < 0)
   | .int, n => .int n
   | .word w, n => .word w (.ofInt w n)
-  -- `engine` declines problems with such sorts.
-  | .declared _, n | .datatype _, n => .int n
+  -- `engine` declines problems with other sorts.
+  | _, n => .int n
 
 def ofVal : Val → Int
   | .bool b => if b then -16 else 16
   | .int n => n
   | .word _ x => x.toNat
+  | _ => 0
 
 @[inline] def total (values : Array Int) (const : Int) (terms : Array (Nat × Int)) : Int :=
   terms.foldl (fun acc (t, a) => acc + a * values[t]!) const
@@ -612,11 +613,11 @@ def find (p : Problem) (limit : Nat) : Option Model :=
   let g := build p
   (search g limit).map (model p g)
 
-/-- Whether a model that this engine finds can be checked. There are no values yet for
-declared functions, the elements of declared sorts and those of datatypes. -/
+/-- Whether the engine knows the sorts and the operators. It does not know declared functions and
+sorts, and datatypes. -/
 def handles (p : Problem) : Bool :=
   p.nodes.all fun n => match n.op with
-    | .const _ s => s.default.isSome
+    | .const _ s => (s matches .bool | .int | .word _)
     | .apply .. | .var .. | .forall .. | .witness .. | .construct .. | .select .. | .test ..
     | .distinct => false
     | _ => true

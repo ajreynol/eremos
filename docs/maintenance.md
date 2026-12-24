@@ -54,20 +54,23 @@ express an operator through existing ones in
 [`Reader.applyOperator`](../Eremos/Reader.lean) if that loses nothing. Otherwise:
 
 1. **[`Problem.lean`](../Eremos/Problem.lean) or [`Sort.lean`](../Eremos/Sort.lean):** add a
-   constructor to `Op` or `Srt`, with its case in `Op.sort` and `Op.eval`. `Op.eval` returns `none` where the value
-   depends on more than a `Model` says. A sort whose values can be computed also gets
-   a constructor of `Val`.
+   constructor to `Op` or `Srt`, with its case in `Op.sort` and `Op.eval`. `Op.eval` returns `none`
+   where the value depends on more than a `Model` says. A value that Logos leaves to its model is
+   that of a `Symbol`. A sort whose values can be computed also gets a constructor of
+   [`Val`](../Eremos/Model.lean).
 2. **[`Meaning.lean`](../verification/EremosProofs/Meaning.lean):** say what it means
    in Logos. This is trusted.
 3. **[`Semantics.lean`](../verification/EremosProofs/Semantics.lean) and
    [`Bridge.lean`](../verification/EremosProofs/Bridge.lean):** add a case to `Op.Spec`
-   and to the proofs that Logos and `Op.eval` agree with it.
+   and to the proofs that Logos and `Op.eval` agree with it. For a sort, say what its values are in
+   [`Model.lean`](../verification/EremosProofs/Model.lean).
 4. **[`Reader.lean`](../Eremos/Reader.lean):** read it, and add it to
-   `scripts/compare.py`.
+   `scripts/compare.py`. [`Printer.lean`](../Eremos/Printer.lean) prints sorts and values.
 
 That is enough for a correct solver, which answers `unknown` when the new operator
-matters. To reason about it, add a rule to [`Rules.lean`](../Eremos/Rules.lean) and
-its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort that
+matters. If terms of the sort need values when the search ends in a cell, add them to
+[`Cover/Model.lean`](../Eremos/Cover/Model.lean). To reason about the operator, add a rule
+to [`Rules.lean`](../Eremos/Rules.lean) and its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort that
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
 [`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`.

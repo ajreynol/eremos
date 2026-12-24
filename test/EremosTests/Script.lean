@@ -50,7 +50,7 @@ def fails (script : String) (before : List String := []) : Bool :=
 #guard outputs "(declare-sort U 0) (declare-fun f (U) Int) (declare-const a U)
   (assert (and (<= (f a) 1) (<= 2 (f a)))) (check-sat)" ["unsat"]
 -- There are no values yet for such a constant, so a model cannot be checked.
-#guard outputs "(declare-sort U 0) (declare-const a U) (assert (= a a)) (check-sat)" ["unknown"]
+#guard outputs "(declare-sort U 0) (declare-const a U) (assert (= a a)) (check-sat)" ["sat"]
 #guard outputs "(define-sort I () Int) (declare-const x I) (assert (= x 1)) (check-sat)" ["sat"]
 
 /-- A script that says that four elements are distinct. -/
@@ -66,7 +66,7 @@ def distinct (rest : String) : String :=
 #guard outputs (distinct "(assert (= a x)) (assert (= b y)) (assert (or (= x y) (= x c)))") ["unsat"]
 #guard outputs (distinct "(assert (P x)) (assert (= x a))
   (assert (forall ((u U)) (! (=> (P u) (= u b)) :pattern ((P u)))))") ["unsat"]
-#guard outputs (distinct "(assert (= a x)) (assert (= (f x) y))") ["unknown"]
+#guard outputs (distinct "(assert (= a x)) (assert (= (f x) y))") ["sat"]
 #guard outputs "(declare-sort U 0) (declare-const a U) (declare-const b U) (assert (distinct a b a))
   (check-sat)" ["unsat"]
 #guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct a))"
@@ -125,7 +125,7 @@ def structural (rest : String) : String :=
 -- Nothing is known of a selector of another constructor, but it is a function.
 #guard outputs (structural "(assert (= a leaf)) (assert (= b leaf))
   (assert (not (= (label a) (label b))))") ["unsat"]
-#guard outputs (structural "(assert (= a leaf)) (assert (= (label a) 7))") ["unknown"]
+#guard outputs (structural "(assert (= a leaf)) (assert (= (label a) 7))") ["sat"]
 #guard outputs (structural "(assert (= (as nil Trees) (cons a l)))") ["unsat"]
 -- A name can stand for another datatype after its scope ends, and a variable can hide it.
 #guard outputs "(push) (declare-datatype D ((c) (d))) (assert (= c d)) (check-sat) (pop)
@@ -184,13 +184,38 @@ def dividing (rest : String) (lines : List String) : Bool :=
 #guard dividing "(assert (= x z)) (assert (not (= (div x 0) (div z 0))))" ["unsat"]
 #guard dividing "(assert (= x z)) (assert (= y 0)) (assert (not (= (mod x y) (mod z 0))))"
   ["unsat"]
-#guard dividing "(assert (= (div 1 0) 5))" ["unknown"]
-#guard dividing "(assert (not (= (div 1 0) (mod 1 0))))" ["unknown"]
+#guard dividing "(assert (= (div 1 0) 5))" ["sat"]
+#guard dividing "(assert (not (= (div 1 0) (mod 1 0))))" ["sat"]
 -- An instance can divide by a literal.
 #guard outputs "(declare-fun E (Int Int) Int) (declare-const x Int)
   (assert (forall ((x Int) (y Int)) (! (= (E x y) (div x y)) :pattern ((E x y)))))
   (assert (not (= (E (* 8 x) 8) x))) (check-sat)" ["unsat"]
 #guard outputs "(declare-fun @div_by_zero (Int) Int) (check-sat)" ["unknown"]
+
+/-! ## Models with functions, declared sorts and datatypes -/
+
+#guard outputs "(declare-sort U 0) (declare-fun f (U Int) U) (declare-const a U) (declare-const b U)
+  (assert (not (= a b))) (assert (= (f a 0) b)) (assert (= (f a 3) a)) (check-sat) (get-model)"
+  ["sat", "(\n  (define-fun a () U (as @0 U))\n  (define-fun b () U (as @1 U))\n" ++
+    "  (define-fun f ((x0 U) (x1 Int)) U (ite (and (= x0 (as @0 U)) (= x1 3)) (as @0 U) (as @1 U)))\n)"]
+#guard outputs "(declare-datatype L ((nil) (cons (head Int) (tail L)))) (declare-const x L)
+  (assert ((_ is cons) x)) (assert (= (head (tail x)) 1)) (assert ((_ is cons) (tail x)))
+  (assert ((_ is nil) (tail (tail x)))) (check-sat) (get-model)"
+  ["sat", "(\n  (define-fun x () L (cons 0 (cons 1 nil)))\n)"]
+-- What a selector gives for a value of another constructor depends only on that value.
+#guard outputs (structural "(assert (= (label a) 1)) (assert (= (label b) 2))
+  (assert (not ((_ is node) a)))") ["sat"]
+#guard outputs (structural "(assert (= (label a) 1)) (assert (= (label b) 2))
+  (assert (not ((_ is node) a))) (assert (= a b))") ["unsat"]
+-- There are three colors, and enough trees.
+#guard outputs (structural "(assert (distinct a b (head l) (head m) (head (tail l))))
+  (assert (distinct u v)) (assert (distinct (f u) (f v) (f blue)))") ["sat"]
+-- The arguments of a function are only equal in the model, so it must have one value for them.
+#guard outputs "(declare-fun f (Int) Int) (declare-const x Int) (declare-const y Int)
+  (assert (= (+ x y) 4)) (assert (= (* 2 x) (+ y 2))) (assert (= (f x) (f y))) (check-sat)" ["sat"]
+#guard outputs "(declare-fun f (Int) Int) (declare-const x Int) (declare-const y Int)
+  (assert (= (+ x y) 4)) (assert (= (* 2 x) (+ y 2))) (assert (distinct (f x) (f y))) (check-sat)"
+  ["unsat"]
 
 /-! ## Quantifiers -/
 

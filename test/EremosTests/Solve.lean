@@ -106,6 +106,21 @@ def word (n : Nat) : Node := ⟨.word 64 n, []⟩
 #guard Repair.engine.handles { nodes := #[x, y, ⟨.le, [0, 1]⟩], asserts := #[2] }
 #guard !Repair.engine.handles { nodes := #[⟨.const "a" (.declared 0), []⟩] }
 
+/-- Values of a datatype for nothing, or a value of the field and a truth value. -/
+def values (field : Field) : List Val :=
+  let block := .cons "O" (.cons .nil (.cons (.cons field (.cons .bool .nil)) .nil)) .nil
+  if h : (block.has "O" && block.validIn block) = true then
+    let d : Datatype := ⟨"O", block, h⟩
+    let supply := ({} : Cover.Supply).add d
+    (List.range 40).filterMap (supply.nth (.datatype d))
+  else []
+
+-- The values are different, and there are as many as there should be.
+#guard (values (.word 2)).eraseDups.length == 9
+#guard (values .int).eraseDups.length == 40
+#guard (values (.inner "O")).eraseDups.length == 40
+#guard (values (.inner "O")).all (·.proper)
+
 /-- An engine's model is checked, not believed. -/
 def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .sat {} }
 

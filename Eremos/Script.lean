@@ -1,4 +1,4 @@
-import Eremos.Reader
+import Eremos.Printer
 import Eremos.Solve
 
 /-!
@@ -42,27 +42,6 @@ inductive Outcome where
 def quoteString (s : String) : String := s!"\"{s.replace "\"" "\"\""}\""
 
 def errorLine (message : String) : String := s!"(error {quoteString message})"
-
-def showSort : Srt → String
-  | .bool => "Bool"
-  | .int => "Int"
-  | .word w => s!"(_ BitVec {w})"
-  | .declared id => s!"the declared sort {id}"
-  | .datatype d => Sexp.quote d.name
-
-def showVal : Val → String
-  | .bool b => toString b
-  | .word w x => "#b" ++ String.ofList ((List.range w).reverse.map fun k =>
-    if x.getLsbD k then '1' else '0')
-  | .int n => if n < 0 then s!"(- {n.natAbs})" else toString n
-
-/-- The values of the declared constants. -/
-def showModel (globals : Std.TreeMap String Global) (m : Model) : String :=
-  let lines := globals.toList.filterMap fun
-    | (x, .const s) =>
-      (m.get x s).map fun v => s!"  (define-fun {Sexp.quote x} () {showSort s} {showVal v})"
-    | _ => none
-  "\n".intercalate (["("] ++ lines ++ [")"])
 
 def checkSat (s : Script) (asserts : Array Nat) : Outcome :=
   let result := match s.blocked with
@@ -161,7 +140,7 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
   | "exit", [] => .exit
   | "get-model", [] =>
     match s.last with
-    | some (.sat m) => .continue s [showModel s.builder.globals m]
+    | some (.sat m) => .continue s [Printer.showModel s.builder m]
     | _ => .continue s [errorLine "there is no model"]
   | "get-info", [.keyword ":reason-unknown"] =>
     match s.last with

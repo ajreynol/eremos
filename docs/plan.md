@@ -69,9 +69,9 @@ arithmetic. That is enough for the current solver.
 evaluating any well-typed term gives a value of its type, and that a well-formed
 model exists. Eremos proves the cases it needs itself: values have the right sort
 because `Problem` has its own sorts, and
-[a model exists](../verification/EremosProofs/Model.lean) for any values of the
-constants of the sorts that Eremos has. A [small change to Logos](../logos-cpc-free-lemmas.md)
-would make both available in general, which matters more as sorts are added.
+[a model exists](../verification/EremosProofs/Interpretation.lean) in which each symbol is
+any function that has values of the right sort. A
+[small change to Logos](../logos-cpc-free-lemmas.md) would make both available in general, which matters more as sorts are added.
 
 ### Follow the Eunoia ecosystem's conventions, not its goals
 
@@ -100,7 +100,9 @@ unfold Logos's evaluator.
 can compute with, and some sorts have others: most real numbers have no finite
 description. So "no computable value works" does not mean `unsat`, and
 [the bridge](../verification/EremosProofs/Bridge.lean) uses such models for `sat`
-only.
+only. A [model](../Eremos/Model.lean) has a table for each symbol: finitely many arguments with
+their values, and one value for all others. Division by `0` and selectors of another
+constructor have tables too, under the names that Logos has for them.
 
 The [maintenance guide](maintenance.md#rules) has the rules that protect this
 contract.
@@ -146,8 +148,8 @@ Datatypes did. These choices keep room for the next ones:
 - **A sort describes itself completely**, as in Logos. [The sort of a datatype](../Eremos/Sort.lean)
   contains its declaration and a proof that Logos accepts it, and no table has to be passed
   around.
-- **Evaluation can decline.** The value of a selector on the wrong constructor, or of
-  a division by zero, depends on the model.
+- **Evaluation can decline.** Nothing computes the value of a quantifier yet, so a model does not
+  count if an assertion needs one.
 - **Engines treat what they do not know as opaque.** A term of a new sort has the
   domain `any`, and an operator without a rule implies nothing. Both are sound, so an
   engine keeps working while support for a theory grows.
@@ -569,7 +571,41 @@ default options. No refutation was rejected.
    nothing is carried. A carry at a position would say more.
 3. **A build that checks its own cells.** The two checks above are not part of the repository yet.
 4. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
-5. **Models with datatypes,** which `sat` needs.
+5. **Models of quantifiers,** which `sat` needs.
+
+### Models with functions, declared sorts and datatypes
+
+About half of the files of SMT-LIB with functions or datatypes and without quantifiers are `sat`.
+When a cell is complete, its terms [get values](../Eremos/Cover/Model.lean):
+
+- **Each class of a declared sort** gets a value of its own. A class of a datatype gets what its
+  constructor builds, or else a value that no other class has.
+- **The terms are evaluated in order,** and each application adds a row to the table of its
+  function, unless there is one for the same arguments. So the tables always agree with the values
+  of the terms.
+- **If a term does not get the value that it has in the cell,** the search splits on something that
+  matters for the first one, or asks for the equation between two arguments that got equal values.
+
+**Logos applies a function to one argument at a time,** and its models know each function by a real
+number. What is left of a function after some arguments is a function too. So the proof that a model
+exists needs a different number for each list of values, and
+[there are enough](../verification/EremosProofs/Interpretation.lean).
+
+Of random files, each in 3 seconds:
+
+| | Files | cvc5 `sat` | Eremos `sat` | cvc5 `unsat` | Eremos `unsat` |
+| --- | --- | --- | --- | --- | --- |
+| QF_UF | 60 | 23 | 22 | 37 | 21 |
+| QF_UFLIA | 60 | 38 | 27 | 16 | 15 |
+| QF_UFIDL | 60 | 23 | 11 | 22 | 14 |
+| QF_UFNIA | 60 | 27 | 21 | 14 | 10 |
+| QF_UFBV | 60 | 15 | 11 | 15 | 19 |
+| QF_DT | 60 | 25 | 25 | 31 | 29 |
+| QF_UFDT | 48 | 3 | 0 | 0 | 0 |
+| QF_UFDTLIA | 20 | 5 | 4 | 0 | 1 |
+| QF_UFDTNIA | 24 | 7 | 2 | 2 | 1 |
+| QF_UFBVDT | 16 | 2 | 0 | 2 | 1 |
+| All | 468 | 168 | 123 | 139 | 111 |
 
 ## Measuring success
 

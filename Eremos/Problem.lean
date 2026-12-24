@@ -1,6 +1,5 @@
-import Eremos.Sort
+import Eremos.Model
 import Eremos.Word
-import Std.Data.HashMap
 
 /-!
 # Problems
@@ -19,47 +18,10 @@ Everything about an operator is a function of the operator and its arguments:
 
 The rest of the solver treats operators, sorts and values it does not know as
 opaque, so that adding one does not mean changing every engine. Sorts are in
-`Eremos/Sort.lean`.
+`Eremos/Sort.lean`, and values in `Eremos/Model.lean`.
 -/
 
 namespace Eremos
-
-/-- A value that can be computed with. A sort may have other values too: only some
-real numbers have a finite description. So this is enough to describe a model that
-was found, but **"no `Val` works" does not mean "unsatisfiable"**. -/
-inductive Val where
-  | bool (b : Bool)
-  | int (n : Int)
-  | word (width : Nat) (x : BitVec width)
-deriving DecidableEq, Repr, Inhabited
-
-def Val.srt : Val → Srt
-  | bool _ => .bool
-  | int _ => .int
-  | word w _ => .word w
-
-/-- The value of a constant that a model does not mention, for sorts where there is
-an obvious one. -/
-def Srt.default : Srt → Option Val
-  | .bool => some (.bool false)
-  | .int => some (.int 0)
-  | .word w => some (.word w 0)
-  | .declared _ | .datatype _ => none
-
-/-- Values for the constants of a problem. -/
-structure Model where
-  values : Std.HashMap (String × Srt) Val := {}
-deriving Inhabited
-
-/-- The value of a constant. Constants of different sorts are different, even if
-they share a name. -/
-def Model.get (m : Model) (name : String) (s : Srt) : Option Val :=
-  match m.values[(name, s)]? with
-  | some v => if v.srt = s then some v else none
-  | none => s.default
-
-def Model.set (m : Model) (name : String) (v : Val) : Model :=
-  { values := m.values.insert (name, v.srt) v }
 
 inductive Op where
   /-- A declared constant. -/
@@ -167,6 +129,7 @@ def Op.binds : Op → Option (Nat × Srt)
 that this evaluator cannot tell, not that there is no value. -/
 def Op.eval (m : Model) : Op → List Val → Option Val
   | .const x s, [] => m.get x s
+  | .apply f ps s, vs => if vs.length = ps.length then m.apply ⟨f, ps, s⟩ vs else none
   | .bool b, [] => some (.bool b)
   | .int n, [] => some (.int n)
   | .not, [.bool x] => some (.bool !x)
@@ -180,8 +143,10 @@ def Op.eval (m : Model) : Op → List Val → Option Val
   | .le, [.int x, .int y] => some (.bool (decide (x ≤ y)))
   | .div k, [.int x] => if k = 0 then none else some (.int (x / k))
   | .mod k, [.int x] => if k = 0 then none else some (.int (x % k))
-  | .quotient, [.int x, .int y] => if y = 0 then none else some (.int (x / y))
-  | .remainder, [.int x, .int y] => if y = 0 then none else some (.int (x % y))
+  | .quotient, [.int x, .int y] =>
+    if y = 0 then m.apply .quotient [.int x] else some (.int (x / y))
+  | .remainder, [.int x, .int y] =>
+    if y = 0 then m.apply .remainder [.int x] else some (.int (x % y))
   | .word w n, [] => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .wordUnary f w, [.word u x] =>
     if u = w then some (.word w (.ofNat w (f.apply w x.toNat))) else none
@@ -197,6 +162,15 @@ def Op.eval (m : Model) : Op → List Val → Option Val
     if v = w then some (.word (k + w) (.ofNat (k + w) (Eremos.signExtend w k x.toNat))) else none
   | .wordToInt, [.word _ x] => some (.int x.toNat)
   | .intToWord w, [.int n] => some (.word w (.ofInt w n))
+  | .construct d c, vs => some (.built d c vs)
+  | .select d c k, [.built e c' vs] =>
+    match d.fields c with
+    | some ss =>
+      if e ≠ d then none
+      else if c' = c then if vs.length = ss.length then vs[k]? else none
+      else ss[k]?.bind fun s => m.apply (.select d c k s) [.built e c' vs]
+    | none => none
+  | .test d c, [.built e c' _] => if e = d then some (.bool (c' == c)) else none
   | _, _ => none
 
 structure Node where
@@ -240,10 +214,10 @@ def wellFormed (p : Problem) : Bool :=
 /-- The value of every node in a model, or `none` where it cannot be computed. -/
 def values (p : Problem) (m : Model) : Array (Option Val) := p.fold fun op => lift (op.eval m)
 
-/-- Every assertion evaluates to `true` in the model. -/
+/-- Every assertion evaluates to `true` in the model, and its values have the right sorts. -/
 def holds (p : Problem) (m : Model) : Bool :=
   let values := p.values m
-  p.asserts.all fun a => values.getD a none == some (.bool true)
+  m.proper && p.asserts.all fun a => values.getD a none == some (.bool true)
 
 end Problem
 
