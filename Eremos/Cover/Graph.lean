@@ -37,6 +37,8 @@ structure Uses where
   datatypes : Array (Nat × Datatype) := #[]
   /-- The equations between terms of datatypes. -/
   structural : Array Nat := #[]
+  /-- The applications of declared functions. -/
+  applications : Array Nat := #[]
   /-- The divisions by terms. -/
   divisions : Array Nat := #[]
   /-- Whether there are no products of terms. -/
@@ -59,6 +61,7 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
     linear := u.linear && !product }
   match n with
   | ⟨.const .., _⟩ => if sorts[i]! matches some .int then { u with constants := u.constants.push i } else u
+  | ⟨.apply .., _⟩ => { u with applications := u.applications.push i }
   | ⟨.quotient, _⟩ | ⟨.remainder, _⟩ => { u with divisions := u.divisions.push i }
   | ⟨.eq, [a, _]⟩ =>
     let u := { u with equations := use u.equations args }

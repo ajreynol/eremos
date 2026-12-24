@@ -19,34 +19,35 @@ structure View where
   graph : Graph
   doms : Array Dom
   classes : Classes
-  /-- The terms that matter in the cell, by their operators. -/
+  /-- The terms that matter in the cell, by their operators, for those in patterns. -/
   terms : Std.HashMap Nat (Array Nat) := {}
   relevant : Array Bool
   /-- One relevant term of each class, by sorts, those of early instances first. Few
   quantifiers need this. -/
   ofSort : Thunk (Std.HashMap Srt (Array Nat)) := .pure {}
-  /-- Classes that cannot be equal. -/
-  distinct : Std.HashSet (Nat × Nat) := {}
 
 namespace View
 
 def root (v : View) (t : Nat) : Nat := v.classes.root.getD t t
 
+/-- `marked` are the relevant terms, `byHead` those that are not constants for each operator, by
+its first node, and `heads` are the operators to match. -/
 def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (relevant : Array Bool)
-    (marked : Array Nat) : View := Id.run do
+    (marked : Array Nat) (byHead : Array (Array Nat)) (heads : Std.HashSet Nat) : View := Id.run do
   let mut v : View := { graph, doms, classes, relevant }
   let mut terms := v.terms
-  let mut distinct := v.distinct
-  let mut seen : Std.HashSet (Nat × List Nat) := {}
-  for t in marked do
-    let n := graph.nodes[t]!
-    if n.op.isFunction then
+  for h in heads do
+    if graph.nodes[h]!.op.isFunction then
       -- One of the applications to equal arguments is enough.
-      let key := (graph.head[t]!, n.args.map v.root)
-      if seen.contains key then continue
-      seen := seen.insert key
-    unless n.args.isEmpty do
-      terms := terms.alter graph.head[t]! fun ts => some ((ts.getD #[]).push t)
+      let mut seen : Std.HashSet (List Nat) := {}
+      let mut some_ := #[]
+      for t in byHead[h]! do
+        let key := graph.nodes[t]!.args.map v.root
+        unless seen.contains key do
+          seen := seen.insert key
+          some_ := some_.push t
+      terms := terms.insert h some_
+    else terms := terms.insert h byHead[h]!
   let ofSort := Thunk.mk fun _ => Id.run do
     let mut ofSort := {}
     let mut seen : Std.HashSet Nat := {}
@@ -61,10 +62,7 @@ def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (relevant : Ar
       seen := seen.insert root
       ofSort := ofSort.alter s fun ts => some ((ts.getD #[]).push t)
     return ofSort
-  for i in graph.ground do
-    if let ⟨.eq, [a, b]⟩ := graph.nodes[i]! then
-      if doms[i]!.itv.isFalse then distinct := distinct.insert (v.root a, v.root b)
-  return { v with terms, distinct, ofSort }
+  return { v with terms, ofSort }
 
 /-- Whether two terms have to be equal. -/
 def same (v : View) (a b : Nat) : Bool :=
@@ -72,10 +70,21 @@ def same (v : View) (a b : Nat) : Bool :=
     (v.doms[a]!.point?.isSome && v.doms[a]!.point? == v.doms[b]!.point? &&
       v.graph.sorts[a]! == v.graph.sorts[b]!)
 
+/-- The terms that are equal to one. -/
+def equals (v : View) (t : Nat) : Array Nat := v.classes.terms.getD (v.root t) #[t]
+
+/-- Whether an equation between two terms is false in the cell, or between terms that are equal
+to them. This goes through the equations about the term that has fewer. -/
+def apart (v : View) (a b : Nat) : Bool :=
+  let equations (t : Nat) : Array Nat := v.graph.uses.equations[t]!
+  let size (t : Nat) : Nat := (v.equals t).foldl (fun n u => n + (equations u).size) 0
+  let (a, b) := if size a ≤ size b then (a, b) else (b, a)
+  let other := v.root b
+  (v.equals a).any fun u => (equations u).any fun e =>
+    v.doms[e]!.itv.isFalse && v.graph.nodes[e]!.args.any (v.root · == other)
+
 /-- Whether two terms cannot be equal. -/
-def different (v : View) (a b : Nat) : Bool :=
-  v.distinct.contains (v.root a, v.root b) || v.distinct.contains (v.root b, v.root a) ||
-    v.doms[a]!.disjoint v.doms[b]!
+def different (v : View) (a b : Nat) : Bool := v.doms[a]!.disjoint v.doms[b]! || v.apart a b
 
 end View
 
@@ -101,7 +110,7 @@ partial def matchTerm (v : View) (base : Nat) (pattern t : Nat) (found : Found) 
   else if !g.isOpen pattern then return if v.same pattern t then [found] else []
   else
     let mut all := []
-    for u in v.classes.terms.getD (v.root t) #[t] do
+    for u in v.equals t do
       if g.head[u]! == g.head[pattern]! && v.relevant[u]! then
         all := (← matchArgs v base (n.args.zip g.nodes[u]!.args) found) ++ all
     return all

@@ -366,10 +366,10 @@ Of random files from SMT-LIB that are marked `unsat`, in 4 seconds:
 
 | | Files | cvc5 | Eremos | Only Eremos |
 | --- | --- | --- | --- | --- |
-| UF | 40 | 34 | 32 | 3 |
+| UF | 40 | 34 | 31 | 4 |
 | UFLIA | 40 | 35 | 33 | 0 |
 | UFIDL | 12 | 12 | 12 | 0 |
-| UFNIA | 20 | 14 | 10 | 0 |
+| UFNIA | 20 | 14 | 9 | 0 |
 
 **Datatypes (done).** Constructors, selectors and testers are functions for the closure, with
 two more kinds of links: a selector of what its constructor builds is an argument, and
@@ -438,14 +438,21 @@ Three things went wrong at first:
   instances. Doing so after every round, or after each one without a conflict, solves as many
   files and takes about a tenth longer.
 
-**The sample of the target.** In 5 seconds, Eremos and cvc5 refute the same 82 of the 96 files.
-Of 120 other random files, Eremos refutes 106 and cvc5 101. One of these is refuted only by cvc5,
-and six only by Eremos.
+**What a term costs in each round.** Large files have tens of thousands of relevant terms, and
+most are relevant whatever the search does. Before its first split, the search now marks all that
+follow without one, so that going back does not lose them. Going on after a split *inside* one
+assertion as well made files up to three times slower, because it walks through the same terms
+again and again.
+
+**The samples of the target.** In 5 seconds, Eremos refutes 85 of the 96 files and cvc5 82, all of
+which Eremos refutes too. These files have guided the work. Of 150 random files that have not,
+Eremos refutes 125 and cvc5 124: five only by Eremos, and four only by cvc5. For the 120 that both
+refute, Eremos takes 47 seconds and cvc5 81.
 
 **Still to do:**
 
 1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
-   each round matches all patterns again.
+   each round matches all patterns again. That takes about a quarter of the time.
 2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 3. **Models with datatypes,** which `sat` needs.
 4. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover

@@ -18,6 +18,11 @@ def ofSize (n : Nat) : Heap where
   score := ⟨Array.replicate n 0⟩
   place := Array.replicate n 0
 
+/-- Make room for more terms. -/
+def extend (h : Heap) (more : Nat) : Heap := { h with
+  score := more.fold (init := h.score) fun _ _ score => score.push 0
+  place := h.place ++ Array.replicate more 0 }
+
 @[inline] private def put (h : Heap) (i t : Nat) : Heap :=
   { h with heap := h.heap.set! i t, place := h.place.set! t (i + 1) }
 

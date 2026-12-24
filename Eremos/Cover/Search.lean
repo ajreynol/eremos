@@ -155,6 +155,8 @@ structure Search where
   relevant : Array Bool := #[]
   /-- The relevant terms, with the length of the trail when they were found. -/
   marks : Array (Nat × Nat) := #[]
+  /-- Those that are not constants, by the first node with the same operator. -/
+  byHead : Array (Array Nat) := #[]
   /-- Quantifiers with instances that were added after they were found to be relevant, maybe. -/
   extended : Array Nat := #[]
   /-- Instances of a higher generation wait. -/
@@ -518,9 +520,14 @@ def backtrack (target : Nat) : SearchM Unit := do
       trail := trail.pop
       doms := doms.set! t entry.old
       last := last.set! t entry.previous
-    while s.marks.back?.any fun (time, _) => time > start || target == 0 do
-      s := { s with relevant := s.relevant.set! s.marks.back!.2 false, marks := s.marks.pop }
-    if target == 0 then s := { s with extended := #[] }
+    let marks := s.marks.size
+    while s.marks.back?.any (·.1 > start) do
+      let t := s.marks.back!.2
+      s := { s with
+        relevant := s.relevant.set! t false, marks := s.marks.pop
+        byHead := s.byHead.modify ctx.graph.head[t]! (·.pop) }
+    -- For a quantifier that is no longer relevant, all instances will be looked at again.
+    if s.marks.size < marks then s := { s with extended := s.extended.filter (s.relevant[·]!) }
     let (bounds, classes) := (s.bounds, s.classes)
     s := { s with bounds := {}, classes := {} }
     s := { s with
@@ -705,15 +712,21 @@ partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
     for t in terms do
       if let some split ← justify t then return some split
     modify fun s => { s with
-      relevant := s.relevant.set! i true, marks := s.marks.push (s.trail.size, i) }
+      relevant := s.relevant.set! i true, marks := s.marks.push (s.trail.size, i)
+      byHead := s.byHead.modify ctx.graph.head[i]! (·.push i) }
     return none
 
-/-- A Boolean to split on, and the value to try first. -/
+/-- A Boolean to split on, and the value to try first. At level `0`, this looks at all assertions,
+since what is marked there never has to be marked again. -/
 def nextSplit : SearchM (Option (Nat × Bool)) := do
   if (← read).justify then
     modify fun s => { s with work := s.work + 1 }
+    let mut first := none
     for a in (← read).problem.asserts do
-      if let some split ← justify a then return some split
+      if let some split ← justify a then
+        if (← level) != 0 then return some split
+        if first.isNone then first := some split
+    if first.isSome then return first
     -- An instance that was added later also matters if its quantifier does.
     for q in (← get).extended do
       let s ← get
@@ -1019,9 +1032,8 @@ def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
           if let some pair := (g.nodes[j]!.args.zip g.nodes[k]!.args).find? fun (a, b) => differ a b then
             found := pair :: found
   let mut first : Std.HashMap (Nat × List (Nat × Int × Nat)) Nat := {}
-  for i in g.ground do
+  for i in g.uses.applications do
     let n := g.nodes[i]!
-    unless n.op matches .apply .. do continue
     if ctx.justify && !s.relevant[i]! then continue
     let (args, codes') := (n.args.mapM (codeOf ctx s)).run codes
     codes := codes'
@@ -1186,12 +1198,15 @@ def findInstances (usePatterns : Bool) : SearchM (List Request × Bool) := do
   let ctx ← read
   let s ← get
   let marked := s.marks.map (·.2)
-  let v := View.ofCell ctx.graph s.doms s.classes s.relevant marked
+  let quantifiers := marked.filter (ctx.graph.nodes[·]!.op matches .forall ..)
+  let heads := quantifiers.foldl (init := ({} : Std.HashSet Nat)) fun m q =>
+    if !usePatterns then m else (ctx.graph.patterns.getD q []).foldl (init := m) fun m pattern =>
+      pattern.foldl (init := m) fun m t => m.insert ctx.graph.head[t]!
+  let v := View.ofCell ctx.graph s.doms s.classes s.relevant marked s.byHead heads
   let mut requests := []
   let mut found : Array Match := #[]
   let mut work := ctx.graph.nodes.size
-  for q in marked do
-    unless ctx.graph.nodes[q]!.op matches .forall .. do continue
+  for q in quantifiers do
     if s.doms[q]!.itv.isFalse then
       if (ctx.graph.instances.getD q #[]).all (!·.witness) then requests := .refute q :: requests
     else
@@ -1348,8 +1363,8 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
     root := if start == 0 then (initial problem).doms else s.root ++ fresh
     last := grow s.last 0, watches := grow s.watches #[], waiting := grow s.waiting false
     changes := grow s.changes 0, phase := grow s.phase false, relevant := grow s.relevant false
-    heap := splits.foldr (fun t h => h.insert t) { heap with
-      score := ⟨grow heap.score.data 0⟩, place := grow heap.place 0 }
+    byHead := grow s.byHead #[]
+    heap := splits.foldr (fun t h => h.insert t) (heap.extend (n - start))
     extended := s.extended ++ quantifiers.filter (!s.extended.contains ·) }
   -- The rules for open nodes say nothing.
   for i in [start:n] do
