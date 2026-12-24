@@ -443,6 +443,10 @@ more often than it does something else. There were 6 files among 1,500 of the ta
 refutes in 12 seconds or less, and that Eremos had not refuted in 30. With these changes, all of them
 take less than 2.
 
+Two inequalities that hold in the solution of the simplex can only have a product that does not if some
+product of their terms has a wrong value there. So only pairs with such terms are multiplied, which
+saves a fifth of the time in the files with products, and half in some.
+
 Without functions the closure stays off. Turning it on for all products lost 2 of the 26 files of
 QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.
 

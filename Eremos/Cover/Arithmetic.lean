@@ -461,6 +461,22 @@ def factorsIn (a : Arithmetic) (linears : Array Linear) (doms : Array Dom) (sums
         known := known.push (b.source, [(c, .bool value)], b.expression)
   return known.take maxFactors
 
+/-- The pairs of inequalities whose product the solution of the simplex can violate, given the
+products of two terms that are wrong in it. If all products of their terms are right, then so is the
+product of the inequalities, because both hold. `name` stands for a term. -/
+def suspects (known : Array (Source × List (Nat × Dom) × Linear)) (wrong : List (Nat × Nat))
+    (name : Nat → Nat := id) : Array (Nat × Nat) := Id.run do
+  if wrong.isEmpty then return #[]
+  let mut having : Std.HashMap Nat (List Nat) := {}
+  for i in [0:known.size] do
+    for (t, _) in known[i]!.2.2.terms do
+      having := having.alter (name t) fun is => some (i :: is.getD [])
+  let mut pairs : Std.HashSet (Nat × Nat) := {}
+  for (t, u) in wrong do
+    for i in having.getD t [] do
+      for j in having.getD u [] do pairs := pairs.insert (min i j, max i j)
+  return pairs.toArray.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)
+
 /-- Add products of two inequalities that hold, where the solution of the simplex violates
 them. Only those count in which every product of terms is a node. Returns whether there were
 any. This is how it follows that `a * c ≤ b * c` if `a ≤ b` and `0 ≤ c`. -/
@@ -470,17 +486,22 @@ def multiply (s : Bounds) (a : Arithmetic) (p : Problem) (linears : Array Linear
   let before := s
   let mut s := s
   let mut found := false
-  for i in [0:known.size] do
+  let mut wrong := []
+  for q in a.products do
+    if let ([(t, _)], [(u, _)]) := (q.first.terms, q.second.terms) then
+      if let some node := a.pairs[(t, u)]? then
+        let (x, y) := (before.valueOf a (.term t), before.valueOf a (.term u))
+        if before.valueOf a (.term node) != x * y then wrong := (t, u) :: wrong
+  for (i, j) in suspects known wrong do
     let (source, facts, x) := known[i]!
-    for j in [i:known.size] do
-      let (source', facts', y) := known[j]!
-      let some nodes := x.terms.foldr (init := some []) fun (t, _) nodes =>
-        y.terms.foldr (init := nodes) fun (u, _) nodes => do return (← a.pairs[(t, u)]?) :: (← nodes)
-        | continue
-      let some e := x.times (productOf p linears nodes) y | continue
-      let (new, s') := s.addCut a before (.times source source' nodes) (facts ++ facts') e time
-      s := s'
-      found := found || new
+    let (source', facts', y) := known[j]!
+    let some nodes := x.terms.foldr (init := some []) fun (t, _) nodes =>
+      y.terms.foldr (init := nodes) fun (u, _) nodes => do return (← a.pairs[(t, u)]?) :: (← nodes)
+      | continue
+    let some e := x.times (productOf p linears nodes) y | continue
+    let (new, s') := s.addCut a before (.times source source' nodes) (facts ++ facts') e time
+    s := s'
+    found := found || new
   return (found, s)
 
 /-- Add inequalities about products that the solution of the simplex violates. Returns

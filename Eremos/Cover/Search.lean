@@ -1272,8 +1272,10 @@ def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run d
   let root (t : Nat) : Nat := s.classes.root[t]!
   let known (t u : Nat) : Bool := g.index.contains ⟨.mul, [t, u]⟩ || g.index.contains ⟨.mul, [u, t]⟩
   let mut found := []
+  let mut wrong := []
   for q in a.products do
     if value (.term q.node) == value q.first * value q.second then continue
+    wrong := (root q.a, root q.b) :: wrong
     for (t, u) in [(q.a, q.b), (q.b, q.a)] do
       for t' in s.classes.terms[root t]! do
         if t' != t && g.linears[t']! != .term t' && !g.linears[t']!.terms.isEmpty && !known t' u then
@@ -1285,17 +1287,16 @@ def missingProducts (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run d
   let about (x : Linear) : Bool := x.terms.all fun (t, _) => roots.contains (root t)
   let factors := Bounds.factorsIn a g.linears s.doms (a.sums.filter (about g.linears[·]!)) <|
     (Array.range a.bounds.size).filter (about a.bounds[·]!.expression)
-  for i in [0:factors.size] do
+  let name (t u : Nat) : Option Nat := classes[(root t, root u)]?
+  for (i, j) in Bounds.suspects factors wrong root do
+    if found.length ≥ maxProducts then break
     let (_, _, x) := factors[i]!
-    for j in [i:factors.size] do
-      if found.length ≥ maxProducts then break
-      let (_, _, y) := factors[j]!
-      let name (t u : Nat) : Option Nat := classes[(root t, root u)]?
-      let some e := x.times name y | continue
-      if value e < 0 then
-        for (t, _) in x.terms do
-          for (u, _) in y.terms do
-            if !known t u && !found.contains (t, u) then found := (t, u) :: found
+    let (_, _, y) := factors[j]!
+    let some e := x.times name y | continue
+    if value e < 0 then
+      for (t, _) in x.terms do
+        for (u, _) in y.terms do
+          if !known t u && !found.contains (t, u) then found := (t, u) :: found
   return found.eraseDups.take maxProducts
 
 /-- The number that a value stands for. -/
