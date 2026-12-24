@@ -444,7 +444,9 @@ The simplex has solutions with fractions, and as soon as there was a product of 
 did not split on them or cut them off. So it did not find that `z = r` if `64 * x + z = 64 * q + r`
 and both are between `0` and `63`. Now it does, but not without end: some files have numbers with 250
 bits, and the solution then moves too little with each split. It looks at fractions at most 20 times
-more often than it does something else. There were 6 files among 1,500 of the target that cvc5
+more often than it does something else. It first tries the side of the fraction where `0` is: the
+other side let the values of two terms grow in turn without end, and with it none of 15 files of
+QF_AUFNIA were solved, instead of 11. There were 6 files among 1,500 of the target that cvc5
 refutes in 12 seconds or less, and that Eremos had not refuted in 30. With these changes, all of them
 take less than 2.
 

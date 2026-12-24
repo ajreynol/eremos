@@ -201,6 +201,11 @@ def dividing (rest : String) (lines : List String) : Bool :=
   (assert (not (= (E (* 8 x) 8) x))) (check-sat)" ["unsat"]
 #guard outputs "(declare-fun @div_by_zero (Int) Int) (check-sat)" ["unknown"]
 
+-- Splits at fractions go towards `0`. In the other direction they never end.
+#guard outputs "(declare-const x Int) (declare-const b Int) (declare-fun f (Int) Int)
+  (assert (= (f b) 0)) (assert (= (mod (+ (* x 4) b) 4) 1)) (assert (= (mod b 4) 0)) (check-sat)"
+  ["unsat"]
+
 /-! ## Products that no term stands for -/
 
 /-- A problem in which a quantified definition hides the multiplication. -/

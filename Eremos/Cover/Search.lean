@@ -1281,6 +1281,11 @@ def wrongProduct (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run do
   | ⟨none, some h⟩ => return some (t, .num (.atLeast (min n (-2 * h.natAbs))))
   | _ => return some (t, .num (.atMost n))
 
+/-- A bound for a term that has a value that is not an integer. It is the integer next to the value
+on the side of `0`: with bounds on the other side, the values can grow without end. -/
+def integral (x : Rat) : Dom :=
+  .num (if x < 0 then .atLeast x.ceil else .atMost x.floor)
+
 /-- A term with a value that is not an integer, and that value. -/
 def fractional (a : Arithmetic) (s : Search) : Option (Nat × Rat) :=
   a.termOf.size.fold (init := none) fun v _ found =>
@@ -2248,10 +2253,10 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
           if ← learn conflict then return .done .unsat
           return ← loop limit restarts nextRestart
         if let some (t, x) := fractionalSum ctx (← get) then
-          trySum t (.num (.atMost x.floor))
+          trySum t (integral x)
           return ← loop limit restarts nextRestart
         if let some (t, x) := fractional a (← get) then
-          guess t (.num (.atMost x.floor))
+          guess t (integral x)
           return ← loop limit restarts nextRestart
         -- What follows needs the state from before.
         return ← loop limit restarts nextRestart
@@ -2355,7 +2360,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
             if ← learn conflict then return .done .unsat
             return ← loop limit restarts nextRestart
           if let some (t, x) := fractional a (← get) then
-            guess t (.num (.atMost x.floor))
+            guess t (integral x)
             return ← loop limit restarts nextRestart
           -- What follows needs the state from before.
           return ← loop limit restarts nextRestart
