@@ -520,9 +520,9 @@ cvc5 refutes, Eremos refutes 212 in 5 seconds, and 183 without these parts. What
 - **A split must leave something.** The bits and the bounds of a term that is no longer followed can
   contradict each other. A split outside of the bounds looked like a refutation, and the checker
   rejected it.
-- **An old term can get a new axiom.** An axiom needs all of its terms, and the last of them can come
-  long after the first. The search only asked for the axioms of new terms, and so it stayed in cells
-  that an axiom contradicts.
+- **An old term can get a new axiom.** An axiom needs all of its terms, and the last of them can
+  come long after the first. The search only asked for the axioms of new terms, and so it stayed in
+  cells that an axiom contradicts.
 
 **The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
 seconds and with 14 at a time:
