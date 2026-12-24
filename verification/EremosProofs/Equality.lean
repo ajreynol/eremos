@@ -25,6 +25,22 @@ theorem spec_mul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .mul us w) :
     ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral (x * y) := by
   cases h; exact ⟨_, _, rfl, rfl⟩
 
+/-- What `distinct` says about two of its arguments. -/
+theorem spec_distinct {us : List SmtValue} {w : SmtValue} (h : Op.Spec .distinct us w) :
+    ∃ b : Bool, w = .Boolean b ∧ ∀ (i j : Nat) (x y : SmtValue), us[i]? = some x →
+      us[j]? = some y → i ≠ j → x = y → b = false := by
+  cases h with
+  | distinct hb =>
+    refine ⟨_, rfl, fun i j x y hx hy hij hxy => ?_⟩
+    subst hxy
+    rw [← Bool.not_eq_true, hb, List.pairwise_iff_getElem]
+    intro h
+    obtain ⟨hi, hx⟩ := List.getElem?_eq_some_iff.1 hx
+    obtain ⟨hj, hy⟩ := List.getElem?_eq_some_iff.1 hy
+    rcases Nat.lt_or_gt_of_ne hij with hlt | hlt
+    · exact h i j hi hj hlt (hx.trans hy.symm)
+    · exact h j i hj hi hlt (hy.trans hx.symm)
+
 /-- What an application of a constructor says. -/
 theorem spec_construct {d : Datatype} {c : Nat} {us : List SmtValue} {w : SmtValue}
     (h : Op.Spec (.construct d c) us w) :
@@ -63,6 +79,9 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
     (hvar : M = N ∨ ∀ l s, op ≠ .var l s) {ts us : List SmtTerm}
     (h : ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval N)) :
     __smtx_model_eval M (op.toSmt ts) = __smtx_model_eval N (op.toSmt us) := by
+  by_cases hdistinct : op = .distinct
+  · subst hdistinct
+    simp only [Op.toSmt, eval_distinct, h]
   by_cases hop : (∃ f ps s, op = .apply f ps s) ∨ ∃ d c, op = .construct d c
   · have key : ∀ (ts us : List SmtTerm) (f g : SmtTerm),
         ts.map (__smtx_model_eval M) = us.map (__smtx_model_eval N) →
@@ -94,6 +113,7 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
       simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at h
       cases op <;> first
         | (simp only [Op.toSmt, __smtx_model_eval]; done)
+        | exact absurd rfl hdistinct
         | exact absurd (.inl ⟨_, _, _, rfl⟩) hop
         | exact absurd (.inr ⟨_, _, rfl⟩) hop
         | (rcases hvar with rfl | hvar
@@ -354,6 +374,45 @@ theorem Goal.implied_sound (ls : List Link) (g : Goal) :
         simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
         simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hr, Dom.mem_bool]
         exact hb.2 (by rw [← hargs.1, ← hargs.2, this])
+      · simp
+    · simp
+
+  | clash d i j =>
+    simp only [Goal.implied]
+    split
+    · next args hd =>
+      split
+      · next x y hx hy =>
+        split
+        · next h =>
+          obtain ⟨b, hb, hfalse⟩ := spec_distinct (spec_node hp hM hd)
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hb, Dom.mem_bool]
+          exact hfalse i j _ _ (by rw [List.getElem?_map, hx]; rfl)
+            (by rw [List.getElem?_map, hy]; rfl) h.1 (hc.same h.2)
+        · simp
+      · simp
+    · simp
+  | apart e d i j =>
+    simp only [Goal.implied]
+    split
+    · next a b args he hd =>
+      split
+      · next x y hx hy =>
+        split
+        · next h =>
+          obtain ⟨hij, ht, hax, hby⟩ := h
+          obtain ⟨b', hb', hfalse⟩ := spec_distinct (spec_node hp hM hd)
+          obtain ⟨u, w, c, hargs, hr, hiff⟩ := spec_eq (spec_node hp hM he)
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+          simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hr, Dom.mem_bool]
+          have hone := Itv.one_le_of_isTrue (Dom.mem_itv (by rw [hb']; rfl) (hv d)) ht
+          rw [← Bool.not_eq_true, hiff, ← hargs.1, ← hargs.2, hc.same hax, hc.same hby]
+          intro hxy
+          have := hfalse i j _ _ (by rw [List.getElem?_map, hx]; rfl)
+            (by rw [List.getElem?_map, hy]; rfl) hij hxy
+          subst this
+          simp at hone
+        · simp
       · simp
     · simp
 

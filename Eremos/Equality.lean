@@ -37,6 +37,11 @@ inductive Goal where
   | same (a b : Nat)
   /-- The equation with this index is true. -/
   | equation (e : Nat)
+  /-- The arguments `i` and `j` of the `distinct` with index `d` are equal, so it is false. -/
+  | clash (d i j : Nat)
+  /-- The sides of the equation `e` equal the arguments `i` and `j` of the `distinct` with index
+  `d`, which is true. So the equation is false. -/
+  | apart (e d i j : Nat)
 deriving Repr, Inhabited, DecidableEq
 
 /-- Classes of equal terms. A term that has a parent equals it. -/
@@ -105,5 +110,16 @@ def Goal.implied (p : Problem) (get : Nat → Dom) (c : Parents) : Goal → List
   | .equation e => match p.nodes[e]? with
     | some ⟨.eq, [a, b]⟩ => if c.same a b then [(e, .bool true)] else []
     | _ => []
+  | .clash d i j => match p.nodes[d]? with
+    | some ⟨.distinct, args⟩ => match args[i]?, args[j]? with
+      | some x, some y => if i ≠ j ∧ c.same x y then [(d, .bool false)] else []
+      | _, _ => []
+    | _ => []
+  | .apart e d i j => match p.nodes[e]?, p.nodes[d]? with
+    | some ⟨.eq, [a, b]⟩, some ⟨.distinct, args⟩ => match args[i]?, args[j]? with
+      | some x, some y =>
+        if i ≠ j ∧ (get d).itv.isTrue ∧ c.same a x ∧ c.same b y then [(e, .bool false)] else []
+      | _, _ => []
+    | _, _ => []
 
 end Eremos

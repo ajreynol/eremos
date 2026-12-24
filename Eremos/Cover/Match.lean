@@ -84,7 +84,9 @@ def apart (v : View) (a b : Nat) : Bool :=
     v.doms[e]!.itv.isFalse && v.graph.nodes[e]!.args.any (v.root · == other)
 
 /-- Whether two terms cannot be equal. -/
-def different (v : View) (a b : Nat) : Bool := v.doms[a]!.disjoint v.doms[b]! || v.apart a b
+def different (v : View) (a b : Nat) : Bool :=
+  v.doms[a]!.disjoint v.doms[b]! || (v.classes.apart v.doms (v.root a) (v.root b)).isSome ||
+    v.apart a b
 
 end View
 

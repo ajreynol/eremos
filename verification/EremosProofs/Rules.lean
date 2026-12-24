@@ -459,7 +459,7 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
     simp only [impliedByOp, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
     rw [hi, Dom.mem_oneOf]
     exact ⟨c, d.built?_built c _, by simp⟩
-  | select => simp [impliedByOp, impliedNum, impliedWord]
+  | select | distinct => simp [impliedByOp, impliedNum, impliedWord]
   | @test d c u b hu hb =>
     obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
     exact test_sound hv ha hi hu hb

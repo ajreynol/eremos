@@ -54,6 +54,7 @@ inductive Undo where
   | value (key : Srt × Int)
   | known (root : Nat)
   | built (root : Nat)
+  | distinct (root : Nat)
 deriving Inhabited
 
 structure Classes where
@@ -72,6 +73,9 @@ structure Classes where
   known : Array (Option Nat) := #[]
   /-- An application of a constructor in each class, by its root. -/
   built : Array (Option Nat) := #[]
+  /-- The arguments of nodes `distinct` in each class, by its root: the nodes, and their
+  indices. -/
+  distinct : Array (List (Nat × Nat)) := #[]
   /-- What to undo, with the length of the search's trail when it was done. -/
   trail : Array (Nat × Undo) := #[]
   /-- The part of the search's trail that has been looked at. -/
@@ -95,6 +99,7 @@ def extend (c : Classes) (g : Graph) : Classes :=
     terms := ground.foldl (fun terms i => terms.set! i #[i]) (c.terms ++ Array.replicate new #[])
     edge := c.edge ++ Array.replicate new none
     known := c.known ++ Array.replicate new none
+    distinct := c.distinct ++ Array.replicate new []
     built := ground.foldl (init := c.built ++ Array.replicate new none) fun built i =>
       if g.nodes[i]!.op matches .construct .. then built.set! i (some i) else built }
 
@@ -140,11 +145,13 @@ def backtrack (c : Classes) (size : Nat) : Classes := Id.run do
       c := { c with
         root := moved.foldl (fun r t => r.set! t small) c.root
         terms := c.terms.modify big fun ts => ts.take (ts.size - moved.size)
+        distinct := c.distinct.modify big (·.drop c.distinct[small]!.length)
         edge := c.edge.set! (if c.edge[a]!.any (·.1 == b) then a else b) none }
     | .application key => c := { c with applications := c.applications.erase key }
     | .value key => c := { c with values := c.values.erase key }
     | .known r => c := { c with known := c.known.set! r none }
     | .built r => c := { c with built := c.built.set! r none }
+    | .distinct r => c := { c with distinct := c.distinct.modify r (·.tail) }
   return { c with seen := min c.seen size, found := #[] }
 
 /-- The links that show that two terms of one class are equal, in the order in which the
@@ -207,6 +214,27 @@ def fields (g : Graph) (q : Equations) (k : Nat) (terms : Array Nat) : List (Nat
       | _ => found
   | _ => []
 
+/-- The nodes `distinct` with different arguments in two classes, by their roots, and the indices
+of these arguments. -/
+def clashes (c : Classes) (r r' : Nat) : List (Nat × Nat × Nat) :=
+  (c.distinct.getD r []).flatMap fun (d, i) => (c.distinct.getD r' []).filterMap fun (e, j) =>
+    if d == e && i != j then some (d, i, j) else none
+
+/-- Whether terms with these roots cannot be equal, as they are arguments of a `distinct` that is
+true. Returns that and their indices. -/
+def apart (c : Classes) (doms : Array Dom) (r r' : Nat) : Option (Nat × Nat × Nat) :=
+  (c.clashes r r').find? (doms[·.1]!.itv.isTrue)
+
+/-- Look for equations of a term that are false because of a `distinct`. -/
+def refute (g : Graph) (q : Equations) (doms : Array Dom) (c : Classes) (t : Nat) : Classes :=
+  q.equations[t]!.foldl (init := c) fun c e =>
+    if doms[e]!.itv.isFalse then c
+    else match g.nodes[e]! with
+      | ⟨.eq, [a, b]⟩ => match c.apart doms c.root[a]! c.root[b]! with
+        | some (d, i, j) => { c with found := c.found.push (.apart e d i j, e) }
+        | none => c
+      | _ => c
+
 /-- Merge the classes of terms, and those of other terms that are then equal. `at` is the
 length of the search's trail. -/
 partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) :
@@ -253,6 +281,13 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
         rest := fields g q x others ++ rest
       | none, some y => rest := fields g q y moved ++ rest
       | none, none => pure ()
+      -- Arguments of `distinct` in both classes, and equations that are false because of one.
+      let (few, more) := (c.distinct[small]!, c.distinct[big]!)
+      if !few.isEmpty || !more.isEmpty then
+        for (d, i, j) in c.clashes small big do
+          c := { c with found := c.found.push (.clash d i j, d) }
+        c := { c with distinct := c.distinct.set! big (few ++ more) }
+        for t in if few.isEmpty then moved else c.terms[big]! do c := c.refute g q doms t
       for t in moved do
         for e in q.equations[t]! do
           if let ⟨.eq, [x, y]⟩ := g.nodes[e]! then
@@ -278,6 +313,10 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
     if let ⟨.eq, [a, b]⟩ := g.nodes[t]! then
       if q.member[a]! then new := (a, b, .equation t) :: new
   if d.itv.isTrue || d.itv.isFalse then
+    if d.itv.isTrue then
+      if let ⟨.distinct, args⟩ := g.nodes[t]! then
+        for a in args do
+          for u in c.terms[c.root[a]!]! do c := c.refute g q doms u
     for i in q.branches[t]! do
       if !q.member[i]! then continue
       if let ⟨.ite, [_, a, b]⟩ := g.nodes[i]! then
@@ -311,6 +350,9 @@ def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c 
   if let ⟨.eq, [a, b]⟩ := g.nodes[i]! then
     if q.member[a]! && c.root[a]! == c.root[b]! && !doms[i]!.itv.isTrue then
       c := { c with found := c.found.push (.equation i, i) }
+    if q.member[a]! && !doms[i]!.itv.isFalse then
+      if let some (d, j, k) := c.apart doms c.root[a]! c.root[b]! then
+        c := { c with found := c.found.push (.apart i d j k, i) }
   if g.nodes[i]!.op.isFunction || g.isProduct i then
     let (other, c') := c.enter g i «at»
     c := c'
@@ -320,6 +362,13 @@ def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c 
   | ⟨.select .., [t]⟩ =>
     if let some k := c.built[c.root[t]!]! then
       c := c.merge g q doms «at» ((fields g q k #[t]).filter (·.1 == i))
+  | ⟨.distinct, args⟩ =>
+    for (j, a) in (List.range args.length).zip args do
+      let r := c.root[a]!
+      for (d, k) in c.distinct[r]! do
+        if d == i && k != j then c := { c with found := c.found.push (.clash i k j, i) }
+      c := { c with
+        distinct := c.distinct.modify r ((i, j) :: ·), trail := c.trail.push («at», .distinct r) }
   | _ => pure ()
   return c.visit g q doms «at» i
 

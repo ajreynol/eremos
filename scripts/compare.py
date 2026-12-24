@@ -484,7 +484,13 @@ class Generator:
             else:
                 # A test of one term, which leaves nothing behind.
                 t = self.term("Bool", rng.randint(2, 4), self.names)
-                if rng.random() < 0.3:
+                if self.declared and rng.random() < 0.3:
+                    # Where it is asserted, this is one node and not an equation for each pair.
+                    s = rng.choice(self.declared)
+                    listed = " ".join(self.term(s, 1, self.names) for _ in range(rng.randint(3, 5)))
+                    self.lines += ["(push 1)", f"(assert (distinct {listed}))", f"(assert {t})",
+                                   "(check-sat)", "(pop 1)"]
+                elif rng.random() < 0.3:
                     self.lines.append(f"(check-sat-assuming ({t} {self.leaf('Bool', self.names)}))")
                 else:
                     self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]

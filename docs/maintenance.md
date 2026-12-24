@@ -77,7 +77,8 @@ Congruence holds for every operator without a binder, by `Op.eval_congr` in
 [`Equality.lean`](../verification/EremosProofs/Equality.lean), which has a case for each.
 The search uses it for the operators in `Op.isFunction`. If an operator makes other terms
 equal, as a constructor does with its arguments, add a kind of `Link` in
-[`Equality.lean`](../Eremos/Equality.lean).
+[`Equality.lean`](../Eremos/Equality.lean). If it says that they are not, as `distinct` does, add
+a kind of `Goal` there.
 If reasoning about it needs terms that the
 problem may not have, add them in `Graph.addTerms` in
 [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean), and a cover that relates them in

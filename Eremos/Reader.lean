@@ -254,6 +254,14 @@ def mkDistinct (as : List Nat) : ReadM Nat := do
       return here ++ (← go as)
   conjunction (← go as)
 
+/-- Say that terms are distinct, where that has to be true. For terms of a declared sort, that is
+one node, because a problem can have thousands of names that are distinct. For other sorts, the
+search needs the equations. -/
+def mkAllDistinct (as : List Nat) : ReadM Nat := do
+  if (← get).sorts[as.headD 0]? matches some (.declared _) then
+    mk .distinct as "distinct"
+  else mkDistinct as
+
 /-- The operators, each with the least and the greatest number of arguments. -/
 def operators : List (String × Nat × Option Nat) :=
   [("not", 1, some 1), ("=>", 2, none), ("and", 1, none), ("or", 1, none), ("xor", 2, none),
@@ -381,6 +389,8 @@ inductive Task where
   | return (f : String) (args : List Nat) (result : Srt)
   | bind (names : List String) (body : Sexp) (locals : Locals)
   | name (s : String)
+  /-- Say that terms are distinct, where that has to be true. -/
+  | distinct (arity : Nat)
 
 /-- Whether a name can be declared, defined or used for a `:named` term. -/
 def checkFresh (s : String) : ReadM Unit := do
@@ -585,6 +595,9 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
   | .node op name arity :: tasks, done => do
     let (args, done) := popArgs arity done
     run tasks ((← mk op args name) :: done)
+  | .distinct arity :: tasks, done => do
+    let (args, done) := popArgs arity done
+    run tasks ((← mkAllDistinct args) :: done)
   | .sort srt :: tasks, done => do
     if (← get).sorts[done.headD 0]? != some srt then malformed "a term has the wrong sort"
     run tasks done
@@ -632,6 +645,13 @@ def readTerm (t : Sexp) (srt : Srt) : ReadM Nat := do
   let i ← run [.read t {}] []
   if (← get).sorts[i]? != some srt then malformed "a term has the wrong sort"
   return i
+
+/-- Read a term that has to be true. -/
+def readAssertion : Sexp → ReadM Nat
+  | .list (.symbol "distinct" :: t :: u :: v :: ts) =>
+    let ts := t :: u :: v :: ts
+    run (ts.map (.read · {}) ++ [.distinct ts.length]) []
+  | t => readTerm t .bool
 
 /-! ## Declarations -/
 

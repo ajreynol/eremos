@@ -276,6 +276,8 @@ def explainEqual (p : Problem) (links : List Link) (goal : Goal) (t : Nat) (targ
   linkFacts p links e s ++
   match goal with
   | .equation i => if target.isEmpty then [(i, .bool false)] else []
+  | .clash d _ _ => if target.isEmpty then [(d, .bool true)] else []
+  | .apart i d _ _ => (d, .bool true) :: if target.isEmpty then [(i, .bool true)] else []
   | .same a b =>
     let u := if t == a then b else a
     let facts := (before s u e).1.facts.map ((u, ·)) ++ (before s t e).1.facts.map ((t, ·))
@@ -460,14 +462,15 @@ def checkClasses : SearchM Bool := do
   for (goal, t) in found do
     let s ← get
     if s.conflict.isSome then break
-    let (terms, d) := match goal with
-      | .same a b => ((a, b), s.doms[if t == a then b else a]!)
-      | .equation e => match ctx.problem.nodes[e]!.args with
-        | [a, b] => ((a, b), .bool true)
-        | _ => ((0, 0), .any)
+    let args (i : Nat) : List Nat := ctx.problem.nodes[i]!.args
+    let (pairs, d) := match goal with
+      | .same a b => ([(a, b)], s.doms[if t == a then b else a]!)
+      | .equation e => ((args e).zip (args e).tail, .bool true)
+      | .clash d i j => ([((args d)[i]!, (args d)[j]!)], .bool false)
+      | .apart e d i j => ((args e).zip [(args d)[i]!, (args d)[j]!], .bool false)
     let old := s.doms[t]!
     if old.meet d == old then continue
-    let reason := .equal (s.classes.explain ctx.graph [terms]) goal
+    let reason := .equal (s.classes.explain ctx.graph pairs) goal
     if ← assign t d (some reason) then
       record reason
       restricted := true

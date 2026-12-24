@@ -136,7 +136,7 @@ def command (s : Script) (name : String) (args : List Sexp) : Outcome :=
   | "define-fun", [.symbol x, .list params, srt, body] =>
     s.read (Reader.define x params srt body) fun _ s => done s
   | "assert", [t] =>
-    s.read (Reader.readTerm t .bool) fun a s => done { s with asserts := s.asserts.push a }
+    s.read (Reader.readAssertion t) fun a s => done { s with asserts := s.asserts.push a }
   | "check-sat", [] => s.checkSat s.asserts
   | "check-sat-assuming", [.list ts] =>
     let assertions := s.asserts

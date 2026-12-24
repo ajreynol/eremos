@@ -49,17 +49,18 @@ theorem unsat_of_den {p : Problem} (hp : p.wellFormed = true)
 
 /-! ## Evaluation -/
 
+theorem Val.toSmt_inj {u v : Val} : u.toSmt = v.toSmt ↔ u = v := by
+  cases u <;> cases v <;> simp [toSmt]
+  next w x v y =>
+    rintro rfl
+    exact ⟨fun h => heq_of_eq (BitVec.eq_of_toNat_eq h), fun h => congrArg _ (eq_of_heq h)⟩
+
 theorem Val.eval_eq (u v : Val) :
     __smtx_model_eval_eq u.toSmt v.toSmt = .Boolean (decide (u = v)) := by
-  have hinj : u.toSmt = v.toSmt ↔ u = v := by
-    cases u <;> cases v <;> simp [toSmt]
-    next w x v y =>
-      rintro rfl
-      exact ⟨fun h => heq_of_eq (BitVec.eq_of_toNat_eq h), fun h => congrArg _ (eq_of_heq h)⟩
   unfold __smtx_model_eval_eq
   split
   · next h _ => cases u <;> simp [toSmt] at h
-  · simp only [native_veq, hinj]
+  · simp only [native_veq, toSmt_inj]
 
 /-- Where the evaluator gives a value, Logos gives the same one. -/
 theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs : List Val}
@@ -87,6 +88,16 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
     cases h
     simp only [Op.toSmt, __smtx_model_eval, ha, hb]
     exact Val.eval_eq _ _
+  · cases h
+    have hmap : ts.map (__smtx_model_eval M) = vs.map Val.toSmt := by
+      induction hts with
+      | nil => rfl
+      | cons h _ ih => simp only [List.map_cons, h, ih]
+    obtain ⟨b, hb, hiff⟩ := distinctValue_eq (us := vs.map Val.toSmt) (List.pairwise_map.2
+      (List.pairwise_of_forall fun u v => ⟨_, Val.eval_eq u v, by simp [Val.toSmt_inj]⟩))
+    rw [Op.toSmt, eval_distinct, hmap, hb, Val.toSmt, SmtValue.Boolean.injEq, Bool.eq_iff_iff,
+      hiff, List.pairwise_map]
+    simp only [ne_eq, Val.toSmt_inj, decide_eq_true_eq]
   · next c u w =>
     obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hts
     cases h

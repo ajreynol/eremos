@@ -66,6 +66,11 @@ def functionType (params : List Srt) (result : Srt) : SmtType :=
 /-- The name in Logos of a bound variable. Different levels have different names. -/
 def boundName (level : Nat) : native_String := List.replicate level 120
 
+/-- No two of the terms are equal. -/
+def distinctTerm : List SmtTerm → SmtTerm
+  | [] => .Boolean true
+  | a :: as => as.foldr (fun b t => .and (.not (.eq a b)) t) (distinctTerm as)
+
 /-- The Logos term for an operator applied to terms. A wrong number of arguments,
 which a well-formed problem does not have, gives a term with no value. -/
 def Op.toSmt : Op → List SmtTerm → SmtTerm
@@ -81,6 +86,7 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .and, [a, b] => .and a b
   | .or, [a, b] => .or a b
   | .eq, [a, b] => .eq a b
+  | .distinct, args => distinctTerm args
   | .ite, [c, a, b] => .ite c a b
   | .add, [a, b] => .plus a b
   | .mul, [a, b] => .mult a b

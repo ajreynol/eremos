@@ -445,6 +445,13 @@ follow without one, so that going back does not lose them. Going on after a spli
 assertion as well made files up to three times slower, because it walks through the same terms
 again and again.
 
+**Names that are distinct.** Each file of the target says that its names are distinct, and there
+can be more than a thousand. As an equation for each pair, that made 1.4 million equations in one
+file, which took 12 seconds. Where it is asserted for a declared sort, `distinct` is now one node.
+Each class of equal terms knows which of its terms are arguments of one, so two classes that both
+have some cannot be merged, and an equation between them is false. That file takes 0.24 seconds,
+and the median file of the samples less than half of what it took.
+
 **The samples of the target.** In 5 seconds, Eremos refutes 85 of the 96 files and cvc5 82, all of
 which Eremos refutes too. These files have guided the work. Of 150 random files that have not,
 Eremos refutes 125 and cvc5 124: five only by Eremos, and four only by cvc5. For the 120 that both

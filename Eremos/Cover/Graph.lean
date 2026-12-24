@@ -148,6 +148,7 @@ def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
     | ⟨.ite, [_, a, b]⟩ => link g [i, a, b]
     | _ => g
   if n.op.isFunction then { g with functional := true }.addMembers (i :: n.args)
+  else if n.op == .distinct then { g with functional := true }.addMembers n.args
   else if g.sorts[i]! matches some (.declared _) | some (.datatype _) then
     { g with functional := true }.addMembers [i]
   else if product then g.addMembers (i :: n.args)

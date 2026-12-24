@@ -37,6 +37,7 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
   | or {x y} : Spec .or [.Boolean x, .Boolean y] (.Boolean (x || y))
   | eq {u v} {b : Bool} (h : __smtx_typeof_value u = __smtx_typeof_value v) (hb : b = true ↔ u = v) :
       Spec .eq [u, v] (.Boolean b)
+  | distinct {us} {b : Bool} (hb : b = true ↔ us.Pairwise (· ≠ ·)) : Spec .distinct us (.Boolean b)
   | ite {c u v} (h : __smtx_typeof_value u = __smtx_typeof_value v) :
       Spec .ite [.Boolean c, u, v] (if c then u else v)
   | add {x y} : Spec .add [.Numeral x, .Numeral y] (.Numeral (x + y))
@@ -76,6 +77,55 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
       (hbuilt : ∀ us, u = d.built c us → us[k]? = some v) : Spec (.select d c k) [u] v
   | test {d : Datatype} {c u} {b : Bool} (hu : __smtx_typeof_value u = Srt.toSmt (.datatype d))
       (hb : b = true ↔ ∃ us, u = d.built c us) : Spec (.test d c) [u] (.Boolean b)
+
+/-- What `distinctTerm` says about the values of its arguments. -/
+noncomputable def distinctValue : List SmtValue → SmtValue
+  | [] => .Boolean true
+  | u :: us => us.foldr (init := distinctValue us) fun v r =>
+      __smtx_model_eval_and (__smtx_model_eval_not (__smtx_model_eval_eq u v)) r
+
+theorem eval_distinct (M : SmtModel) : ∀ ts : List SmtTerm,
+    __smtx_model_eval M (distinctTerm ts) = distinctValue (ts.map (__smtx_model_eval M))
+  | [] => by simp only [distinctTerm, __smtx_model_eval, List.map_nil, distinctValue]
+  | t :: ts => by
+    have key : ∀ us : List SmtTerm, __smtx_model_eval M
+        (us.foldr (fun b r => .and (.not (.eq t b)) r) (distinctTerm ts)) =
+          (us.map (__smtx_model_eval M)).foldr (init := distinctValue (ts.map (__smtx_model_eval M)))
+            fun v r => __smtx_model_eval_and
+              (__smtx_model_eval_not (__smtx_model_eval_eq (__smtx_model_eval M t) v)) r := by
+      intro us
+      induction us with
+      | nil => exact eval_distinct M ts
+      | cons u us ih => simp only [List.foldr_cons, List.map_cons, __smtx_model_eval, ih]
+    exact key ts
+
+/-- If equality gives truth values, then so does `distinctValue`. -/
+theorem distinctValue_eq : ∀ {us : List SmtValue},
+    us.Pairwise (fun u v => ∃ b : Bool, __smtx_model_eval_eq u v = .Boolean b ∧ (b = true ↔ u = v)) →
+      ∃ b : Bool, distinctValue us = .Boolean b ∧ (b = true ↔ us.Pairwise (· ≠ ·))
+  | [], _ => ⟨true, rfl, by simp⟩
+  | u :: us, h => by
+    obtain ⟨hu, h⟩ := List.pairwise_cons.1 h
+    obtain ⟨c, hc, hiff⟩ := distinctValue_eq h
+    have key : ∀ vs : List SmtValue, (∀ v ∈ vs, ∃ b : Bool,
+        __smtx_model_eval_eq u v = .Boolean b ∧ (b = true ↔ u = v)) →
+        ∃ b : Bool, vs.foldr (init := distinctValue us) (fun v r =>
+            __smtx_model_eval_and (__smtx_model_eval_not (__smtx_model_eval_eq u v)) r) = .Boolean b ∧
+          (b = true ↔ (∀ v ∈ vs, u ≠ v) ∧ c = true) := by
+      intro vs hvs
+      induction vs with
+      | nil => exact ⟨c, hc, by simp⟩
+      | cons v vs ih =>
+        simp only [List.mem_cons, forall_eq_or_imp] at hvs
+        obtain ⟨x, hx, hxiff⟩ := hvs.1
+        obtain ⟨y, hy, hyiff⟩ := ih hvs.2
+        refine ⟨!x && y, ?_, ?_⟩
+        · rw [List.foldr_cons, hy, hx]
+          simp [__smtx_model_eval_not, __smtx_model_eval_and, native_not, SmtEval.native_and]
+        · simp only [Bool.and_eq_true, hyiff, List.mem_cons, forall_eq_or_imp, ne_eq, ← hxiff,
+            Bool.not_eq_true', Bool.not_eq_true, and_assoc]
+    obtain ⟨b, hb, hbiff⟩ := key us hu
+    exact ⟨b, hb, by rw [hbiff, hiff, List.pairwise_cons]⟩
 
 /-- Applying a term that is not a selector or a tester applies its value. -/
 theorem eval_apply {M : SmtModel} {f x : SmtTerm} (hsel : ∀ s d i j, f ≠ .DtSel s d i j)
@@ -287,6 +337,27 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
         rw [h, __smtx_typeof_value] at ha
         exact absurd ha.symm (Srt.toSmt_ne_regLan _)
       · exact .eq (ha.trans hb.symm) (by simp [native_veq])
+    · simp at hs
+  · next s ss =>
+    split at hs
+    · next hall =>
+      have htyped : ∀ u ∈ ts.map (__smtx_model_eval M), __smtx_typeof_value u = s.toSmt := by
+        simp only [List.mem_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
+        intro t ht
+        obtain ⟨s', hs', h⟩ := Problem.exists_of_mem hts t ht
+        rcases List.mem_cons.1 hs' with rfl | hs'
+        · exact h
+        · exact hall _ hs' ▸ h
+      obtain ⟨b, hb, hiff⟩ := distinctValue_eq (us := ts.map (__smtx_model_eval M))
+        (List.pairwise_of_forall_mem_list fun u hu v _ => by
+          unfold __smtx_model_eval_eq
+          split
+          · have := htyped _ hu
+            rw [__smtx_typeof_value] at this
+            exact absurd this.symm (Srt.toSmt_ne_regLan _)
+          · exact ⟨_, rfl, by simp [native_veq]⟩)
+      rw [Op.toSmt, eval_distinct, hb]
+      exact .distinct hiff
     · simp at hs
   · obtain _ | ⟨hc, _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩⟩ := hts
     split at hs

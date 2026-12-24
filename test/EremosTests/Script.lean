@@ -52,6 +52,27 @@ def fails (script : String) (before : List String := []) : Bool :=
 -- There are no values yet for such a constant, so a model cannot be checked.
 #guard outputs "(declare-sort U 0) (declare-const a U) (assert (= a a)) (check-sat)" ["unknown"]
 #guard outputs "(define-sort I () Int) (declare-const x I) (assert (= x 1)) (check-sat)" ["sat"]
+
+/-- A script that says that four elements are distinct. -/
+def distinct (rest : String) : String :=
+  "(declare-sort U 0) (declare-fun f (U) U) (declare-fun P (U) Bool) (declare-const a U)
+  (declare-const b U) (declare-const c U) (declare-const x U) (declare-const y U)
+  (assert (distinct a b c (f a)))" ++ rest ++ "(check-sat)"
+
+-- Two of the elements are equal.
+#guard outputs (distinct "(assert (= a x)) (assert (= x c))") ["unsat"]
+#guard outputs (distinct "(assert (= x a)) (assert (= (f x) b))") ["unsat"]
+-- An equation is false because its sides equal two of them.
+#guard outputs (distinct "(assert (= a x)) (assert (= b y)) (assert (or (= x y) (= x c)))") ["unsat"]
+#guard outputs (distinct "(assert (P x)) (assert (= x a))
+  (assert (forall ((u U)) (! (=> (P u) (= u b)) :pattern ((P u)))))") ["unsat"]
+#guard outputs (distinct "(assert (= a x)) (assert (= (f x) y))") ["unknown"]
+#guard outputs "(declare-sort U 0) (declare-const a U) (declare-const b U) (assert (distinct a b a))
+  (check-sat)" ["unsat"]
+#guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct a))"
+#guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct a a 3))"
+#guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct 3 a a))"
+
 -- A sort ends with its scope. Another one can then have its name.
 #guard outputs "(push) (declare-sort U 0) (pop) (define-sort U () Bool) (declare-const p U)
   (assert p) (check-sat)" ["sat"]

@@ -81,6 +81,8 @@ inductive Op where
   | or
   /-- Equality of two terms of the same sort, whatever it is. -/
   | eq
+  /-- No two of the arguments are equal. They all have one sort, whatever it is. -/
+  | distinct
   | ite
   | add
   | mul
@@ -132,6 +134,7 @@ def Op.sort : Op → List Srt → Option Srt
   | .and, [.bool, .bool] => some .bool
   | .or, [.bool, .bool] => some .bool
   | .eq, [s, t] => if s = t then some .bool else none
+  | .distinct, s :: ss => if ∀ t ∈ ss, t = s then some .bool else none
   | .ite, [.bool, s, t] => if s = t then some s else none
   | .add, [.int, .int] => some .int
   | .mul, [.int, .int] => some .int
@@ -170,6 +173,7 @@ def Op.eval (m : Model) : Op → List Val → Option Val
   | .and, [.bool x, .bool y] => some (.bool (x && y))
   | .or, [.bool x, .bool y] => some (.bool (x || y))
   | .eq, [u, v] => some (.bool (decide (u = v)))
+  | .distinct, vs => some (.bool (decide (vs.Pairwise (· ≠ ·))))
   | .ite, [.bool c, u, v] => some (if c then u else v)
   | .add, [.int x, .int y] => some (.int (x + y))
   | .mul, [.int x, .int y] => some (.int (x * y))
