@@ -157,8 +157,13 @@ structure Search where
   marks : Array (Nat × Nat) := #[]
   /-- Those that are not constants, by the first node with the same operator. -/
   byHead : Array (Array Nat) := #[]
-  /-- Quantifiers with instances that were added after they were found to be relevant, maybe. -/
-  extended : Array Nat := #[]
+  /-- The instances that were added, with their quantifiers. They matter if these do. -/
+  added : Array (Nat × Made) := #[]
+  /-- How many assertions and how many elements of `added`, from the first on, have nothing left to
+  split on. -/
+  settled : Nat × Nat := (0, 0)
+  /-- The former values of `settled`, with the length of the trail when they changed. -/
+  unsettled : Array (Nat × Nat × Nat) := #[]
   /-- Instances of a higher generation wait. -/
   generation : Nat := 1
 
@@ -520,14 +525,13 @@ def backtrack (target : Nat) : SearchM Unit := do
       trail := trail.pop
       doms := doms.set! t entry.old
       last := last.set! t entry.previous
-    let marks := s.marks.size
+    while s.unsettled.back?.any (·.1 > start) do
+      s := { s with settled := s.unsettled.back!.2, unsettled := s.unsettled.pop }
     while s.marks.back?.any (·.1 > start) do
       let t := s.marks.back!.2
       s := { s with
         relevant := s.relevant.set! t false, marks := s.marks.pop
         byHead := s.byHead.modify ctx.graph.head[t]! (·.pop) }
-    -- For a quantifier that is no longer relevant, all instances will be looked at again.
-    if s.marks.size < marks then s := { s with extended := s.extended.filter (s.relevant[·]!) }
     let (bounds, classes) := (s.bounds, s.classes)
     s := { s with bounds := {}, classes := {} }
     s := { s with
@@ -721,20 +725,28 @@ since what is marked there never has to be marked again. -/
 def nextSplit : SearchM (Option (Nat × Bool)) := do
   if (← read).justify then
     modify fun s => { s with work := s.work + 1 }
+    let asserts := (← read).problem.asserts
+    let settle (new : Nat × Nat) : SearchM Unit := modify fun s =>
+      if new == s.settled then s
+      else { s with settled := new, unsettled := s.unsettled.push (s.trail.size, s.settled) }
+    let (k, n) := (← get).settled
     let mut first := none
-    for a in (← read).problem.asserts do
-      if let some split ← justify a then
-        if (← level) != 0 then return some split
-        if first.isNone then first := some split
-    if first.isSome then return first
+    for i in [k:asserts.size] do
+      if let some split ← justify asserts[i]! then
+        if first.isNone then first := some (i, split)
+        if (← level) != 0 then break
+    if let some (i, split) := first then
+      settle (i, n)
+      return some split
     -- An instance that was added later also matters if its quantifier does.
-    for q in (← get).extended do
+    for i in [n:(← get).added.size] do
       let s ← get
-      if !s.relevant[q]! then continue
-      let holds := s.doms[q]!.itv.isTrue
-      for i in (← read).graph.instances.getD q #[] do
-        if i.witness != holds then
-          if let some split ← justify i.result then return some split
+      let (q, made) := s.added[i]!
+      if s.relevant[q]! && made.witness != s.doms[q]!.itv.isTrue then
+        if let some split ← justify made.result then
+          settle (asserts.size, i)
+          return some split
+    settle (asserts.size, (← get).added.size)
     return none
   else
     let next ← nextBoolean
@@ -1329,10 +1341,10 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
 def maxKeptCuts : Nat := 1000
 
 /-- Go on in a graph with new nodes, those from `start` on, in the cell where the search is. `new`
-has covers that are new, `comparisons` are those of `Context.comparisons` that are, and
-`quantifiers` have new instances. -/
+has covers that are new, `comparisons` are those of `Context.comparisons` that are, and `added`
+are new instances. -/
 def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
-    (new : Array (Cover × Axiom)) (comparisons : Array (Nat × Nat × Nat)) (quantifiers : Array Nat) :
+    (new : Array (Cover × Axiom)) (comparisons : Array (Nat × Nat × Nat)) (added : Array (Nat × Made)) :
     Context × Search := Id.run do
   let n := g.nodes.size
   let nodes := g.groundFrom start
@@ -1365,7 +1377,7 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
     changes := grow s.changes 0, phase := grow s.phase false, relevant := grow s.relevant false
     byHead := grow s.byHead #[]
     heap := splits.foldr (fun t h => h.insert t) (heap.extend (n - start))
-    extended := s.extended ++ quantifiers.filter (!s.extended.contains ·) }
+    added := s.added ++ added }
   -- The rules for open nodes say nothing.
   for i in [start:n] do
     if g.isOpen i then s := { s with waiting := s.waiting.set! i true }
@@ -1455,10 +1467,11 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
   let comparisons := axioms.filterMap fun
     | ([(i, _), (j, _), (k, _)], _) => some (i, j, k)
     | _ => none
-  let quantifiers := new.filterMap fun
-    | (_, .instance i) => some i.quantifier
+  let added := new.filterMap fun
+    | ((q, d) :: _, .instance i) =>
+      some (q, { terms := i.terms, result := i.result, witness := d == .bool true })
     | _ => none
-  let (ctx, s) := s.extend ctx g start (new ++ axioms) comparisons quantifiers
+  let (ctx, s) := s.extend ctx g start (new ++ axioms) comparisons added
   let conflicts := s.conflicts
   let run : SearchM Outcome := do
     let outcome ← loop limit 1 (conflicts + 100)
