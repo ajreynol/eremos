@@ -609,13 +609,13 @@ seconds and with 14 at a time:
 
 | | Files | cvc5 | Eremos | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 802 | 643 | 725 | 82 | 0 |
-| UFDTNIA | 115 | 90 | 104 | 18 | 4 |
+| UFDTLIA | 802 | 646 | 737 | 91 | 0 |
+| UFDTNIA | 115 | 90 | 109 | 19 | 0 |
 | UFBVDTLIA | 11 | 11 | 11 | 0 | 0 |
-| UFBVDTNIA | 72 | 72 | 71 | 0 | 1 |
-| All | 1000 | 816 | 911 | 100 | 5 |
+| UFBVDTNIA | 72 | 72 | 70 | 0 | 2 |
+| All | 1000 | 819 | 927 | 110 | 2 |
 
-For the 811 files that both refute, Eremos takes 62 seconds and cvc5 375. cvc5 runs with its
+For the 817 files that both refute, Eremos takes 51 seconds and cvc5 365. cvc5 runs with its
 default options. No refutation was rejected.
 
 **Still to do:**
