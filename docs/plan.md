@@ -491,22 +491,42 @@ instances of only one of them, the search needs more rounds.
 
 **Going back less far.** What a learned cover implies often holds at a level far below that of the
 conflict. Going back there undid 300 to 1,300 of about 10,000 deductions for each conflict in large
-files, and nearly all of them were made again. The search now undoes the level that the conflict depends on, and
-at most 3 more. It looks at the cover again whenever it goes back further. Each deduction knows its
-basis, which is the level that its reasons depend on, and a conflict is explained by that. Without it,
-the search mistakes a late deduction for one that depends on the last split. Then each conflict only
-goes back one level, there are 8 to 35 times as many, and files get slower. How far to go back does
-not matter much: with a limit between 0 and 60, times differ by at most a tenth.
+files, and nearly all of them were made again. The search now undoes the level that the conflict
+depends on, and at most 3 more. It looks at the cover again whenever it goes back further. Each
+deduction knows its basis, which is the level that its reasons depend on, and a conflict is
+explained by that. Without it, the search mistakes a late deduction for one that depends on the last
+split. Then each conflict only goes back one level, there are 8 to 35 times as many, and files get
+slower. How far to go back does not matter much: with a limit between 0 and 60, times differ by at
+most a tenth.
 
 **Links only for conflicts.** The links that show that two terms are equal are worked out when a
-conflict needs them, and not for each deduction. In the forest of a class, the path between two terms
-does not change before the search goes back. The two changes together save 40% of the time in 94
-files that took more than 0.8 seconds, and a quarter in others.
+conflict needs them, and not for each deduction. In the forest of a class, the path between two
+terms does not change before the search goes back. The two changes together save 40% of the time in
+94 files that took more than 0.8 seconds, and a quarter in others.
 
 **Which quantifiers matter.** Of the instances in 36 large files, the refutation uses 17% in the
-median, and 38% come from quantifiers that it does not use at all. But it is not known
-in advance which these are. Letting a quantifier wait whose instances were in few conflicts made
-these files a tenth slower, and sorting instances by that lost four of them.
+median, and 38% come from quantifiers that it does not use at all. But it is not known in advance
+which these are. Letting a quantifier wait whose instances were in few conflicts made these files a
+tenth slower, and sorting instances by that lost four of them.
+
+**Rounds that build on the last one.** In large files, a round found 3,300 matches, and 97% of them
+said nothing new: they had an instance already, or were still true. But only 1 to 3% of the
+applications that a pattern can match are new in a round. So matching now works like the evaluation
+of Datalog. An operator is a relation between classes, a pattern is a join of relations, and it only
+looks for matches with a tuple that was not there when it was matched before. The other matches wait
+in a pool, with the facts that make them true. That saves another 5 to 17% of the time. What was
+learned, by comparing with the old matching in each round:
+
+- **The numbers of classes are used again.** A tuple with the same numbers can be about other terms.
+  It is only an old one if the same term still has them.
+- **Which of several equal terms is used matters, and so does the order of the instances.** With
+  terms that no longer mattered in the cell, and with old matches first, the same matches gave
+  searches with 18 to 52% more conflicts.
+- **An equation can be true for two reasons:** the classes of its sides, or their values. The facts
+  that are kept must be those that were used.
+
+Together with the two changes before, 94 files that took more than 0.8 seconds need half of the
+time. Of 1,000 files that have not guided the work, 937 instead of 923 are solved in 5 seconds.
 
 **Bounds that creep.** Without sums, `x < y` and `y < x` raise the bounds of `x` and `y` step by
 step without end, so a term is only followed for some changes after each split. For integers,
@@ -587,12 +607,10 @@ default options. No refutation was rejected.
 
 **Still to do:**
 
-1. **Rounds that build on the last one.** Each round matches all patterns again and works out what
-   each match says, although little has changed. That is a quarter of the time in large files.
-2. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
+1. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
    nothing is carried. A carry at a position would say more.
-3. **A build that checks its own cells.** The two checks above are not part of the repository yet.
-4. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
+2. **A build that checks its own cells.** The two checks above are not part of the repository yet.
+3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 
 ### Models with functions, declared sorts and datatypes
 

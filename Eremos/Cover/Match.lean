@@ -76,7 +76,16 @@ def different (v : View) (a b : Nat) : Bool :=
 
 end View
 
-/-! ## Matching -/
+/-! ## Matching
+
+An operator is a relation between the classes of a term and of its arguments. A pattern is a join of
+such relations, and a match is a tuple of each.
+
+Little of that changes from one round to the next. So the relations are kept, and each tuple knows
+since when it has been there. A pattern only looks for matches with a tuple that was not there when
+it was matched before (as in Datalog). What it found then waits in a pool, until it says something
+new.
+-/
 
 /-- The term for each variable plus one, or `0`. -/
 abbrev Found := Array Nat
@@ -84,230 +93,269 @@ abbrev Found := Array Nat
 /-- The most matches to follow for one pattern. -/
 def maxMatches : Nat := 5000
 
-/-- The applications of an operator that matter in the cell. Of those in one class whose arguments
-are in the same classes, there is only one. -/
-structure Applications where
-  terms : Array Nat := #[]
-  /-- By the classes of their arguments. -/
-  byArgs : Std.HashMap (List Nat) Nat := {}
-  /-- By their own class. -/
-  inClass : Std.HashMap Nat (Array Nat) := {}
+/-- An application that matters in the cell. -/
+structure Tuple where
+  /-- The class of the term, and then those of its arguments (`View.code`). -/
+  codes : Array Nat
+  /-- One of the terms. It stays the same, because the matches that were found have its
+  arguments. -/
+  term : Nat
+  /-- The round since which this term has had these classes. -/
+  since : Nat
 deriving Inhabited
 
-/-- What is kept while patterns are matched in one cell. -/
+structure Relation where
+  tuples : Array Tuple := #[]
+  /-- The places of the tuples. -/
+  index : Std.HashMap (Array Nat) Nat := {}
+  /-- For the term and each argument, the places of the tuples that have each class there. -/
+  columns : Array (Option (Std.HashMap Nat (Array Nat))) := #[]
+  /-- The places of the tuples that are new. -/
+  fresh : Array Nat := #[]
+  /-- The lowest and the highest `since`. -/
+  oldest : Nat := 0
+  newest : Nat := 0
+  /-- When this was worked out last. -/
+  round : Nat := 0
+deriving Inhabited
+
+/-- Something that can be looked up in the cell. -/
+inductive Check where
+  | value (t : Nat) (b : Bool)
+  | within (t : Nat) (d : Dom)
+  | same (a b : Nat)
+deriving Inhabited
+
+def Check.holds (v : View) : Check → Bool
+  | .value t true => v.doms[t]!.itv.isTrue
+  | .value t false => v.doms[t]!.itv.isFalse
+  | .within t d => v.doms[t]!.subset d
+  | .same a b => v.same a b
+
+/-- A match that has said nothing new so far. -/
+structure Pooled where
+  found : Found
+  generation : Nat
+  /-- As long as these hold, the instance is true. If there are none, this is not known. -/
+  why : List Check := []
+deriving Inhabited
+
+/-- What is known of the matches for one pattern of a quantifier. -/
+structure Progress where
+  /-- When it was matched last. -/
+  round : Nat := 0
+  /-- The classes that its terms without variables had then. -/
+  grounds : List Nat := []
+  /-- All matches that were found. -/
+  known : Std.HashSet Found := {}
+  /-- Those without an instance. -/
+  pool : Array Pooled := #[]
+  /-- How many of the instances of the quantifier were taken out of the pool. -/
+  made : Nat := 0
+deriving Inhabited
+
+/-- What is kept from one round to the next. -/
 structure Matching where
   steps : Nat := 0
+  round : Nat := 0
   /-- By the first node with the operator. -/
-  applications : Std.HashMap Nat Applications := {}
-  /-- For an operator and one of its arguments, the places in `Applications.terms` of the terms
-  whose argument is in each class, by its root. -/
-  places : Std.HashMap (Nat × Nat) (Std.HashMap Nat (Array Nat)) := {}
-  /-- The terms for the levels of the variables of a pattern with which it is in a class. -/
-  known : Std.HashMap (Nat × Nat) (List (List (Nat × Nat))) := {}
+  relations : Std.HashMap Nat Relation := {}
+  /-- For each term, the place of the tuple with its classes in the relation, plus one. -/
+  places : Array Nat := #[]
+  /-- By quantifiers and the numbers of their patterns. -/
+  progress : Std.HashMap (Nat × Nat) Progress := {}
+deriving Inhabited
 
 abbrev MatchM := StateM Matching
 
-def applicationsOf (v : View) (head : Nat) : MatchM Applications := do
-  if let some a := (← get).applications[head]? then return a
-  let mut a : Applications := {}
-  let mut seen : Std.HashSet (List Nat) := {}
-  for u in v.byHead[head]! do
-    let r := v.root u
-    let args := v.graph.nodes[u]!.args.map v.root
-    unless seen.contains (r :: args) do
-      seen := seen.insert (r :: args)
-      a := { a with
-        terms := a.terms.push u, byArgs := a.byArgs.insertIfNew args u
-        inClass := a.inClass.alter r fun us => some ((us.getD #[]).push u) }
-  modify fun s => { s with applications := s.applications.insert head a }
-  return a
+namespace View
 
-/-- The places of the terms with an operator whose argument `k` is in a class. -/
-def placesOf (v : View) (head k root : Nat) : MatchM (Array Nat) := do
-  if let some m := (← get).places[(head, k)]? then return m.getD root #[]
-  let mut m : Std.HashMap Nat (Array Nat) := {}
-  for (u, i) in (← applicationsOf v head).terms.zipIdx do
-    let r := v.root (v.graph.nodes[u]!.args.getD k 0)
-    m := m.alter r fun places => some ((places.getD #[]).push i)
-  let places := m.getD root #[]
-  modify fun s => { s with places := s.places.insert (head, k) m }
-  return places
+/-- A number for the class of a term. Terms with the same number as value have the same one. -/
+def code (v : View) (t : Nat) : Nat :=
+  match v.doms[t]!.point? with
+  | none => 2 * v.root t
+  | some n =>
+    -- The value of an atom changes often, so its class is only that of the value for arguments.
+    if v.graph.sorts[t]! == some .bool then
+      2 * ((v.classes.values[(Srt.bool, n)]?).elim (v.root t) v.root)
+    else if 0 ≤ n then 4 * n.toNat + 1 else 4 * (-n).toNat + 3
 
-/-- The class whose terms equal a term, among arguments of functions. Of these, all with the
-same value are in one class, but the term itself does not have to be in it. -/
-def classOf (v : View) (t : Nat) : Option Nat :=
-  match v.doms[t]!.point?, v.graph.sorts[t]! with
-  | some n, some s => v.classes.values[(s, n)]?.map v.root
-  | _, _ => some (v.root t)
+/-- The number for the class of an application. That of an atom does not depend on its value. -/
+def ownCode (v : View) (t : Nat) : Nat :=
+  if v.graph.sorts[t]! == some .bool then 2 * v.root t else v.code t
 
-/-- What is known of a pattern before it is matched. -/
-inductive Ground where
-  /-- It has variables that have no term yet, or no value follows from the terms for them. -/
-  | open
-  /-- No term that matters equals it. -/
-  | absent
-  /-- It equals this term. -/
-  | term (t : Nat)
+def codes (v : View) (t : Nat) : Array Nat :=
+  v.graph.nodes[t]!.args.foldl (fun codes a => codes.push (v.code a)) #[v.ownCode t]
+
+/-- Whether these are the codes of a term. -/
+def hasCodes (v : View) (t : Nat) (codes : Array Nat) : Bool :=
+  let rec go (k : Nat) : List Nat → Bool
+    | [] => true
+    | a :: rest => v.code a == codes[k]! && go (k + 1) rest
+  v.ownCode t == codes[0]! && go 1 v.graph.nodes[t]!.args
+
+end View
+
+/-- The relation of an operator in this round. -/
+def relationOf (v : View) (head : Nat) : MatchM Relation := do
+  let s ← get
+  let old := s.relations.getD head {}
+  if old.round == s.round then return old
+  let terms := v.byHead[head]!
+  modify fun s => { s with steps := s.steps + terms.size }
+  let places ← modifyGet fun s =>
+    let count := v.graph.nodes.size
+    (s.places ++ Array.replicate (count - s.places.size) 0, { s with places := #[] })
+  -- Which tuples still have their term with the same classes. Most have.
+  let mut hit := Array.replicate old.tuples.size false
+  let mut count := 0
+  let mut same := true
+  for u in terms do
+    let i := places[u]!
+    if i == 0 || i > old.tuples.size then same := false
+    else
+      let t := old.tuples[i - 1]!
+      if !v.hasCodes u t.codes then same := false
+      else if t.term == u then
+        hit := hit.set! (i - 1) true
+        count := count + 1
+  if same && count == old.tuples.size then
+    let new := { old with round := s.round, fresh := #[] }
+    modify fun s => { s with places, relations := s.relations.insert head new }
+    return new
+  let mut places := places
+  let mut r : Relation := { round := s.round, oldest := s.round }
+  for u in terms do
+    let i := places[u]!
+    let old? := if i == 0 then none else old.tuples[i - 1]?.filter fun t => v.hasCodes u t.codes
+    let codes := match old? with
+      | some t => t.codes
+      | none => v.codes u
+    if let some i := r.index[codes]? then
+      places := places.set! u (i + 1)
+      continue
+    let i := r.tuples.size
+    -- The numbers of classes are used again, so equal codes do not make it the same tuple.
+    let t : Tuple := match old.index[codes]? with
+      | some j => if hit[j]! then old.tuples[j]! else { codes, term := u, since := s.round }
+      | none => { codes, term := u, since := s.round }
+    places := places.set! u (i + 1)
+    r := { r with
+      tuples := r.tuples.push t, index := r.index.insert codes i
+      fresh := if t.since == s.round then r.fresh.push i else r.fresh
+      oldest := min r.oldest t.since, newest := max r.newest t.since }
+  let new := { r with columns := .replicate (r.tuples[0]?.elim 0 (·.codes.size)) none }
+  modify fun s => { s with places, relations := s.relations.insert head new }
+  return new
+
+/-- The places of the tuples with a class in a column. -/
+def placesOf (v : View) (head column code : Nat) : MatchM (Array Nat) := do
+  let r ← relationOf v head
+  if let some (some places) := r.columns[column]? then return places.getD code #[]
+  let mut places : Std.HashMap Nat (Array Nat) := {}
+  for (t, i) in r.tuples.zipIdx do
+    places := places.alter t.codes[column]! fun is => some ((is.getD #[]).push i)
+  let r := { r with columns := r.columns.set! column (some places) }
+  modify fun s => { s with
+    steps := s.steps + r.tuples.size, relations := s.relations.insert head r }
+  return places.getD code #[]
+
+/-- Which tuples to use, by when they were there. -/
+inductive Age where
+  | any
+  | upTo (round : Nat)
 deriving Inhabited
 
-/-- The term that a pattern equals, if there are terms for all of its variables. That is a lookup,
-and does not depend on how many terms are in the classes. -/
-partial def groundOf (v : View) (base : Nat) (found : Found) (pattern : Nat) : MatchM Ground := do
-  let g := v.graph
-  let n := g.nodes[pattern]!
-  if let .var l _ := n.op then
-    return match found.getD (l - base) 0 with
-      | 0 => .open
-      | t + 1 => .term t
-  if !g.isOpen pattern then return .term pattern
-  if !n.op.isFunction || g.free[pattern]!.any fun (l, _) => found.getD (l - base) 0 == 0 then
-    return .open
-  let mut roots := []
-  for p in n.args do
-    match ← groundOf v base found p with
-    | .open => return .open
-    | .absent => return .absent
-    | .term t => match classOf v t with
-      | some r => roots := r :: roots
-      | none => return .absent
-  modify fun s => { s with steps := s.steps + 1 }
-  match (← applicationsOf v g.head[pattern]!).byArgs[roots.reverse]? with
-  | some t => return .term t
-  | none => return .absent
+/-- The classes in the slots plus one, or `0`, and the terms for the variables. -/
+structure Binding where
+  slots : Array Nat
+  found : Found
+deriving Inhabited
 
-/-- Leave out matches that put equal terms for the variables. -/
-def distinct (v : View) (base : Nat) (vars : List (Nat × Srt)) (all : List Found) : List Found :=
-  match all with
-  | [] | [_] => all
-  | _ => Id.run do
-    let mut seen : Std.HashSet (List Nat) := {}
-    let mut some_ := []
-    for f in all do
-      let key := vars.map fun (l, _) => match f.getD (l - base) 0 with
-        | 0 => 0
-        | t + 1 => v.root t + 1
-      unless seen.contains key do
-        seen := seen.insert key
-        some_ := f :: some_
-    return some_.reverse
+/-- Use a tuple for an atom, if they agree. -/
+def Binding.meet (v : View) (vars : List (Nat × Srt)) (atom : Atom) (t : Tuple) (b : Binding) :
+    Option Binding := Id.run do
+  let mut b := b
+  for k in [0:atom.places.size] do
+    let code := t.codes[k]!
+    match atom.places[k]! with
+    | .ground u => if v.code u != code then return none
+    | .slot i =>
+      let now := b.slots[i]!
+      if now == 0 then
+        b := { b with slots := b.slots.set! i (code + 1) }
+        if i < b.found.size && k > 0 then
+          let u := v.graph.nodes[t.term]!.args.getD (k - 1) 0
+          if (vars[i]?).map (·.2) != v.graph.sorts[u]! then return none
+          b := { b with found := b.found.set! i (u + 1) }
+      else if now != code + 1 then return none
+  return some b
 
-mutual
-
-/-- All ways to make a pattern equal to a term. The first variable has level `base`. -/
-partial def matchTerm (v : View) (base : Nat) (pattern t : Nat) (found : Found) :
-    MatchM (List Found) := do
-  modify fun s => { s with steps := s.steps + 1 }
-  let g := v.graph
-  match ← groundOf v base found pattern with
-  | .absent => return []
-  | .term u => return if v.same u t then [found] else []
-  | .open =>
-    if let .var l s := g.nodes[pattern]!.op then
-      return if g.sorts[t]! == some s then [found.set! (l - base) (t + 1)] else []
-    let r := v.root t
-    let vars := g.free[pattern]!
-    if vars.any fun (l, _) => found.getD (l - base) 0 != 0 then
-      matchClass v base pattern r found
-    else
-      -- This does not depend on the other variables, so it is the same for every match.
-      let known ← match (← get).known[(pattern, r)]? with
-        | some known => pure known
-        | none => do
-          let all ← matchClass v base pattern r (Array.replicate found.size 0)
-          let known := all.map fun f => vars.map fun (l, _) => (l, f.getD (l - base) 0)
-          modify fun s => { s with known := s.known.insert (pattern, r) known }
-          pure known
-      return known.map fun ts => ts.foldl (fun f (l, t) => f.set! (l - base) t) found
-
-/-- All ways to make a pattern with an operator equal to a term of a class. -/
-partial def matchClass (v : View) (base : Nat) (pattern root : Nat) (found : Found) :
-    MatchM (List Found) := do
-  let g := v.graph
-  let mut all := []
-  for u in (← applicationsOf v g.head[pattern]!).inClass.getD root #[] do
-    all := (← matchArgs v base g.nodes[pattern]!.args g.nodes[u]!.args found) ++ all
-  return distinct v base g.free[pattern]! all
-
-partial def matchArgs (v : View) (base : Nat) (ps ts : List Nat) (found : Found) :
-    MatchM (List Found) := do
-  let g := v.graph
-  -- What does not need a search comes first, because it can rule out the others.
-  let settled (p t : Nat) : Option Bool :=
-    if !g.isOpen p then some (v.same p t)
-    else if let .var l _ := g.nodes[p]!.op then
-      match found.getD (l - base) 0 with
-      | 0 => none
-      | u + 1 => some (v.same u t)
-    else none
-  let mut rest := []
-  for (p, t) in ps.zip ts do
-    match settled p t with
-    | some true => pure ()
-    | some false => return []
-    | none => rest := (p, t) :: rest
-  let mut all := [found]
-  for (p, t) in rest.reverse do
-    match all with
-    | [] => return []
-    | [f] => all ← matchTerm v base p t f
-    | fs =>
-      all := []
-      for f in fs do all := (← matchTerm v base p t f) ++ all
-  return all
-
-end
-
-/-- The places in `Applications.terms` of all terms that a term of a pattern can match, in order, or
-`none` if these are not known to be few. Any argument that has to be in one class rules out the
-others, and so does one that has to have some operator. -/
-def candidates (v : View) (base head : Nat) (args : List Nat) (found : Found) :
-    MatchM (Option (Array Nat)) := do
-  let g := v.graph
-  if !g.nodes[head]!.op.isFunction then return none
+/-- The places of the tuples that an atom can use, or `none` if these can be all. -/
+def candidates (v : View) (atom : Atom) (b : Binding) : MatchM (Option (Array Nat)) := do
   let mut best : Option (Array Nat) := none
-  let better (best : Option (Array Nat)) (new : Array Nat) : Option (Array Nat) :=
-    if best.all (new.size < ·.size) then some new else best
-  for (p, k) in args.zipIdx do
-    match ← groundOf v base found p with
-    | .open => pure ()
-    | .absent => return some #[]
-    | .term t => match classOf v t with
-      | some r => best := better best (← placesOf v head k r)
-      | none => return some #[]
-  if best.isSome then return best
-  let count := (← applicationsOf v head).terms.size
-  for (p, k) in args.zipIdx do
-    let inner := g.head[p]!
-    if g.nodes[p]!.op.isFunction && 2 * v.byHead[inner]!.size < count then
-      let mut places := #[]
-      for (r, _) in (← applicationsOf v inner).inClass do
-        places := places ++ (← placesOf v head k r)
-      best := better best places
-  return best.map (·.qsort (· < ·))
+  for k in [0:atom.places.size] do
+    let code := match atom.places[k]! with
+      | .ground u => v.code u + 1
+      | .slot i => b.slots[i]!
+    if code == 0 then continue
+    let places ← placesOf v atom.head k (code - 1)
+    if places.isEmpty then return some #[]
+    if best.all (places.size < ·.size) then best := some places
+  return best
 
-/-- All ways to make each term of a pattern equal to a term of the cell. -/
-def matchPattern (v : View) (base count : Nat) (pattern : List Nat) : MatchM (List Found) := do
-  let mut found : List Found := [Array.replicate count 0]
-  let mut vars := []
-  for t in pattern do
-    let args := v.graph.nodes[t]!.args
-    let head := v.graph.head[t]!
-    let terms := (← applicationsOf v head).terms
-    vars := vars ++ v.graph.free[t]!
-    let mut next := []
-    let mut size := 0
-    for f in found do
-      if size > maxMatches then break
-      let places ← candidates v base head args f
-      for i in [0:(places.map (·.size)).getD terms.size] do
-        if size > maxMatches then break
-        let u := terms[(places.map (·[i]!)).getD i]!
-        modify fun s => { s with steps := s.steps + 1 }
-        let new ← matchArgs v base args v.graph.nodes[u]!.args f
-        size := size + new.length
-        next := new ++ next
-    found := distinct v base vars next
-  return found
+/-- All ways to choose a tuple for each atom, starting with the one that has the fewest. -/
+partial def join (v : View) (vars : List (Nat × Srt)) (atoms : List (Atom × Age)) (b : Binding)
+    (all : Array Found) : MatchM (Array Found) := do
+  if all.size > maxMatches then return all
+  match atoms with
+  | [] => return all.push b.found
+  | (first, age) :: rest =>
+    let mut best := (first, age, ← candidates v first b)
+    let mut others := []
+    for (atom, age) in rest do
+      let new ← candidates v atom b
+      let less : Bool := match new, best.2.2 with
+        | some is, some js => is.size < js.size
+        | some _, none => true
+        | none, _ => false
+      if less then
+        others := (best.1, best.2.1) :: others
+        best := (atom, age, new)
+      else others := (atom, age) :: others
+    let (atom, age, places) := best
+    let tuples := (← relationOf v atom.head).tuples
+    let count := (places.map (·.size)).getD tuples.size
+    modify fun s => { s with steps := s.steps + count + 1 }
+    let mut all := all
+    for k in [0:count] do
+      let t := tuples[(places.map (·[k]!)).getD k]!
+      if let .upTo round := age then
+        if t.since > round then continue
+      if let some b := b.meet v vars atom t then all ← join v vars others b all
+    return all
+
+/-- The matches of a pattern with some tuple that was not there after round `last`. -/
+def newMatches (v : View) (plan : Plan) (last : Nat) : MatchM (Array Found) := do
+  let mut relations := #[]
+  for atom in plan.atoms do relations := relations.push (← relationOf v atom.head)
+  let start : Binding :=
+    { slots := .replicate plan.slots 0, found := .replicate plan.vars.length 0 }
+  let mut all := #[]
+  for (atom, j) in plan.atoms.zipIdx do
+    let r := relations[j]!
+    if r.newest > last then
+      -- Those before use old tuples, so that no match is found twice.
+      let others := plan.atoms.toList.zipIdx.filterMap fun (other, i) =>
+        if i == j then none else some (other, if i < j then .upTo last else .any)
+      let count := if last + 1 == r.round then r.fresh.size else r.tuples.size
+      modify fun s => { s with steps := s.steps + count }
+      for k in [0:count] do
+        let t := r.tuples[if last + 1 == r.round then r.fresh[k]! else k]!
+        if t.since > last then
+          if let some b := start.meet v plan.vars atom t then all ← join v plan.vars others b all
+    if r.oldest > last then break
+  return all
 
 /-- The most terms to try for a variable that is in no pattern. -/
 def maxTried : Nat := 30
@@ -337,48 +385,69 @@ structure Value where
   dom : Dom := .any
 deriving Inhabited
 
-partial def evaluate (v : View) (base : Nat) (found : Found) (a : Nat) :
-    StateM (Std.HashMap Nat Value) Value := do
-  let g := v.graph
-  if !g.isOpen a then return { term := some a, dom := v.doms[a]! }
-  if let some x := (← get)[a]? then return x
-  let n := g.nodes[a]!
-  let go := evaluate v base found
-  let x ← match n.op, n.args with
-    | .var l _, _ => match found.getD (l - base) 0 with
-      | 0 => pure {}
-      | t + 1 => pure { term := some t, dom := v.doms[t]! }
+/-- What is known of the parts of an instance, as far as they were needed. -/
+abbrev Memo := Array (Option Value)
+
+def valueIn (v : View) (found : Found) (memo : Memo) : Arg → Value
+  | .ground t => { term := some t, dom := v.doms[t]! }
+  | .var i => match found.getD i 0 with
+    | 0 => {}
+    | t + 1 => { term := some t, dom := v.doms[t]! }
+  | .part i => (memo.getD i none).getD {}
+
+partial def evaluate (v : View) (parts : Array Part) (found : Found) (a : Arg) :
+    StateM Memo Value := do
+  let .part i := a | return valueIn v found #[] a
+  if let some (some x) := (← get)[i]? then return x
+  let p := parts[i]!
+  let go := evaluate v parts found
+  let x ← match p.op, p.args with
     | .forall .., _ | .witness .., _ => pure {}
+    | .not, [b] =>
+      let x ← go b
+      if x.dom.itv.isFalse then pure { dom := .bool true }
+      else if x.dom.itv.isTrue then pure { dom := .bool false }
+      else pure (apply p [x])
     | .and, [b, c] =>
       let x ← go b
-      if x.dom.itv.isFalse then pure { dom := .bool false } else pure (apply n.op [x, ← go c])
+      if x.dom.itv.isFalse then pure { dom := .bool false }
+      else
+        let y ← go c
+        if y.dom.itv.isFalse then pure { dom := .bool false }
+        else if x.dom.itv.isTrue && y.dom.itv.isTrue then pure { dom := .bool true }
+        else pure (apply p [x, y])
     | .or, [b, c] =>
       let x ← go b
-      if x.dom.itv.isTrue then pure { dom := .bool true } else pure (apply n.op [x, ← go c])
+      if x.dom.itv.isTrue then pure { dom := .bool true }
+      else
+        let y ← go c
+        if y.dom.itv.isTrue then pure { dom := .bool true }
+        else if x.dom.itv.isFalse && y.dom.itv.isFalse then pure { dom := .bool false }
+        else pure (apply p [x, y])
     | .ite, [c, b, d] =>
       let x ← go c
       if x.dom.itv.isTrue then go b
       else if x.dom.itv.isFalse then go d
-      else pure (apply n.op [x, ← go b, ← go d])
-    | op, args => pure (apply op (← args.mapM go))
-  modify (·.insert a x)
+      else pure (apply p [x, ← go b, ← go d])
+    | _, args => pure (apply p (← args.mapM go))
+  modify (·.set! i (some x))
   return x
 where
   /-- The rules say what follows for a term from what is known of its arguments. -/
-  apply (op : Op) (args : List Value) : Value := Id.run do
-    let get (j : Nat) : Dom := if j == 0 then .any else (args[j - 1]?.map (·.dom)).getD .any
+  apply (p : Part) (args : List Value) : Value := Id.run do
+    let function := p.op matches .apply ..
     let mut dom : Dom := .any
-    for (j, d) in implied get 0 ⟨op, List.range' 1 args.length⟩ do
-      if j == 0 then dom := dom.meet d
+    if !function then
+      let get (j : Nat) : Dom := if j == 0 then .any else (args[j - 1]?.map (·.dom)).getD .any
+      for (j, d) in implied get 0 ⟨p.op, List.range' 1 args.length⟩ do
+        if j == 0 then dom := dom.meet d
     let some terms := args.mapM (·.term) | return { dom }
-    if op == .eq then
+    if p.op == .eq then
       if let [a, b] := terms then
         if v.same a b then return { dom := .bool true }
         if v.different a b then return { dom := .bool false }
-    let known := match op with
-      | .apply .. => do
-        v.classes.applications[(← v.graph.heads[op]?, terms.map v.root)]?
-      | _ => v.graph.index[(⟨op, terms⟩ : Node)]?
+    let known := if function then v.classes.applications[(p.head, terms.map v.root)]?
+      else v.graph.index[(⟨p.op, terms⟩ : Node)]?
     match known with
     | some t => return { term := some t, dom := dom.meet v.doms[t]! }
     | none => return { dom }
@@ -392,45 +461,150 @@ structure Match where
   refutes : Bool
 deriving Inhabited
 
+/-- Why a term of an instance has a Boolean value, if there is a simple reason. -/
+partial def whyValue (v : View) (parts : Array Part) (found : Found) (memo : Memo) (a : Arg)
+    (b : Bool) : Option (List Check) := do
+  let x := value a
+  if let some t := x.term then
+    if v.doms[t]!.point? == some (if b then 1 else 0) then return .value t b :: (← links a)
+  let .part i := a | none
+  let p := parts[i]!
+  let has (c : Arg) (b : Bool) : Bool := (value c).dom.point? == some (if b then 1 else 0)
+  match p.op, p.args with
+  | .not, [c] => go c !b
+  | .and, [c, d] | .or, [c, d] =>
+    if (p.op matches .and) == b then return (← go c b) ++ (← go d b)
+    if has c b then go c b else if has d b then go d b else none
+  | .ite, [c, d, e] =>
+    if has c true then return (← go c true) ++ (← go d b)
+    if has c false then return (← go c false) ++ (← go e b)
+    none
+  | .eq, [c, d] =>
+    if let (some t, some u) := ((value c).term, (value d).term) then
+      if b && v.same t u then return .same t u :: (← links c) ++ (← links d)
+      if !b && !v.doms[t]!.disjoint v.doms[u]! then none
+    return (← bounds c) ++ (← bounds d)
+  | _, args => args.foldlM (fun all c => return (← bounds c) ++ all) []
+where
+  value (a : Arg) : Value := valueIn v found memo a
+  go (a : Arg) (b : Bool) : Option (List Check) := whyValue v parts found memo a b
+  /-- Why the domain of a term is no larger. -/
+  bounds (a : Arg) : Option (List Check) := do
+    let x := value a
+    if let some t := x.term then return .within t v.doms[t]! :: (← links a)
+    let .part i := a | return []
+    let p := parts[i]!
+    if p.op matches .eq | .not | .and | .or then
+      if let some n := x.dom.point? then return ← go a (n != 0)
+    if let ⟨.ite, _, [c, d, e]⟩ := p then
+      if (value c).dom.itv.isTrue then return (← go c true) ++ (← bounds d)
+      if (value c).dom.itv.isFalse then return (← go c false) ++ (← bounds e)
+    p.args.foldlM (fun all c => return (← bounds c) ++ all) []
+  /-- Why a term of the instance equals the one that is known for it. -/
+  links (a : Arg) : Option (List Check) := do
+    let .part i := a | return []
+    let t ← (value a).term
+    if let ⟨.ite, _, [c, d, e]⟩ := parts[i]! then
+      if (value c).dom.itv.isTrue then return (← go c true) ++ (← links d)
+      if (value c).dom.itv.isFalse then return (← go c false) ++ (← links e)
+    let mut all := []
+    for (c, u) in parts[i]!.args.zip v.graph.nodes[t]!.args do
+      let w ← (value c).term
+      all := (← links c) ++ if w == u then all else .same w u :: all
+    return all
+
+/-- Whether a pattern still matches with these terms. -/
+def stillMatches (v : View) (plan : Plan) (found : Found) : MatchM Bool := do
+  let slots := (Array.range plan.slots).map fun i => match found.getD i 0 with
+    | 0 => 0
+    | t + 1 => v.code t + 1
+  return !(← join v plan.vars (plan.atoms.toList.map (·, .any)) { slots, found } #[]).isEmpty
+
 /-- The instances of a quantifier that say something new in the cell. Without `patterns`,
 these are for all terms of the right sorts. -/
 def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) := do
   let g := v.graph
   -- If there is no pattern, then it is better to look for a counterexample first.
   let plans := if usePatterns then (g.plans.getD q []).filter (!·.pattern.isEmpty) else [g.plan q []]
-  -- Most quantifiers have no term for some operator.
-  let plans := plans.filter (·.heads.all fun h => !v.byHead[h]!.isEmpty)
-  if plans.isEmpty then return #[]
-  let .forall base _ := g.nodes[q]!.op | return #[]
+  let instances := g.instances.getD q #[]
   let mut all := #[]
-  let mut seen : Option (Std.HashSet (List Nat)) := none
-  for plan in plans do
-    let occurs := g.free[plan.body]!.contains
-    let mut found ← matchPattern v base plan.vars.length plan.pattern
-    if found.isEmpty then continue
-    unless plan.complete do
+  -- The instances that there are already.
+  let mut made : Option (Std.HashSet (List Nat)) := none
+  for (plan, number) in plans.zipIdx do
+    -- Most quantifiers have no term for some operator.
+    if plan.atoms.any fun a => v.byHead[a.head]!.isEmpty then continue
+    let round := (← get).round
+    let mut p : Progress := {}
+    let mut pool := #[]
+    if plan.complete && usePatterns then
+      p ← modifyGet fun s => (s.progress.getD (q, number) {},
+        { s with progress := s.progress.insert (q, number) {} })
+      let grounds := plan.atoms.foldl (init := []) fun codes a => a.places.foldl (init := codes)
+        fun codes place => match place with
+          | .ground t => v.code t :: codes
+          | .slot _ => codes
+      let new ← newMatches v plan (if grounds == p.grounds then p.round else 0)
+      pool := p.pool
+      p := { p with pool := #[], grounds }
+      if p.made < instances.size then
+        let some_ := (instances.extract p.made instances.size).foldl (init := {})
+          fun (s : Std.HashSet Found) i => s.insert (i.terms.map (· + 1)).toArray
+        pool := pool.filter (!some_.contains ·.found)
+        p := { p with made := instances.size }
+      if new.size ≤ maxMatches then p := { p with round }
+      for found in new do
+        unless p.known.contains found do
+          let generation := found.foldl (fun n t => max n g.generation[t - 1]!) 0
+          p := { p with known := p.known.insert found }
+          pool := pool.push { found, generation }
+    else
+      let occurs := g.free[plan.body]!.contains
+      let matched ← if plan.pattern.isEmpty then pure #[.replicate plan.vars.length 0]
+        else newMatches v plan 0
       let mut completed := []
-      for f in found do completed := (← complete v plan.vars occurs f) ++ completed
-      found := completed
-    let mut old := seen.getD <| (g.instances.getD q #[]).foldl (init := {}) fun s i =>
-      s.insert (i.terms.map fun t => v.root t + 1)
-    seen := none
-    for f in found do
-      let terms := f.toList.map fun t => if t == 0 then none else some (t - 1)
+      for f in matched do completed := (← complete v plan.vars occurs f) ++ completed
+      for found in completed do
+        -- Without a pattern, there is less reason to think that an instance is useful.
+        let least := if plan.complete then 0 else 1
+        let generation := found.foldl (init := 0) fun n t =>
+          if t == 0 then n else max n g.generation[t - 1]!
+        pool := pool.push { found, generation := generation + least }
+    let mut gone := false
+    -- Those that were found last come first. Of matches with equal terms, only one is used.
+    for k in [0:pool.size] do
+      let k := pool.size - 1 - k
+      let x := pool[k]!
+      if !x.why.isEmpty && x.why.all (·.holds v) then continue
+      let (now, memo) :=
+        (evaluate v plan.parts x.found plan.whole).run (.replicate plan.parts.size none)
+      modify fun s => { s with steps := s.steps + plan.parts.size }
+      if now.dom.itv.isTrue then
+        let why := (whyValue v plan.parts x.found memo plan.whole true).getD []
+        pool := pool.set! k { x with why }
+        continue
+      if plan.complete && usePatterns then
+        unless ← stillMatches v plan x.found do
+          p := { p with known := p.known.erase x.found }
+          pool := pool.set! k { x with found := #[] }
+          gone := true
+          continue
+      let terms := x.found.toList.map fun t => if t == 0 then none else some (t - 1)
       let key := terms.map fun t => (t.map fun t => v.root t + 1).getD 0
+      if made.isNone then
+        made := some <| instances.foldl (init := {}) fun s i =>
+          s.insert (i.terms.map fun t => v.root t + 1)
+      let old := made.getD {}
       if old.contains key then continue
       -- Where any term will do, there is no use in another one.
       if key.contains 0 && old.any fun terms => (key.zip terms).all fun (k, t) => k == 0 || k == t then
         continue
-      old := old.insert key
-      let (x, memo) := (evaluate v base f plan.body).run {}
-      modify fun s => { s with steps := s.steps + 1 + memo.size }
-      if x.dom.itv.isTrue then continue
-      let generation := terms.foldl (fun n t => max n (t.elim 0 (g.generation[·]!))) 0
-      -- Without a pattern, there is less reason to think that an instance is useful.
-      let generation := if plan.complete then generation else generation + 1
-      all := all.push { quantifier := q, terms, generation, refutes := x.dom.itv.isFalse }
-    seen := some old
+      made := made.map (·.insert key)
+      all := all.push
+        { quantifier := q, terms, generation := x.generation, refutes := now.dom.itv.isFalse }
+    modify fun s => { s with steps := s.steps + pool.size }
+    if plan.complete && usePatterns then
+      if gone then pool := pool.filter (!·.found.isEmpty)
+      modify fun s => { s with progress := s.progress.insert (q, number) { p with pool } }
   return all
 
 end Eremos.Cover

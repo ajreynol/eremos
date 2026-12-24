@@ -200,6 +200,8 @@ structure Search where
   settled : Nat × Nat := (0, 0)
   /-- The former values of `settled`, with the length of the trail when they changed. -/
   unsettled : Array (Nat × Nat × Nat) := #[]
+  /-- What the patterns have matched so far. -/
+  matching : Matching := {}
   /-- Instances of a higher generation wait. -/
   generation : Nat := 1
   /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
@@ -1136,8 +1138,15 @@ def undecidedDivisor (ctx : Context) (s : Search) : Option (Nat × Dom) :=
 structure Codes where
   /-- By the root of a class. -/
   known : Std.HashMap Nat Nat := {}
-  /-- By a constructor and what stands for its arguments. -/
-  built : Std.HashMap (Datatype × Nat × List (Nat × Int × Nat)) Nat := {}
+  /-- By the number of a constructor and what stands for its arguments. Terms of different sorts can
+  have the same code. -/
+  built : Std.HashMap (Nat × List Nat) Nat := {}
+
+/-- A number for a fraction. Even ones are left for classes. -/
+def codeOfRat (x : Rat) : Nat :=
+  let n := if 0 ≤ x.num then 2 * x.num.toNat else 2 * (-x.num).toNat + 1
+  if x.den == 1 then 4 * n + 1
+  else 4 * (if n < x.den then x.den * x.den + n else n * n + n + x.den) + 3
 
 /-- The fields of a term of a datatype whose constructor has the index `c`, if there are terms
 for all of them. -/
@@ -1155,26 +1164,25 @@ def fieldsOf (ctx : Context) (s : Search) (d : Datatype) (c t : Nat) : Option (L
 
 /-- What stands for the value of a term: the number in the solution of the simplex, or else
 the class. Classes that one constructor builds from equal fields have the same. -/
-partial def codeOf (ctx : Context) (s : Search) (t : Nat) : StateM Codes (Nat × Int × Nat) := do
+partial def codeOf (ctx : Context) (s : Search) (t : Nat) : StateM Codes Nat := do
   let r := s.classes.root[t]!
   match ctx.graph.sorts[t]! with
-  | some .bool => if let some n := s.doms[t]!.point? then return (0, n, 1)
+  | some .bool => if let some n := s.doms[t]!.point? then return codeOfRat n
   | some .int | some (.word _) =>
     if ctx.equations.member[t]! then
-      if let some x := solutionOf ctx s ctx.linears[t]! then return (0, x.num, x.den)
+      if let some x := solutionOf ctx s ctx.linears[t]! then return codeOfRat x
   | some (.datatype d) =>
-    if let some code := (← get).known[r]? then return (code, 0, 1)
-    modify fun codes => { codes with known := codes.known.insert r (r + 1) }
+    if let some code := (← get).known[r]? then return code
+    modify fun codes => { codes with known := codes.known.insert r (2 * r) }
     if let some c := s.doms[t]!.single? then
       if let some fields := fieldsOf ctx s d c.toNat t then
         let fields ← fields.mapM (codeOf ctx s)
         return ← modifyGet fun codes =>
-          let key := (d, c.toNat, fields)
-          let code := codes.built.getD key (r + 1)
-          ((code, 0, 1),
-            { known := codes.known.insert r code, built := codes.built.insertIfNew key code })
+          let key := (c.toNat, fields)
+          let code := codes.built.getD key (2 * r)
+          (code, { known := codes.known.insert r code, built := codes.built.insertIfNew key code })
   | _ => pure ()
-  return (r + 1, 0, 1)
+  return 2 * r
 
 /-- Terms that have equal values in the solution of the simplex, where a function would then
 have equal arguments and different values, or a constructor would build what has to be
@@ -1208,7 +1216,7 @@ def shared (ctx : Context) (s : Search) : Option (Nat × Nat) × List (Nat × Na
     let applications := if ctx.justify then s.byHead[h]! else
       g.uses.applications.filter (g.head[·]! == h)
     if applications.size < 2 then continue
-    let mut first : Std.HashMap (List (Nat × Int × Nat)) Nat := {}
+    let mut first : Std.HashMap (List Nat) Nat := {}
     for i in applications do
       let args := g.nodes[i]!.args
       let (key, codes') := (args.mapM (codeOf ctx s)).run codes
@@ -1619,7 +1627,9 @@ def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
       byHead.modify g.head[i]! (·.push i)
   let v := View.ofCell g s.doms s.classes marked byHead
   let mut found : Array Match := #[]
-  let mut matching : Matching := {}
+  -- Other scopes have other relations.
+  let mut matching ← if scope != .relevant then pure { round := 1 } else modifyGet fun s =>
+    ({ s.matching with steps := 0, round := s.matching.round + 1 }, { s with matching := {} })
   for q in quantifiers do
     if scope == .sorts && found.size ≥ maxFound then break
     if s.doms[q]!.itv.isFalse then continue
@@ -1628,6 +1638,7 @@ def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
     found := found ++ new
   let work := g.nodes.size + matching.steps
   modify fun s => { s with work := s.work + work }
+  if scope == .relevant then modify fun s => { s with matching }
   let early := found.filter (·.generation < s.generation)
   let refuting := early.filter (·.refutes)
   let chosen := if refuting.isEmpty then early else refuting

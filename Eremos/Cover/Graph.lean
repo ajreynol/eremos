@@ -101,16 +101,55 @@ structure Bit where
   also : List Nat := []
 deriving Inhabited
 
+/-- What a term of a pattern, or an argument of one, has to equal. -/
+inductive Place where
+  /-- What this slot has. There is one for each variable, and for each term inside of the
+  pattern. -/
+  | slot (i : Nat)
+  /-- This term, which has no variables. -/
+  | ground (t : Nat)
+deriving Inhabited
+
+/-- A term of a pattern that has an operator and variables. -/
+structure Atom where
+  /-- The first node with the operator. -/
+  head : Nat
+  /-- The term itself, and then its arguments. -/
+  places : Array Place
+deriving Inhabited
+
+/-- An argument in what a quantifier says. -/
+inductive Arg where
+  /-- What a variable stands for. -/
+  | var (i : Nat)
+  /-- This term, which has no variables. -/
+  | ground (t : Nat)
+  /-- The part with this number. -/
+  | part (i : Nat)
+deriving Inhabited
+
+/-- A term with variables in what a quantifier says. -/
+structure Part where
+  op : Op
+  /-- The first node with the operator. -/
+  head : Nat
+  args : List Arg
+deriving Inhabited
+
 /-- How to look for instances with one pattern. -/
 structure Plan where
   pattern : List Nat
-  /-- The first nodes with the operators that the pattern has. Each needs a term. -/
-  heads : List Nat
+  /-- The terms in the pattern. A match is an application for each that agree. -/
+  atoms : Array Atom
+  slots : Nat
   /-- The variables that get a term. Those after the last one that is in the pattern are left to
   the next instance. -/
   vars : List (Nat × Srt)
   /-- What is left without these variables. -/
   body : Nat
+  /-- Its terms with variables, each after its arguments, and which of them it is. -/
+  parts : Array Part
+  whole : Arg
   /-- Whether the pattern has all of them. -/
   complete : Bool
 deriving Inhabited
@@ -831,6 +870,33 @@ def choosePatterns (g : Graph) (q : Nat) : List (List Nat) := Id.run do
       left := left.filter (!free.contains ·)
   return [pattern]
 
+/-- Add the atoms of a term of a pattern to those that there are. `slot` has the slots of nodes, and
+`base` is the level of the first variable. -/
+partial def atoms (g : Graph) (base a : Nat) :
+    Nat × Std.HashMap Nat Nat × Array Atom → Nat × Std.HashMap Nat Nat × Array Atom :=
+  fun (slots, slot, atoms) => Id.run do
+    if !g.isOpen a || slot.contains a then return (slots, slot, atoms)
+    let n := g.nodes[a]!
+    if let .var l _ := n.op then return (slots, slot.insert a (l - base), atoms)
+    let (slots, slot, atoms) := n.args.foldl (fun s b => g.atoms base b s) (slots, slot, atoms)
+    let places := n.args.map fun b => (slot[b]?).elim (.ground b) .slot
+    return (slots + 1, slot.insert a slots,
+      atoms.push { head := g.head[a]!, places := (Place.slot slots :: places).toArray })
+
+/-- Add the terms with variables in `a` to those that there are. `known` has what nodes became. -/
+partial def parts (g : Graph) (base a : Nat) :
+    Std.HashMap Nat Arg × Array Part → Std.HashMap Nat Arg × Array Part :=
+  fun (known, parts) => Id.run do
+    if known.contains a then return (known, parts)
+    if !g.isOpen a then return (known.insert a (.ground a), parts)
+    let n := g.nodes[a]!
+    if let .var l _ := n.op then return (known.insert a (.var (l - base)), parts)
+    -- Nothing is known of a quantifier inside.
+    let args := if n.op matches .forall .. | .witness .. then [] else n.args
+    let (known, parts) := args.foldl (fun s b => g.parts base b s) (known, parts)
+    let args := args.map fun b => known.getD b default
+    return (known.insert a (.part parts.size), parts.push { op := n.op, head := g.head[a]!, args })
+
 /-- Work out how to look for instances of a quantifier with a pattern. If that is empty, any terms
 of the right sorts will do. -/
 def plan (g : Graph) (q : Nat) (pattern : List Nat) : Plan :=
@@ -839,10 +905,14 @@ def plan (g : Graph) (q : Nat) (pattern : List Nat) : Plan :=
   let count := if pattern.isEmpty then vars.length
     else vars.length - (vars.reverse.takeWhile (!has ·)).length
   let vars := vars.take count
-  let heads := pattern.flatMap fun t => (g.below t).toList.filterMap fun a =>
-    if g.isOpen a && !(g.nodes[a]!.op matches .var ..) then some g.head[a]! else none
-  { pattern, vars, heads := heads.eraseDups, complete := vars.all has
-    body := (List.range count).foldl (init := q) fun q _ => g.nodes[q]!.args.headD 0 }
+  let base := match g.nodes[q]!.op with
+    | .forall l _ => l
+    | _ => 0
+  let (slots, _, atoms) := pattern.foldl (fun s t => g.atoms base t s) (count, {}, #[])
+  let body := (List.range count).foldl (init := q) fun q _ => g.nodes[q]!.args.headD 0
+  let (known, parts) := g.parts base body ({}, #[])
+  { pattern, vars, atoms, slots, complete := vars.all has, body, parts
+    whole := known.getD body default }
 
 end Graph
 
