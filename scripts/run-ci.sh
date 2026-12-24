@@ -34,7 +34,8 @@ pins() {
   echo "Logos ${revs}, $(cat lean-toolchain)"
 }
 
-solver() { lake build; }
+# An access out of bounds only prints a message and goes on, so tests would pass with it.
+solver() { LEAN_ABORT_ON_PANIC=1 lake build; }
 
 proofs() { lake -d verification build; }
 

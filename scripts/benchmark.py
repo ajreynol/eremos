@@ -16,6 +16,7 @@ import argparse
 import collections
 import concurrent.futures
 import hashlib
+import os
 import pathlib
 import re
 import subprocess
@@ -23,6 +24,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EREMOS = ROOT / ".lake" / "build" / "bin" / "eremos"
+
+# An access out of bounds in Eremos ends the run, instead of a message that nobody sees.
+ENVIRONMENT = {**os.environ, "LEAN_ABORT_ON_PANIC": "1"}
 
 
 def sample(directory, logic, count, held_out):
@@ -42,7 +46,8 @@ def status(path):
 
 def answer(solver, path, timeout):
     try:
-        run = subprocess.run([solver, str(path)], capture_output=True, timeout=timeout)
+        run = subprocess.run([solver, str(path)], capture_output=True, timeout=timeout,
+                             env=ENVIRONMENT)
     except subprocess.TimeoutExpired:
         return "timeout"
     words = run.stdout.decode(errors="replace").split()

@@ -27,6 +27,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EREMOS = ROOT / ".lake/build/bin/eremos"
 
+# An access out of bounds in Eremos ends the run, instead of a message that nobody sees.
+ENVIRONMENT = {**os.environ, "LEAN_ABORT_ON_PANIC": "1"}
+
 
 def word(width):
     return f"(_ BitVec {width})"
@@ -577,7 +580,8 @@ def tables():
 
 def answers(command, script, timeout=60):
     try:
-        run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=timeout)
+        run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=timeout,
+                             env=ENVIRONMENT)
     except subprocess.TimeoutExpired:
         return ["timeout"]
     if run.returncode:

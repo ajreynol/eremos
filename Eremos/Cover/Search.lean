@@ -1104,7 +1104,9 @@ def relations (ctx : Context) (s : Search) (isProduct : Nat → Bool)
     (better : Nat → Nat → Bool) : List Linear := Id.run do
   let a := ctx.arithmetic
   let g := ctx.graph
+  -- Without functions there are no classes, so that each term is alone in its own.
   let root (t : Nat) : Nat := s.classes.root.getD t t
+  let equal (t : Nat) : Array Nat := s.classes.terms.getD t #[t]
   let standard (x : Linear) : Linear :=
     x.terms.foldl (init := { const := x.const }) fun x (t, c) =>
       match s.doms[t]!.itv.point? with
@@ -1124,7 +1126,7 @@ def relations (ctx : Context) (s : Search) (isProduct : Nat → Bool)
     for t in new do
       if near.contains t then continue
       near := near.insert t
-      for u in s.classes.terms[t]! do
+      for u in equal t do
         if g.linears[u]! != .term u then
           found := found.push ((Linear.term t).sub (standard g.linears[u]!))
     let (touched, rest) := left.partition fun x => x.terms.any fun (t, _) => near.contains t
@@ -1143,7 +1145,7 @@ def relations (ctx : Context) (s : Search) (isProduct : Nat → Bool)
     let x := solved.foldl (init := x) fun x (t, y) => replace x t y
     let pivot := x.terms.find? fun (t, c) =>
       c.natAbs == 1 && !isProduct t &&
-        !s.classes.terms[t]!.any fun u => g.nodes[u]!.op matches .remainder | .mod _
+        !(equal t).any fun u => g.nodes[u]!.op matches .remainder | .mod _
     match pivot with
     | some (t, c) =>
       -- `c * t + rest = 0`, so `t = -c * rest`.

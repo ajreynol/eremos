@@ -234,6 +234,9 @@ def multiples (rest : String) : String := wrapped s!"(and (< 0 u) {rest})"
 #guard outputs "(declare-const n Int) (declare-const a Int) (declare-const b Int) (assert (< 0 n))
   (assert (= (mod a n) 0)) (assert (= (mod b n) 0)) (assert (< a b)) (assert (<= b (+ a n)))
   (check-sat)" ["sat"]
+-- Without functions and divisions by a term, the search keeps no classes of equal terms.
+#guard outputs "(declare-const n Int) (declare-const p Int) (declare-const q Int) (assert (< 0 n))
+  (assert (< (* n p) (* n q))) (assert (< (* n q) (+ (* n p) n))) (check-sat)" ["unsat"]
 
 /-! ## Models with functions, declared sorts and datatypes -/
 
