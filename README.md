@@ -40,17 +40,18 @@ theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt t
 
 ## Scope
 
-**Today:** constants and functions over `Bool`, `Int`, `(_ BitVec w)`, declared sorts and
+**Today:** constants and functions over `Bool`, `Int`, `Real`, `(_ BitVec w)`, declared sorts and
 datatypes without parameters, the Boolean operators, quantifiers with or without patterns,
 constructors, selectors and testers, the operators on bit-vectors, integer arithmetic
-including multiplication, `div` and `mod`, `let`, `define-fun`, and incremental commands
-such as `push` and `check-sat-assuming`.
+including multiplication, `div` and `mod`, linear arithmetic with real numbers, `let`,
+`define-fun`, and incremental commands such as `push` and `check-sat-assuming`. Products of
+real numbers are read, but little is known about them.
 
 With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
 finitely many rows, and one value for everything else. `get-model` prints functions as such
 tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
 
-**Next:** reals and arrays. **Strings, sequences and regular expressions are out of scope
+**Next:** arrays. **Strings, sequences and regular expressions are out of scope
 to start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on

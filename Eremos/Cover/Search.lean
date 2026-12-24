@@ -318,9 +318,12 @@ where
 
 /-- The facts that links need, from before entry `e`. -/
 def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (Nat × Dom) :=
-  let value (u : Nat) : List (Nat × Dom) := match (before s u e).1.point? with
-    | some n => (Dom.num (.point n)).facts.map ((u, ·))
-    | none => []
+  let value (u : Nat) : List (Nat × Dom) :=
+    match (before s u e).1 with
+    | .real S => if S.point?.isSome then (Dom.real S).facts.map ((u, ·)) else []
+    | d => match d.point? with
+      | some n => (Dom.num (.point n)).facts.map ((u, ·))
+      | none => []
   links.flatMap fun
     | .equation i => [(i, .bool true)]
     | .branch i => value (p.nodes[i]!.args.headD 0)
@@ -356,7 +359,7 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
   | .cover j =>
     -- The first member is the one that was implied.
     return s.covers[j]!.toList.tail.map fun (u, d) => (u, (before s u e).1.complement d)
-  | .linear _ => return [] -- only used for conflicts
+  | .linear _ | .real _ => return [] -- only used for conflicts
   | .equal links goal => return explainEqual (← read).problem links goal t target e s
 
 /-! ## Shrinking domains -/
@@ -367,7 +370,7 @@ the next split. For numbers, the simplex finds what many small steps would, so t
 That a bit becomes known does not count: there are only so many. -/
 def maxChanges : Option Srt → Nat
   | some (.word _) => 8
-  | some .int => 2
+  | some .int | some .real => 2
   | _ => 30
 
 /-- Look at everything that depends on a term's domain. -/
@@ -401,7 +404,7 @@ def basisOf (ctx : Context) (s : Search) (t : Nat) (reason : Reason) : Nat :=
   match reason with
   | .cover j => s.covers[j]!.foldl (init := start) (start := 1) fun n l => last n l.1
   | .node i => ctx.graph.nodes[i]!.args.foldl last (last start i)
-  | .linear _ => s.levels.size
+  | .linear _ | .real _ => s.levels.size
   | .equal links goal =>
     let start := match goal with
       | .same a b => last (last start a) b
@@ -904,7 +907,7 @@ def closest (n : Int) (I : Itv) : Int :=
 /-- The value for a term that the simplex suggests, or else `0`. -/
 def suggestion (a : Arithmetic) (s : Search) (t : Nat) : Rat :=
   match a.varOf[t]? with
-  | some v => s.bounds.simplex.value.getD v 0
+  | some v => s.bounds.simplex.valueAt v
   | none => 0
 
 /-- A number for a bit-vector that is in its domain, and close to `start` if possible. -/
@@ -922,6 +925,7 @@ def candidate (p : Problem) (a : Arithmetic) (s : Search) (suggest : Bool) : Mod
     match p.nodes[i].op with
     | .const x .bool => m.set x (.bool (s.doms.getD i .any).itv.isTrue)
     | .const x .int => m.set x (.int (closest (start i) (s.doms.getD i .any).itv))
+    | .const x .real => m.set x (.real ((s.doms.getD i .any).span.closest (suggestion a s i)))
     | .const x (.word w) => m.set x (.word w (wordFrom w (s.doms.getD i .any) (start i)))
     | _ => m
 
@@ -930,6 +934,13 @@ def solutionOf (ctx : Context) (s : Search) (x : Linear) : Option Rat :=
   if x.terms.all fun (t, _) => ctx.arithmetic.varOf.contains t then
     some (s.bounds.valueOf ctx.arithmetic x)
   else none
+
+/-- The same for a term that is a number. -/
+def numberIn (ctx : Context) (s : Search) (t : Nat) : Option Rat :=
+  if ctx.sorts[t]! == some .real then
+    let x := ctx.graph.quotients[t]!
+    (solutionOf ctx s x.sum).map (· / x.den)
+  else solutionOf ctx s ctx.linears[t]!
 
 /-- What the cell says about the values of terms, when there are functions. -/
 def sketch (ctx : Context) (s : Search) : Sketch where
@@ -944,6 +955,7 @@ def sketch (ctx : Context) (s : Search) : Sketch where
     match ctx.sorts[t]! with
     | some (.word w) => (wordFrom w d start).toNat
     | _ => closest start d.itv
+  real t d := d.span.closest ((numberIn ctx s t).getD 0)
   matters := if ctx.justify then (s.relevant[·]!) else fun _ => true
 
 /-- The most pivots for one cell. -/
@@ -951,7 +963,7 @@ def maxPivots : Nat := 2000
 
 /-- Look for a contradiction between the inequalities that the cell implies. -/
 def checkLinear : SearchM Unit := do
-  let a := (← read).arithmetic
+  let { arithmetic := a, graph, .. } ← read
   modify fun s =>
     -- Take the bounds out of the state, so that they are updated in place.
     let bounds := s.bounds
@@ -966,10 +978,18 @@ def checkLinear : SearchM Unit := do
     let bounds := { bounds with seen := size }
     -- Without sums, the domains say everything.
     if bounds.rows.isEmpty then { s with bounds } else
-    let (refutation, bounds) := bounds.check a s.doms maxPivots
+    let (refutation, bounds) := bounds.check a graph s.doms maxPivots
     { s with
       work := s.work + (bounds.simplex.work - before), bounds
       conflict := refutation.map fun r => { facts := r.facts, hint := some r.reason } }
+
+/-- Give all variables of the simplex values that are numbers, if there are strict bounds. -/
+def settle : SearchM Unit := modify fun s =>
+  if s.bounds.simplex.strict then
+    let bounds := s.bounds
+    let s := { s with bounds := default }
+    { s with bounds := { bounds with simplex := bounds.simplex.settle } }
+  else s
 
 /-- The most times that a cell is cut. -/
 def maxCutRounds : Nat := 20
@@ -984,6 +1004,20 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
   let mut found := false
   for t in ctx.equations.numbers do
     let some (u, _) := s.classes.edge[t]! | continue
+    if ctx.sorts[t]! == some .real then
+      let (x, y) := (ctx.graph.quotients[u]!, ctx.graph.quotients[t]!)
+      let (v, w) := (before.realValueOf ctx.arithmetic x, before.realValueOf ctx.arithmetic y)
+      if v == w then continue
+      let links := s.classes.explain ctx.graph [(t, u)]
+      let (source, e) : RealSource × Positive :=
+        if v < w then (.equal links t u, .between y x) else (.equal links u t, .between x y)
+      let e := (e.round ctx.sorts).sum
+      let facts := linkFacts ctx.problem links s.trail.size s
+      if e.terms.isEmpty then throw { facts, hint := some (.real [(1, source)]) }
+      let (new, bounds') := bounds.addCut ctx.arithmetic before source facts e s.trail.size
+      bounds := bounds'
+      found := found || new
+      continue
     let (x, y) := (ctx.linears[u]!, ctx.linears[t]!)
     let (v, w) := (before.valueOf ctx.arithmetic x, before.valueOf ctx.arithmetic y)
     if v == w then continue
@@ -994,7 +1028,7 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
       else (.equal links u t, e.scale (-1))
     let facts := linkFacts ctx.problem links s.trail.size s
     if e.terms.isEmpty then throw { facts, hint := some (.linear [(1, source)]) }
-    let (new, bounds') := bounds.addCut ctx.arithmetic before source facts e s.trail.size
+    let (new, bounds') := bounds.addCut ctx.arithmetic before (.integer source) facts e s.trail.size
     bounds := bounds'
     found := found || new
   return (found, bounds)
@@ -1003,7 +1037,8 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
 meets all that the cell implies, or until there is a contradiction. -/
 def checkCuts : SearchM Unit := do
   let ctx ← read
-  if ctx.linear && ctx.equations.numbers.isEmpty then return
+  settle
+  if ctx.linear && ctx.equations.numbers.isEmpty && ctx.arithmetic.realProducts.isEmpty then return
   for _ in [0:maxCutRounds] do
     if (← get).conflict.isSome then return
     let found ← modifyGet fun s =>
@@ -1015,7 +1050,9 @@ def checkCuts : SearchM Unit := do
         let (found, cut) :=
           bounds.cut ctx.arithmetic ctx.problem ctx.sorts ctx.linears s.doms s.trail.size
         let (equal, cut) ← cutClasses ctx s cut cut
-        return (found || equal, cut)
+        if ctx.arithmetic.realProducts.isEmpty then return (found || equal, cut)
+        let (real, cut) := cut.cutReal ctx.arithmetic ctx.problem ctx.graph s.doms s.trail.size
+        return (found || equal || real, cut)
       match result with
       | .error conflict => (true, { s with bounds, conflict := some conflict })
       | .ok (found, bounds) => (found, { s with
@@ -1023,6 +1060,7 @@ def checkCuts : SearchM Unit := do
     if (← get).conflict.isSome then return
     if !found then return
     checkLinear
+    settle
 
 /-- The most times to cut a cell because of numbers that are not integers. -/
 def maxRowRounds : Nat := 10
@@ -1041,6 +1079,7 @@ def checkRows : SearchM Unit := do
       (found, { s with work := s.work + (bounds.simplex.work - before) + 1, bounds })
     if !found then return
     checkLinear
+    settle
 
 /-- A split of the values of an argument of a product that is wrong in the solution of the
 simplex: the argument with the fewest values, or if none has two bounds, the one closest to
@@ -1073,7 +1112,9 @@ def wrongProduct (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run do
 def fractional (a : Arithmetic) (s : Search) : Option (Nat × Rat) :=
   a.termOf.size.fold (init := none) fun v _ found =>
     match found, a.termOf[v] with
-    | none, some t => let x := s.bounds.simplex.value.getD v 0; if x.den == 1 then none else some (t, x)
+    | none, some t =>
+      let x := s.bounds.simplex.valueAt v
+      if x.den == 1 || s.bounds.simplex.isReal[v]! then none else some (t, x)
     | _, _ => found
 
 /-- The same for a sum that the search has split on before: the one that was tried least often. -/
@@ -1273,7 +1314,7 @@ def violated (ctx : Context) (s : Search) : Option Nat :=
   ctx.comparisons.findSome? fun (i, j, k) =>
     match ctx.problem.nodes[i]!.args with
     | [a, b] =>
-      if ctx.sorts[a]! == some .int && (s.doms.getD i .any).itv.isFalse &&
+      if ctx.sorts[a]! matches some .int | some .real && (s.doms.getD i .any).itv.isFalse &&
         values[a]! == values[b]! && undecided j && undecided k
       then some j else none
     | _ => none
@@ -1302,7 +1343,7 @@ def matters (ctx : Context) (s : Search) (i : Nat) : Bool :=
 If `words` is true, this is about bit-vectors instead, of which both are sums or fields. -/
 def separate (ctx : Context) (s : Search) (words : Bool := false) : Option Nat :=
   let numeric (t : Nat) : Bool := match ctx.sorts[t]! with
-    | some .int => !words
+    | some .int | some .real => !words
     | some (.word _) => words &&
       (ctx.graph.index.contains ⟨.wordToInt, [t]⟩ || ctx.linears[t]!.terms.isEmpty)
     | _ => false
@@ -1317,7 +1358,9 @@ def separate (ctx : Context) (s : Search) (words : Bool := false) : Option Nat :
         let x := ctx.linears[a]!.sub ctx.linears[b]!
         let multiplied := !factors.isEmpty && !x.terms.isEmpty &&
           x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
-        if multiplied || solutionOf ctx s x == some 0 then some (if s.phase[j]! then k else j)
+        let same := if ctx.sorts[a]! == some .real then numberIn ctx s a == numberIn ctx s b
+          else solutionOf ctx s x == some 0
+        if multiplied || same then some (if s.phase[j]! then k else j)
         else none
       | _ => none
 
@@ -1400,9 +1443,9 @@ partial def codeOf (ctx : Context) (s : Search) (t : Nat) : StateM Codes Nat := 
   let r := s.classes.root[t]!
   match ctx.graph.sorts[t]! with
   | some .bool => if let some n := s.doms[t]!.point? then return codeOfRat n
-  | some .int | some (.word _) =>
+  | some .int | some .real | some (.word _) =>
     if ctx.equations.member[t]! then
-      if let some x := solutionOf ctx s ctx.linears[t]! then return codeOfRat x
+      if let some x := numberIn ctx s t then return codeOfRat x
   | some (.datatype d) =>
     if let some code := (← get).known[r]? then return code
     modify fun codes => { codes with known := codes.known.insert r (2 * r) }
@@ -2167,7 +2210,7 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
       let (a, b, causes) := Bounds.extend {} {} g problem 0 equations.numbers
       (a, { b with seen := s.trail.size }, causes)
     else bounds.extend arithmetic g problem start
-      (joined.filter (g.sorts[·]! matches some .int | some (.word _)))
+      (joined.filter (g.sorts[·]! matches some .int | some .real | some (.word _)))
   s := { s with bounds }
   ctx := { ctx with arithmetic }
   let batch := { level := s.levels.size, nodes, covers, terms, bounds := causes }

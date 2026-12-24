@@ -1,5 +1,6 @@
 import Eremos.Bits
 import Eremos.Itv
+import Eremos.Span
 
 /-!
 # Domains
@@ -24,6 +25,8 @@ inductive Dom where
   constructor with index `c`. The datatype has `size` constructors, which is a hint for
   `facts`. -/
   | oneOf (size constructors : Nat)
+  /-- A real number in an interval. -/
+  | real (S : Span)
 deriving DecidableEq, Repr, Inhabited
 
 namespace Dom
@@ -31,6 +34,11 @@ namespace Dom
 /-- An interval with the numbers in the domain. -/
 def itv : Dom → Itv
   | num I _ => I
+  | _ => .top
+
+/-- An interval with the real numbers in the domain. -/
+def span : Dom → Span
+  | real S => S
   | _ => .top
 
 /-- Bits that the numbers in the domain have. -/
@@ -48,6 +56,7 @@ def isEmpty : Dom → Bool
   | any => false
   | num I b => I.isEmpty || b.isEmpty
   | oneOf _ s => s == 0
+  | real S => S.isEmpty
 
 /-- The values in both. -/
 def meet : Dom → Dom → Dom
@@ -55,18 +64,26 @@ def meet : Dom → Dom → Dom
   | d, any => d
   | num I b, num J c => num (I.inter J) (b.meet c)
   | oneOf n s, oneOf _ t => oneOf n (s &&& t)
+  | real S, real T => real (S.inter T)
   | _, _ => empty
 
 /-- A domain with the values in either. -/
 def join : Dom → Dom → Dom
   | num I b, num J c => num (I.hull J) (b.join c)
   | oneOf n s, oneOf _ t => oneOf n (s ||| t)
+  | real S, real T => real (S.hull T)
   | _, _ => any
 
 /-- The only value, as a number, if there is exactly one. -/
 def point? : Dom → Option Int
   | num I _ => I.point?
   | _ => none
+
+/-- Both domains have exactly one value, and for terms of one sort it is the same. -/
+def samePoint : Dom → Dom → Bool
+  | num I _, num J _ => I.point?.isSome && I.point? == J.point?
+  | real S, real T => S.point?.isSome && S.point? == T.point?
+  | _, _ => false
 
 /-- A domain with the values of `d` other than the number `n`. -/
 def without (d : Dom) (n : Int) : Dom :=
@@ -96,6 +113,16 @@ def complement (within d : Dom) : Dom :=
       num .top ⟨zeros, ones⟩
     else any
   | oneOf n s, oneOf _ t => oneOf n (Bits.diff s t)
+  | real S, real T =>
+    if T.lo.all (S.within · false) then
+      match T.hi with
+      | some h => real ⟨some h.opposite, none⟩
+      | none => empty
+    else if T.hi.all (S.within · true) then
+      match T.lo with
+      | some l => real ⟨none, some l.opposite⟩
+      | none => empty
+    else any
   | _, _ => any
 
 /-- What the interval and the bits of a bit-vector imply about each other. -/
@@ -112,10 +139,16 @@ def reduce : Dom → Dom
 
 Nothing is proven about these. -/
 
-/-- The only value, as a number, or the index of the only constructor. -/
+/-- A number that stands for the only value, or the index of the only constructor. For different
+values of one sort, these are different. -/
 def single? : Dom → Option Int
   | num I _ => I.point?
   | oneOf _ s => if s != 0 && s == 2 ^ s.log2 then some s.log2 else none
+  | real S => S.point?.map fun (q : Rat) =>
+    -- A pair of numbers as one.
+    let (n, d) := (q.num.natAbs, q.den)
+    let pair : Int := 2 * (if n < d then d * d + n else n * n + n + d) + 1
+    if d == 1 then 2 * q.num else if q.num < 0 then -pair else pair
   | any => none
 
 def subset : Dom → Dom → Bool
@@ -124,6 +157,7 @@ def subset : Dom → Dom → Bool
     (J.lo.all fun l => I.lo.any (l ≤ ·)) && (J.hi.all fun h => I.hi.any (· ≤ h)) &&
       b.ones &&& c.ones == c.ones && b.zeros &&& c.zeros == c.zeros || I.isEmpty || b.isEmpty
   | oneOf _ s, oneOf _ t => s &&& t == s
+  | real S, real T => T.lo.all (S.within · false) && T.hi.all (S.within · true) || S.isEmpty
   | d, _ => d.isEmpty
 
 /-- Whether two domains that are not empty have no value in common. -/
@@ -134,12 +168,13 @@ def disjoint : Dom → Dom → Bool
       | _, _ => false
     below I.hi J.lo || below J.hi I.lo || b.ones &&& c.zeros != 0 || b.zeros &&& c.ones != 0
   | oneOf _ s, oneOf _ t => s &&& t == 0
+  | real S, real T => (S.inter T).isEmpty
   | _, _ => false
 
 /-- Whether the domain allows a number. -/
 def has (d : Dom) (n : Int) : Bool :=
   match d with
-  | any | oneOf _ _ => true
+  | any | oneOf _ _ | real _ => true
   | num I b => (I.lo.all (· ≤ n)) && (I.hi.all (n ≤ ·)) &&
       b.ones &&& n.toNat == b.ones && b.zeros &&& n.toNat == 0
 
@@ -153,6 +188,8 @@ def facts : Dom → List Dom
   | num I b =>
     (I.lo.map (num <| .atLeast ·)).toList ++ (I.hi.map (num <| .atMost ·)).toList ++
       (Bits.split b.ones).map (num .top ⟨·, 0⟩) ++ (Bits.split b.zeros).map (num .top ⟨0, ·⟩)
+  | real S =>
+    (S.lo.map fun l => real ⟨some l, none⟩).toList ++ (S.hi.map fun h => real ⟨none, some h⟩).toList
 
 /-- Whether the complement of a domain is exact. -/
 def hasOpposite (d : Dom) : Bool := d matches .oneOf .. || d.facts.length == 1
@@ -169,6 +206,8 @@ def clip (limit : Nat) (old new : Dom) : Dom :=
 def relax (n : Int) : Dom → Option Dom
   | num ⟨some l, none⟩ ⟨0, 0⟩ => some (num (.atLeast (l - n)))
   | num ⟨none, some h⟩ ⟨0, 0⟩ => some (num (.atMost (h + n)))
+  | real ⟨some l, none⟩ => some (real ⟨some { l with value := l.value - n }, none⟩)
+  | real ⟨none, some h⟩ => some (real ⟨none, some { h with value := h.value + n }⟩)
   | _ => none
 
 end Dom

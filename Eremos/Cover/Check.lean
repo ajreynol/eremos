@@ -33,6 +33,8 @@ inductive Reason where
   | cover (j : Nat)
   /-- A sum of inequalities, each with a weight. -/
   | linear (weights : List (Nat × Source))
+  /-- A sum of inequalities between real numbers that is false. -/
+  | real (weights : List (Nat × RealSource))
   /-- Equations and congruence. -/
   | equal (links : List Link) (goal : Goal)
 deriving Repr, Inhabited, BEq
@@ -52,17 +54,19 @@ def impliedByCover (get : Nat → Dom) (c : Cover) : List (Nat × Dom) :=
   | [l] => [l]
   | _ => []
 
-/-- What a reason implies about a cell. `sorts` is `p.sorts` and `linears` is `p.linears`. -/
-def deduce (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
-    (covers : Array Cover) (get : Nat → Dom) : Reason → List (Nat × Dom)
+/-- What a reason implies about a cell. `t` is `p.tables`. -/
+def deduce (p : Problem) (t : Tables) (covers : Array Cover) (get : Nat → Dom) :
+    Reason → List (Nat × Dom)
   | .node i => match p.nodes[i]? with
     | some n => implied get i n
     | none => []
   | .cover j => match covers[j]? with
     | some c => impliedByCover get c
     | none => []
-  | .linear weights => (combine p sorts linears get weights).tighten.implied get
-  | .equal ls goal => goal.implied p get (links p sorts get ls)
+  | .linear weights => (combine p t.sorts t.linears get weights).tighten.implied get
+  | .real weights =>
+    if (combineReal p t.sorts t.linears t.quotients get weights).isFalse then [(0, .empty)] else []
+  | .equal ls goal => goal.implied p get (links p t.sorts get ls)
 
 /-- The domains of the terms by their sorts alone. -/
 def domOfSort : Option Srt → Dom
@@ -70,7 +74,8 @@ def domOfSort : Option Srt → Dom
   | some .int => .num .top
   | some (.word w) => .num ⟨some 0, some (2 ^ w - 1 : Nat)⟩ ⟨0, 2 ^ w⟩
   | some (.datatype d) => .oneOf d.size (Bits.mask d.size)
-  | some .real | some (.declared _) | none => .any
+  | some .real => .real .top
+  | some (.declared _) | none => .any
 
 /-- The cell that every step so far leads to. -/
 structure Root where
@@ -117,22 +122,21 @@ def assume (root : Root) (c : Cover) : Cell :=
   c.foldl (fun cell (t, d) => cell.meet t ((cell.get t).complement d)) { root, empty := root.empty }
 
 /-- Shrink a cell by the reasons, until it is empty. -/
-def replay (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear)
-    (covers : Array Cover) : List Reason → Cell → Cell
+def replay (p : Problem) (t : Tables) (covers : Array Cover) : List Reason → Cell → Cell
   | [], c => c
   | r :: rs, c =>
     if c.empty then c
-    else replay p sorts linears covers rs
-      ((deduce p sorts linears covers c.get r).foldl (fun c (t, d) => c.meet t d) c)
+    else replay p t covers rs
+      ((deduce p t covers c.get r).foldl (fun c (t, d) => c.meet t d) c)
 
 def step (p : Problem) (t : Tables) (index : Index) (known : Option Known) (s : State) :
     Step → Option State
   | .shrink r =>
-    let facts := deduce p t.sorts t.linears s.covers s.root.get r
+    let facts := deduce p t s.covers s.root.get r
     let { root, covers } := s
     some { root := facts.foldl (fun c (t, d) => c.meet t d) root, covers }
   | .learn c hints =>
-    if (replay p t.sorts t.linears s.covers hints (assume s.root c)).empty then
+    if (replay p t s.covers hints (assume s.root c)).empty then
       some { s with covers := s.covers.push c }
     else none
   | .assume c a =>

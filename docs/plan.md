@@ -5,9 +5,9 @@ theorems in the semantics of [Logos](https://github.com/cvc5/logos). That
 semantics is the only fixed point. Algorithms, architecture and proof methods are
 open, and work that differs from existing solvers is preferred.
 
-**Current milestone: [4, verification conditions](#milestones).** The solver works end to
-end for Booleans, integers, bit-vectors, functions, quantifiers and datatypes, with two
-unrelated engines.
+**Current milestone: [5, combination and breadth](#milestones).** The solver works end to
+end for Booleans, integers, linear real arithmetic, bit-vectors, functions, quantifiers and
+datatypes, with two unrelated engines.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
@@ -166,7 +166,8 @@ false on each. The [covering engine](../Eremos/Cover) does this:
 
 - **A cell gives each term a domain**, which describes the values it may have. For
   Booleans and integers that is an interval. For a bit-vector it is an interval and the
-  [bits that are known](../Eremos/Bits.lean). For a datatype it is a set of constructors.
+  [bits that are known](../Eremos/Bits.lean). For a datatype it is a set of constructors, and
+  for a real number an [interval](../Eremos/Span.lean) with rational ends that may be excluded.
 - **Rules shrink cells.** A [rule](../Eremos/Rules.lean) says what an operator implies
   about the domains of its arguments and its result.
 - **A refuted cell teaches a cover**: a list of facts of which one must hold in every
@@ -233,8 +234,8 @@ Each has a result that would change the plan.
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
-| **4. Verification conditions** (current) | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
-| **5. Combination and breadth** | sharing facts between engines, then reals and arrays | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
+| **4. Verification conditions** | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
+| **5. Combination and breadth** (current) | linear reals (done), then arrays, and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
 
@@ -789,6 +790,25 @@ is 17 of the files above, 13 of them in LIA and NIA. Of 180 files without quanti
    other constructors.
 4. **Searches that build on the last one.** Each search for a counterexample starts again from a
    new graph, although the model has hardly changed.
+
+### Milestone 5: real numbers
+
+**Integers and real numbers have separate operators,** and the reader inserts `to_real` where
+a script mixes them. So nothing about integers became weaker or needed a new proof, and files
+without real numbers take 0 to 4% more time.
+
+- **A weighted sum of inequalities is the only new reason** that the
+  [checker](../Eremos/Cover/Check.lean) knows. An [inequality](../Eremos/LinearReal.lean) has
+  integer coefficients and says whether it is strict. The proof is about Mathlib's real
+  numbers, and the program only computes with integers.
+- **Inequalities about integers are among the summands.** If all terms of a sum are integers,
+  even with `to_real` around them, it is rounded as before.
+- **The simplex is the same.** A value has a second part, a multiple of a small amount, which
+  is how `x < y` is a bound. That amount is chosen at the end, when a model needs numbers.
+- **Division by a literal is a product.** Division by other terms is known where the divisor
+  has one value, and so are products.
+
+**What is missing:** products of real terms that both have many values, and division by terms.
 
 ## Measuring success
 

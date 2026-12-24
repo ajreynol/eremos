@@ -2,7 +2,7 @@ import Eremos.Cover.Axioms
 import EremosProofs.Bridge
 import EremosProofs.Cover.Given
 import EremosProofs.Cover.Position
-import EremosProofs.Linear
+import EremosProofs.LinearReal
 import EremosProofs.Polynomial
 import EremosProofs.Quantifier
 import EremosProofs.Rules
@@ -188,6 +188,17 @@ theorem difference_eq {t : Tables} (ht : t.linears = p.linears) (a b : Nat) :
       numOf (p.den M) b - numOf (p.den M) a := by
   have hall := fun i hi => p.spec hp hM (i := i) hi
   rw [axiomsOf.difference, ht, Linear.eval_sub, linears_sound hall, linears_sound hall]
+
+/-- The same for real numbers. -/
+theorem realDifference_eq {t : Tables} (ht : t.quotients = p.quotients p.sorts p.linears)
+    (a b : Nat) : ∃ k : ℝ, 0 < k ∧
+      (axiomsOf.realDifference t a b).evalReal (realOf (p.den M)) =
+        k * (realOf (p.den M) b - realOf (p.den M) a) := by
+  have hq := quotients_sound (p.num_of_sorts hM) fun i hi => p.spec hp hM (i := i) hi
+  obtain ⟨hpos, h⟩ := Quotient.is_add (hq b) (Quotient.is_scale (-1) (hq a))
+  rw [← ht] at hpos h
+  refine ⟨_, Nat.cast_pos.2 hpos, h.trans ?_⟩
+  push_cast; ring
 
 /-- Integers with the same polynomial are equal. -/
 theorem eq_of_polynomial {a b : Nat} (ha : p.sortOf a = some .int) (hb : p.sortOf b = some .int)
@@ -520,7 +531,7 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
   split
   · next a b =>
     simp only [List.forall_mem_append]
-    refine ⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+    refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
     all_goals split
     · next j k hj hk =>
       obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
@@ -538,6 +549,47 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         decide_eq_false_iff_not]
       rcases lt_trichotomy x y with h | h | h <;> cases e <;>
         simp_all [le_of_lt, not_le_of_gt]
+    · simp
+    · next j k hj hk =>
+      obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+      obtain ⟨x, y, c, hxy, hj, hc⟩ := spec_realLe (spec_find hp hM hj)
+      obtain ⟨y', x', d, hyx, hk, hd⟩ := spec_realLe (spec_find hp hM hk)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hxy hyx
+      rw [hxy.1, hxy.2] at hargs
+      rw [hxy.1, hxy.2] at hyx
+      simp only [SmtValue.Real.injEq] at hyx
+      obtain ⟨rfl, rfl⟩ := hyx
+      obtain ⟨rfl, rfl⟩ := hargs
+      simp only [SmtValue.Real.injEq] at hiff
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Holds,
+        exists_eq_or_imp, exists_eq_left, hbool he, hbool hj, hbool hk]
+      rcases lt_trichotomy x y with h | h | h <;> cases e <;> cases c <;> cases d <;>
+        simp_all [le_of_lt, not_le_of_gt]
+    · simp
+    · next h =>
+      obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      have hsort : p.sortOf a = some .real := by simpa [Problem.sortOf] using h.1
+      obtain ⟨x, hx⟩ := eq_real_of_typeof (p.typeof_den hM hsort)
+      obtain ⟨y, hy⟩ := eq_real_of_typeof
+        ((spec_eq_typeof hspec).symm.trans (p.typeof_den hM hsort))
+      obtain ⟨k, hk, hdiff⟩ := realDifference_eq hp hM (t := p.tables) rfl a b
+      rw [Problem.tables] at hdiff
+      rw [Linear.evalReal_of_isEmpty _ (List.isEmpty_iff.2 h.2), realOf_real hx,
+        realOf_real hy] at hdiff
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+        hbool he]
+      rw [Bool.eq_iff_iff, hiff, ← hargs.1, ← hargs.2, hx, hy, SmtValue.Real.injEq,
+        decide_eq_true_eq]
+      have hk := hk.ne'
+      constructor
+      · intro hxy
+        rw [hxy, sub_self, mul_zero] at hdiff
+        exact_mod_cast hdiff
+      · intro h0
+        have : (0 : ℝ) = k * (y - x) := by rw [← hdiff]; exact_mod_cast h0.symm
+        have := (mul_eq_zero.1 this.symm).resolve_left hk
+        linarith
     · simp
     · next j k hj hk =>
       obtain ⟨u, w, e, hargs, he, hiff⟩ := spec_eq hspec
@@ -627,6 +679,21 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
         hbool hi]
       exact decide_eq_decide.2 (by omega)
+    · simp
+  · next a b =>
+    split
+    · next h =>
+      obtain ⟨x, y, c, hxy, hi, hc⟩ := spec_realLe hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+      obtain ⟨k, hk, hdiff⟩ := realDifference_eq hp hM (t := p.tables) rfl a b
+      rw [Problem.tables] at hdiff
+      rw [Linear.evalReal_of_isEmpty _ (List.isEmpty_iff.2 h), realOf_real hxy.1,
+        realOf_real hxy.2] at hdiff
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, Holds, exists_eq_left,
+        hbool hi]
+      rw [Bool.eq_iff_iff, hc, decide_eq_true_eq, ← sub_nonneg, ← mul_nonneg_iff_of_pos_left hk,
+        ← hdiff]
+      exact_mod_cast Iff.rfl
     · simp
   · next a b =>
     split

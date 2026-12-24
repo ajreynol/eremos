@@ -79,6 +79,43 @@ def impliedNum (get : Nat → Itv) (i : Nat) : Op → List Nat → List (Nat × 
   | .wordToInt, [a] => [(i, get a), (a, get i)]
   | _, _ => []
 
+/-- What an operator on real numbers implies. -/
+def impliedReal (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat × Dom)
+  | .real q, [] => [(i, .real (.point q))]
+  | .realAdd, [a, b] =>
+    let (r, x, y) := ((get i).span, (get a).span, (get b).span)
+    [(i, .real (x.add y)), (a, .real (r.add (y.scale (-1)))), (b, .real (r.add (x.scale (-1))))]
+  | .realMul, [a, b] =>
+    let (r, x, y) := ((get i).span, (get a).span, (get b).span)
+    let byConstant (d : Span) (c : Nat) := match d.point? with
+      | some k => given (k != 0) [(c, .real (r.scale k⁻¹))]
+      | none => []
+    [(i, .real (x.mul y))] ++ given (a == b) [(i, .real ⟨some { value := 0 }, none⟩)] ++
+      byConstant x b ++ byConstant y a
+  | .realLe, [a, b] =>
+    let (r, x, y) := ((get i).itv, (get a).span, (get b).span)
+    given r.isTrue [(a, .real ⟨none, y.hi⟩), (b, .real ⟨x.lo, none⟩)] ++
+      given r.isFalse
+        [(a, .real ⟨y.lo.map .open, none⟩), (b, .real ⟨none, x.hi.map .open⟩)] ++
+      given (x.atMost y) [(i, .bool true)] ++ given (y.lessThan x) [(i, .bool false)]
+  | .realDiv, [a, b] => match (get b).span.point? with
+    | some k => given (k != 0)
+      [(i, .real ((get a).span.scale k⁻¹)), (a, .real ((get i).span.scale k))]
+    | none => []
+  | .toReal, [a] => [(i, .real (.ofItv (get a).itv)), (a, .num (get i).span.integers)]
+  | .floor, [a] =>
+    [(i, .num (get a).span.floors),
+      (a, .real ⟨(get i).itv.lo.map fun (l : Int) => { value := l },
+        (get i).itv.hi.map fun (h : Int) => ⟨h + 1, true⟩⟩)]
+  | _, _ => []
+
+/-- What two equal or different real numbers imply. -/
+def impliedRealEq (r : Itv) (a b : Nat) (S T : Span) : List (Nat × Dom) :=
+  let differ (d : Span) (c : Nat) (e : Span) := match d.point? with
+    | some q => given r.isFalse [(c, .real (e.without q))]
+    | none => []
+  differ S b T ++ differ T a S
+
 /-- What the operator of node `i` implies about it and its arguments. -/
 def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
   match n.op, n.args with
@@ -89,8 +126,10 @@ def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
       | some k => given r.isFalse [(c, e.without k)]
       | none => []
     given r.isTrue [(a, y), (b, x)] ++ given (x.meet y).isEmpty [(i, .bool false)] ++
-      given (x.point?.isSome && x.point? == y.point?) [(i, .bool true)] ++
-      differ x b y ++ differ y a x
+      given (x.samePoint y) [(i, .bool true)] ++ differ x b y ++ differ y a x ++
+      match x, y with
+      | .real S, .real T => impliedRealEq r a b S T
+      | _, _ => []
   | .ite, [c, a, b] =>
     let (r, t, x, y) := (get i, (get c).itv, get a, get b)
     given t.isTrue [(i, x), (a, r)] ++ given t.isFalse [(i, y), (b, r)] ++
@@ -106,8 +145,9 @@ def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
           given (!s.testBit c) [(i, .bool false)] ++ given (s == 2 ^ c) [(i, .bool true)]
       | _ => []
   | op, args =>
-    (impliedNum (fun j => (get j).itv) i op args).map (fun (j, I) => (j, .num I)) ++
-      impliedWord get i op args
+    impliedReal get i op args ++
+      ((impliedNum (fun j => (get j).itv) i op args).map (fun (j, I) => (j, .num I)) ++
+        impliedWord get i op args)
 
 /-- What the node with index `i` implies about itself and its arguments. -/
 def implied (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=

@@ -2,6 +2,7 @@ import Eremos.Cover.Check
 import EremosProofs.Bridge
 import EremosProofs.Cover.Axioms
 import EremosProofs.Equality
+import EremosProofs.LinearReal
 import EremosProofs.Rules
 
 /-!
@@ -113,7 +114,7 @@ include hp hM
 
 theorem deduce_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (p.den M))
     {get : Nat → Dom} (hv : ∀ i, p.den M i ∈ get i) (r : Reason) :
-    ∀ z ∈ deduce p p.sorts p.linears covers get r, p.den M z.1 ∈ z.2 := by
+    ∀ z ∈ deduce p p.tables covers get r, p.den M z.1 ∈ z.2 := by
   cases r with
   | node i =>
     simp only [deduce]
@@ -129,11 +130,18 @@ theorem deduce_sound {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c
     · simp
   | linear weights =>
     exact combine_implied_sound (fun i hi => p.spec hp hM hi) hv (links_sound hp hM hv) weights
+  | real weights =>
+    simp only [deduce]
+    split
+    · next h =>
+      exact absurd (combineReal_sound (p.num_of_sorts hM) (fun i hi => p.spec hp hM hi) hv
+        (links_sound hp hM hv) weights) (Positive.not_holds h)
+    · simp
   | equal ls goal => exact goal.implied_sound hp hM hv ls
 
 theorem replay_has {covers : Array Cover} (hcovers : ∀ c ∈ covers, Holds c (p.den M))
     (hints : List Reason) : ∀ {c : Cell}, c.Has (p.den M) →
-      (replay p p.sorts p.linears covers hints c).Has (p.den M) := by
+      (replay p p.tables covers hints c).Has (p.den M) := by
   induction hints with
   | nil => exact fun h => h
   | cons r rs ih =>
@@ -204,7 +212,11 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
           obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht
           rw [hn]
           exact Dom.mem_num_of (num?_numeral n) (Itv.mem_top n)
-        | real | declared _ => exact Dom.mem_any _
+        | real =>
+          obtain ⟨x, hx⟩ := eq_real_of_typeof ht
+          rw [hx]
+          exact Dom.mem_real_of (Span.mem_top x)
+        | declared _ => exact Dom.mem_any _
         | datatype d =>
           obtain ⟨c, us, ss, hf, _, hv⟩ := d.exists_built ht
           rw [hv]

@@ -249,6 +249,40 @@ def multiples (rest : String) : String := wrapped s!"(and (< 0 u) {rest})"
 #guard outputs "(declare-const x Real) (assert (= x 0.0)) (check-sat) (get-model)"
   ["sat", "(\n  (define-fun x () Real 0.0)\n)"]
 
+/-- The answer for assertions about three real numbers, two integers and a function. -/
+def real (assertions : String) : List String := Script.output (
+  "(declare-const x Real) (declare-const y Real) (declare-const z Real) (declare-const n Int)
+  (declare-const m Int) (declare-fun f (Real) Real)" ++ assertions ++ "(check-sat)")
+
+#guard real "(assert (< x y)) (assert (< y x))" == ["unsat"]
+-- Strict and other bounds in one sum, with fractions.
+#guard real "(assert (< x y)) (assert (<= y (+ z 0.5))) (assert (<= (/ z 2) (- (/ x 2) (/ 1 4))))"
+  == ["unsat"]
+#guard real "(assert (<= x y)) (assert (<= y (+ z 0.5))) (assert (<= (/ z 2) (- (/ x 2) (/ 1 4))))"
+  == ["sat"]
+#guard real "(assert (< 0 (- z x) 0.001)) (assert (< x y z))" == ["sat"]
+#guard real "(assert (= (* 3 x) 1)) (assert (= (* 2 y) (+ x 1))) (assert (distinct y (/ 2 3)))"
+  == ["unsat"]
+#guard real "(assert (= x (+ x 1)))" == ["unsat"]
+#guard real "(assert (distinct x y z)) (assert (<= 0 x y z 0.001))" == ["sat"]
+-- Equal arguments because of inequalities.
+#guard real "(assert (<= x y)) (assert (<= y x)) (assert (distinct (f x) (f y)))" == ["unsat"]
+#guard real "(assert (= (f x) 1)) (assert (= (f 0.5) 2)) (assert (<= (f y) (- x y) 0.5))
+  (assert (= y 0))" == ["sat"]
+-- Integers among real numbers.
+#guard real "(assert (< 0 (* 2 n) 2))" == ["unsat"]
+#guard real "(assert (< 0.5 n 1))" == ["unsat"]
+#guard real "(assert (= (to_int x) 3)) (assert (< x 3))" == ["unsat"]
+#guard real "(assert (< 0 (* 2 x) 1)) (assert (is_int x))" == ["unsat"]
+#guard real "(assert (= (to_int x) 3)) (assert (> x 3.5)) (assert (not (is_int x)))" == ["sat"]
+-- Products and quotients by a term with one value.
+#guard real "(assert (= x 2.0)) (assert (= (* x y) 3.0)) (assert (> y 1.5))" == ["unsat"]
+#guard real "(assert (= (/ x y) 3.0)) (assert (= y 2.0)) (assert (distinct x 6.0))" == ["unsat"]
+#guard real "(assert (< (* x x) 0))" == ["unsat"]
+-- Quantifiers.
+#guard real "(assert (forall ((z Real)) (< z x)))" == ["unsat"]
+#guard real "(assert (forall ((z Real)) (=> (< x z) (< y z)))) (assert (< x y))" == ["unsat"]
+
 /-! ## Models with functions, declared sorts and datatypes -/
 
 #guard outputs "(declare-sort U 0) (declare-fun f (U Int) U) (declare-const a U) (declare-const b U)

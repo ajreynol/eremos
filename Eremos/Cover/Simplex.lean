@@ -1,4 +1,5 @@
 import Std.Data.HashMap
+import Eremos.Span
 
 /-!
 # Simplex
@@ -6,6 +7,10 @@ import Std.Data.HashMap
 Finds rational values for variables such that every row equation holds and every
 variable is within its bounds, or a row that shows there are none. This is the
 "general simplex" of Dutertre and de Moura (CAV 2006), with integer coefficients.
+
+A bound can be strict. As in that paper, a value is `value + shift * ε` for an `ε` that is greater
+than `0` and less than every positive number, and `x > 1` is `x ≥ 1 + ε`. In the end, `epsilon` is
+a number that is small enough.
 
 Nothing here is proven: what it finds is checked.
 -/
@@ -86,8 +91,15 @@ structure Simplex where
   /-- The rows that mention each variable that is not basic, without repetition. -/
   cols : Array (Array Nat) := #[]
   value : Array Rat := #[]
-  lo : Array (Option Int) := #[]
-  hi : Array (Option Int) := #[]
+  /-- How many times `ε` to add to each value. -/
+  shift : Array Rat := #[]
+  /-- Whether any bound was ever strict. If not, there are no shifts. -/
+  strict : Bool := false
+  epsilon : Rat := 1
+  /-- Whether the values of each variable need not be integers. -/
+  isReal : Array Bool := #[]
+  lo : Array (Option Limit) := #[]
+  hi : Array (Option Limit) := #[]
   /-- Every basic variable that is out of bounds is here, among others. -/
   suspects : Array Nat := #[]
   /-- The number of row updates so far. -/
@@ -96,14 +108,15 @@ deriving Inhabited
 
 namespace Simplex
 
-def addVar (s : Simplex) : Nat × Simplex :=
+def addVar (s : Simplex) (isReal : Bool := false) : Nat × Simplex :=
   (s.rowOf.size, { s with
     rowOf := s.rowOf.push none, cols := s.cols.push #[], value := s.value.push 0
+    shift := s.shift.push 0, isReal := s.isReal.push isReal
     lo := s.lo.push none, hi := s.hi.push none })
 
 /-- Add a variable that is a combination of others, in increasing order. -/
 def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run do
-  let (v, s) := s.addVar
+  let (v, s) := s.addVar (terms.any fun (u, _) => s.isReal[u]!)
   let mut s := s
   let r := s.rows.size
   let mut row : Row :=
@@ -115,31 +128,53 @@ def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run 
         row := (row.substitute row.coeffs[k]! s.rows[d]!).1
         s := { s with work := s.work + 1 }
   for u in row.vars do s := { s with cols := s.cols.modify u (·.push r) }
-  let value := terms.foldl (fun x (u, c) => x + (c : Rat) * s.value[u]!) 0
+  let sum (values : Array Rat) : Rat := terms.foldl (fun x (u, c) => x + (c : Rat) * values[u]!) 0
+  let (value, shift) := (sum s.value, if s.strict then sum s.shift else 0)
   return (v, { s with
-    rows := s.rows.push row, rowOf := s.rowOf.set! v (some r), value := s.value.set! v value })
+    rows := s.rows.push row, rowOf := s.rowOf.set! v (some r), value := s.value.set! v value
+    shift := s.shift.set! v shift })
+
+/-- The least shift for a variable at a lower bound. For an upper one, it is the opposite. -/
+@[inline] def shiftOf (l : Limit) : Rat := if l.strict then 1 else 0
 
 @[inline] def belowLo (s : Simplex) (v : Nat) : Bool := match s.lo[v]! with
-  | some l => s.value[v]! < (l : Rat)
+  | some l =>
+    let x := s.value[v]!
+    x < l.value || (s.strict && x == l.value && s.shift[v]! < shiftOf l)
   | none => false
 
 @[inline] def aboveHi (s : Simplex) (v : Nat) : Bool := match s.hi[v]! with
-  | some h => (h : Rat) < s.value[v]!
+  | some h =>
+    let x := s.value[v]!
+    h.value < x || (s.strict && x == h.value && -shiftOf h < s.shift[v]!)
   | none => false
 
 @[inline] def outOfBounds (s : Simplex) (v : Nat) : Bool := s.belowLo v || s.aboveHi v
 
-/-- Change the value of a variable that is not basic, and of those that depend on it. -/
-def setValue (s : Simplex) (v : Nat) (x : Rat) : Simplex := Id.run do
-  let delta := x - s.value[v]!
-  if delta == 0 then return s
-  let mut s := { s with value := s.value.set! v x }
+/-- Whether a variable is less than its upper bound, or greater than its lower one if not `up`. -/
+@[inline] def canMove (s : Simplex) (v : Nat) (up : Bool) : Bool :=
+  match if up then s.hi[v]! else s.lo[v]! with
+  | some b =>
+    let x := s.value[v]!
+    if up then x < b.value || (s.strict && x == b.value && s.shift[v]! < -shiftOf b)
+    else b.value < x || (s.strict && x == b.value && shiftOf b < s.shift[v]!)
+  | none => true
+
+/-- Move a variable that is not basic to a bound, and those that depend on it with it. -/
+def moveTo (s : Simplex) (v : Nat) (b : Limit) (lower : Bool) : Simplex := Id.run do
+  let e := if lower then shiftOf b else -shiftOf b
+  let delta := b.value - s.value[v]!
+  let deltaShift := if s.strict then e - s.shift[v]! else 0
+  if delta == 0 && deltaShift == 0 then return s
+  let mut s := { s with value := s.value.set! v b.value }
+  if deltaShift != 0 then s := { s with shift := s.shift.set! v e }
   for r in s.cols[v]! do
     let row := s.rows[r]!
     if let some k := row.find v then
-      s := { s with
-        work := s.work + 1
-        value := s.value.modify row.basic (· + (row.coeffs[k]! : Rat) / row.den * delta) }
+      let c := (row.coeffs[k]! : Rat) / row.den
+      s := { s with work := s.work + 1 }
+      if delta != 0 then s := { s with value := s.value.modify row.basic (· + c * delta) }
+      if deltaShift != 0 then s := { s with shift := s.shift.modify row.basic (· + c * deltaShift) }
       if s.outOfBounds row.basic then s := { s with suspects := s.suspects.push row.basic }
   return s
 
@@ -209,27 +244,45 @@ partial def solve (s : Simplex) (fuel : Nat) (count : Nat := 0) : Outcome × Sim
   for k in [0:row.vars.size] do
     let u := row.vars[k]!
     let up := (0 < row.coeffs[k]!) == lower
-    let free : Bool := match if up then s.hi[u]! else s.lo[u]! with
-      | some b => if up then decide (s.value[u]! < b) else decide (b < s.value[u]!)
-      | none => true
-    if free then
+    if s.canMove u up then
       let size := if count < 200 then s.cols[u]!.size else 0
       if entering.all fun (_, n) => size < n then entering := some (u, size)
   let some (x, _) := entering | return (.infeasible r lower, s)
   let some target := (if lower then s.lo[v]! else s.hi[v]!) | return (.limit, s)
-  let s := (s.pivot r x).setValue v target
+  let s := (s.pivot r x).moveTo v target lower
   solve s fuel (count + 1)
 
 /-- Replace a bound, and move the variable to within it if it is not basic. If its bounds then
 contradict each other, it stays, so that it is within the older one when this one is removed. -/
-def setBound (s : Simplex) (v : Nat) (lower : Bool) (b : Int) : Simplex :=
+def setBound (s : Simplex) (v : Nat) (lower : Bool) (b : Limit) : Simplex :=
+  let s := if b.strict && !s.strict then { s with strict := true } else s
   let s := if lower then { s with lo := s.lo.set! v (some b) }
     else { s with hi := s.hi.set! v (some b) }
   if !s.outOfBounds v then s
   else if s.rowOf[v]!.isSome then { s with suspects := s.suspects.push v }
-  else match s.lo[v]!, s.hi[v]! with
-    | some l, some h => if h < l then s else s.setValue v b
-    | _, _ => s.setValue v b
+  else if Span.isEmpty ⟨s.lo[v]!, s.hi[v]!⟩ then s
+  else s.moveTo v b lower
+
+/-- Choose `epsilon` such that all bounds hold with it. It is less than it could be, so that few
+variables are at a bound that they need not be at. -/
+def settle (s : Simplex) : Simplex := Id.run do
+  if !s.strict then return s
+  let mut most : Rat := 1
+  for v in [0:s.value.size] do
+    let (x, e) := (s.value[v]!, s.shift[v]!)
+    if let some l := s.lo[v]! then
+      if l.value < x && e < 0 then most := min most ((l.value - x) / e)
+    if let some h := s.hi[v]! then
+      if x < h.value && 0 < e then most := min most ((h.value - x) / e)
+  return { s with epsilon := most / 2 }
+
+/-- The value of a variable, with `epsilon` for `ε`. -/
+@[inline] def valueAt (s : Simplex) (v : Nat) : Rat :=
+  let x := s.value[v]!
+  if s.strict then
+    let e := s.shift[v]!
+    if e == 0 then x else x + e * s.epsilon
+  else x
 
 end Simplex
 

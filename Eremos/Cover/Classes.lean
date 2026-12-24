@@ -42,7 +42,7 @@ def Equations.extend (q : Equations) (g : Graph) : Equations × Array Nat :=
     ({
       enabled := true, member := g.member
       users := g.uses.functions, equations := g.uses.equations, branches := g.uses.branches
-      numbers := q.numbers ++ new.filter (g.sorts[·]! matches some .int | some (.word _))
+      numbers := q.numbers ++ new.filter (g.sorts[·]! matches some .int | some .real | some (.word _))
       joined := g.joined.size }, new)
 
 /-- How to undo a change. -/
@@ -336,7 +336,7 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
         c := { c with
           known := c.known.set! r (some t), trail := c.trail.push («at», .known r)
           found := c.terms[r]!.foldl (fun f u => if u == t then f else f.push (.same u t, u)) c.found }
-      if d.point?.isSome && !q.users[t]!.isEmpty then
+      if !(d matches .oneOf ..) && !q.users[t]!.isEmpty then
         match c.values[(s, n)]? with
         | some u => new := (t, u, .value t u) :: new
         | none => c := { c with

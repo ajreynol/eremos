@@ -54,6 +54,8 @@ class Generator:
             self.sorts += [word(w) for w in widths]
             if self.rng.random() < 0.7:
                 self.sorts.remove("Int")
+        if self.rng.random() < 0.4:
+            self.sorts.insert(1, "Real")
         # Declared sorts come first. Each has a constant that nothing shadows.
         self.declared = []
         if self.rng.random() < 0.3:
@@ -208,7 +210,14 @@ class Generator:
             return f"element{self.declared.index(sort)}"
         if sort in self.datatypes:
             return f"some{list(self.datatypes).index(sort)}"
+        if sort == "Real":
+            return self.real_literal()
         return self.word_literal(width_of(sort)) if width_of(sort) else self.literal()
+
+    def real_literal(self):
+        n, d = self.rng.randint(0, 6), self.rng.choice([1, 1, 2, 3, 4])
+        text = self.rng.choice([f"{n / 4}", f"{n}.0", f"(/ {n} {d})", f"(/ {n}.0 {d}.0)"])
+        return f"(- {text})" if self.rng.random() < 0.3 else text
 
     def let(self, sort, depth, scope):
         bindings, inner = [], {s: list(names) for s, names in scope.items()}
@@ -270,7 +279,7 @@ class Generator:
             name, sort = rng.choice(variables)
             same = [n for n, s in variables if s == sort and n != name]
             other = rng.choice(same) if same and rng.random() < 0.8 else self.leaf(sort, {})
-            if sort == "Int" and rng.random() < 0.4:
+            if sort in ("Int", "Real") and rng.random() < 0.5:
                 return f"({rng.choice(['<', '<='])} {name} {other})"
             return f"(= {name} {other})"
 
@@ -303,6 +312,20 @@ class Generator:
             return self.leaf(sort, scope)
         if width_of(sort):
             return self.word_term(width_of(sort), depth, scope)
+        if sort == "Real":
+            return self.real_term(depth, scope)
+        if sort == "Bool" and "Real" in self.sorts and rng.random() < 0.5:
+            compare = rng.choice(["<", "<=", ">", ">="])
+            return rng.choice([
+                lambda: f"(= {terms('Real', 2, 2)})",
+                lambda: f"(distinct {terms('Real', 2, 3)})",
+                lambda: f"({compare} {terms('Real', 2, 3)})",
+                lambda: f"({compare} {terms('Real', 2, 2)})",
+                lambda: f"({compare} {terms('Real', 1, 1)} {terms('Int', 1, 1)})",
+                lambda: f"(is_int {terms('Real', 1, 1)})",
+            ])()
+        if sort == "Int" and "Real" in self.sorts and rng.random() < 0.15:
+            return f"(to_int {terms('Real', 1, 1)})"
         if sort == "Bool" and self.sorts[-1] != "Int" and rng.random() < 0.6:
             s = rng.choice(self.words())
             compare = ["bvult", "bvule", "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge"]
@@ -353,6 +376,27 @@ class Generator:
             lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 2, 2)})",
             lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 1, 1)} 0)",
             lambda: f"(abs {terms('Int', 1, 1)})",
+        ])()
+
+    def real_term(self, depth, scope):
+        rng = self.rng
+
+        def terms(s, least, most):
+            return " ".join(self.term(s, depth - 1, scope) for _ in range(rng.randint(least, most)))
+
+        return rng.choice([
+            lambda: f"(+ {terms('Real', 2, 3)})",
+            lambda: f"(+ {terms('Real', 2, 3)})",
+            lambda: f"(- {terms('Real', 2, 3)})",
+            lambda: f"(- {terms('Real', 1, 1)})",
+            lambda: f"(* {self.real_literal()} {terms('Real', 1, 1)})",
+            lambda: f"(* {terms('Real', 1, 1)} {self.real_literal()})",
+            lambda: f"(/ {terms('Real', 1, 1)} {self.real_literal()})",
+            lambda: f"(/ {terms('Real', 1, 1)} {rng.randint(1, 4)})",
+            lambda: f"({rng.choice(['*', '/'])} {terms('Real', 2, 2)})",
+            lambda: f"(/ {terms('Real', 1, 1)} 0.0)",
+            lambda: f"(to_real {terms('Int', 1, 1)})",
+            lambda: f"(+ {terms('Real', 1, 1)} {terms('Int', 1, 1)})",
         ])()
 
     def word_term(self, width, depth, scope):

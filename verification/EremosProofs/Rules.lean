@@ -298,6 +298,141 @@ theorem implied_of_num {op : Op} {args : List Nat} (hop : impliedByOp get i ⟨o
     have hz' : z.1 ∈ i :: args := by simpa using impliedWord_term z hz
     exact Dom.mem_of_allows (hf z.1 hz') (h2 z hz)
 
+/-! ### Real numbers -/
+
+theorem impliedReal_sound {op : Op} {args : List Nat} (h : op.Spec (args.map v) (v i)) :
+    ∀ z ∈ impliedReal get i op args, v z.1 ∈ z.2 := by
+  have span {j : Nat} {x : ℝ} (hj : v j = .Real x) : x ∈ (get j).span :=
+    Dom.mem_span (hj ▸ hv j)
+  have num {j : Nat} {n : Int} (hj : v j = .Numeral n) : n ∈ (get j).itv :=
+    Dom.mem_itv (num?_numeral n) (hj ▸ hv j)
+  unfold impliedReal
+  split
+  · next q =>
+    generalize hi : v i = w at h
+    cases h
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hi]
+    exact Dom.mem_real_of (Span.mem_point q)
+  · next a b =>
+    obtain ⟨x, y, hargs, hi⟩ := spec_realAdd h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, hargs]
+    have hr := span hi; have hx := span hargs.1; have hy := span hargs.2
+    refine ⟨Dom.mem_real_of (Span.mem_add hx hy), Dom.mem_real_of ?_, Dom.mem_real_of ?_⟩
+    · convert Span.mem_add hr (Span.mem_scale (k := -1) hy) using 1; push_cast; ring
+    · convert Span.mem_add hr (Span.mem_scale (k := -1) hx) using 1; push_cast; ring
+  · next a b =>
+    obtain ⟨x, y, hargs, hi⟩ := spec_realMul h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    have hr := span hi; have hx := span hargs.1; have hy := span hargs.2
+    have unscale {k z : ℝ} {q : Rat} (hk : k = q) (hq : q ≠ 0) (h : x * y = k * z) :
+        z ∈ (get i).span.scale q⁻¹ := by
+      have hq : (q : ℝ) ≠ 0 := by exact_mod_cast hq
+      convert Span.mem_scale (k := q⁻¹) hr using 1
+      rw [h, hk]; push_cast; field_simp
+    simp only [List.forall_mem_append, forall_mem_given, List.mem_cons, List.not_mem_nil, or_false,
+      forall_eq, beq_iff_eq, hi]
+    refine ⟨⟨⟨Dom.mem_real_of (Span.mem_mul hx hy), ?_⟩, ?_⟩, ?_⟩
+    · rintro rfl
+      obtain rfl : x = y := by simpa [hargs.1] using hargs.2
+      exact Dom.mem_real_of (Span.mem_lower ⟨by simpa using mul_self_nonneg x, by simp⟩)
+    · split
+      · next k hk =>
+        simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq,
+          bne_iff_ne, hargs.2]
+        exact fun h0 => Dom.mem_real_of (unscale (Span.eq_of_point? hx hk) h0 rfl)
+      · simp
+    · split
+      · next k hk =>
+        simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq,
+          bne_iff_ne, hargs.1]
+        exact fun h0 => Dom.mem_real_of (unscale (Span.eq_of_point? hy hk) h0 (mul_comm x y))
+      · simp
+  · next a b =>
+    obtain ⟨x, y, c, hargs, hi, hc⟩ := spec_realLe h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    have hr := Dom.mem_itv (by rw [hi]; rfl) (hv i)
+    have hx := span hargs.1; have hy := span hargs.2
+    simp only [List.forall_mem_append, forall_mem_given, List.mem_cons, List.not_mem_nil, or_false,
+      forall_eq_or_imp, forall_eq, hi, hargs, Dom.mem_bool]
+    refine ⟨⟨⟨fun h => ?_, fun h => ?_⟩, fun h => ?_⟩, fun h => ?_⟩
+    · have hxy : x ≤ y := hc.1 (by have := one_le_of_isTrue hr h; cases c <;> simp_all)
+      refine ⟨Dom.mem_real_of ⟨by simp, fun u hu => ?_⟩, Dom.mem_real_of ⟨fun l hl => ?_, by simp⟩⟩
+      · exact ⟨hxy.trans (hy.2 u hu).1, fun hs => hxy.trans_lt ((hy.2 u hu).2 hs)⟩
+      · exact ⟨(hx.1 l hl).1.trans hxy, fun hs => ((hx.1 l hl).2 hs).trans_le hxy⟩
+    · have hxy : y < x := not_le.1 fun h' => by
+        have := le_zero_of_isFalse hr h
+        rw [hc.2 h'] at this; simp at this
+      refine ⟨Dom.mem_real_of ⟨fun l hl => ?_, by simp⟩, Dom.mem_real_of ⟨by simp, fun u hu => ?_⟩⟩
+      · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hl
+        have := (hy.1 m hm).1.trans_lt hxy
+        exact ⟨this.le, fun _ => this⟩
+      · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hu
+        have := hxy.trans_le (hx.2 m hm).1
+        exact ⟨this.le, fun _ => this⟩
+    · exact hc.2 (Span.le_of_atMost h hx hy)
+    · have := not_le.2 (Span.lt_of_lessThan h hy hx)
+      simpa [this] using hc
+  · next a b =>
+    obtain ⟨x, y, z, hargs, hi, hz⟩ := spec_realDiv h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    split
+    · next k hk =>
+      simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+        forall_eq, bne_iff_ne, hi, hargs.1]
+      intro h0
+      have h0 : (k : ℝ) ≠ 0 := by exact_mod_cast h0
+      have hy := Span.eq_of_point? (span hargs.2) hk
+      have hz := hz (hy ▸ h0)
+      rw [hy] at hz
+      refine ⟨Dom.mem_real_of ?_, Dom.mem_real_of ?_⟩
+      · convert Span.mem_scale (k := k⁻¹) (span hargs.1) using 1
+        rw [hz]; push_cast; field_simp
+      · convert Span.mem_scale (k := k) (span hi) using 1
+        rw [hz]; field_simp
+    · simp
+  · next a =>
+    obtain ⟨n, hargs, hi⟩ := spec_toReal h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, hargs]
+    exact ⟨Dom.mem_real_of (Span.mem_ofItv (num hargs)),
+      Dom.mem_num_of (num?_numeral n) (Span.mem_integers (span hi))⟩
+  · next a =>
+    obtain ⟨x, hargs, hi⟩ := spec_floor h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hi, hargs]
+    refine ⟨Dom.mem_num_of (num?_numeral _) (Span.mem_floors (span hargs)),
+      Dom.mem_real_of ⟨fun l hl => ?_, fun u hu => ?_⟩⟩
+    · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hl
+      have : m ≤ ⌊x⌋ := (num hi).1 m hm
+      exact ⟨by simpa using Int.le_floor.1 this, by simp⟩
+    · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hu
+      have : ⌊x⌋ ≤ m := (num hi).2 m hm
+      have : x < (m + 1 : Int) := Int.floor_lt.1 (by omega)
+      have : x < ((m + 1 : Rat) : ℝ) := by simpa using this
+      exact ⟨this.le, fun _ => this⟩
+  · simp
+
+omit hv in
+theorem impliedRealEq_sound {r : Itv} {a b : Nat} {S T : Span} (hne : r.isFalse = true → v a ≠ v b)
+    (ha : v a ∈ Dom.real S) (hb : v b ∈ Dom.real T) :
+    ∀ z ∈ impliedRealEq r a b S T, v z.1 ∈ z.2 := by
+  obtain ⟨x, hx, hS⟩ := ha
+  obtain ⟨y, hy, hT⟩ := hb
+  rw [hx, hy] at hne
+  simp only [impliedRealEq, List.forall_mem_append]
+  constructor <;> split
+  · next q hq =>
+    simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq, hy]
+    refine fun h => Dom.mem_real_of (Span.mem_without hT fun hq' => hne h ?_)
+    rw [Span.eq_of_point? hS hq, hq']
+  · simp
+  · next q hq =>
+    simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq, hx]
+    refine fun h => Dom.mem_real_of (Span.mem_without hS fun hq' => hne h ?_)
+    rw [Span.eq_of_point? hT hq, hq']
+  · simp
+
 theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
     (ht : __smtx_typeof_value (v a) = __smtx_typeof_value (v b)) (h : c = true ↔ v a = v b) :
     ∀ z ∈ impliedByOp get i ⟨.eq, [a, b]⟩, v z.1 ∈ z.2 := by
@@ -310,16 +445,14 @@ theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
     have := le_zero_of_isFalse hr h'
     cases c <;> simp_all
   simp only [impliedByOp, List.forall_mem_append, forall_mem_given, List.mem_cons,
-    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hc, Dom.mem_bool, Bool.and_eq_true,
-    beq_iff_eq]
-  refine ⟨⟨⟨⟨fun h' => ?_, fun h' => ?_⟩, fun h' => ?_⟩, ?_⟩, ?_⟩
+    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, hc, Dom.mem_bool]
+  refine ⟨⟨⟨⟨⟨fun h' => ?_, fun h' => ?_⟩, fun h' => ?_⟩, ?_⟩, ?_⟩, ?_⟩
   · have := eq_of_true h'
     exact ⟨this ▸ hb, this ▸ ha⟩
   · by_contra hne
     have hab := h.1 (by simpa using hne)
     exact Dom.not_mem_of_isEmpty h' (Dom.mem_meet ha (hab ▸ hb))
-  · obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 h'.1
-    exact h.2 (eq_of_num? (Dom.num?_of_point? ha hn) (Dom.num?_of_point? hb (h'.2 ▸ hn)) ht)
+  · exact h.2 (Dom.eq_of_samePoint h' ha hb ht)
   · split
     · next k hk =>
       simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
@@ -331,6 +464,9 @@ theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
       simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
       exact fun h' => Dom.mem_without ha fun hn =>
         ne_of_false h' (eq_of_num? hn (Dom.num?_of_point? hb hk) ht)
+    · simp
+  · split
+    · next S T hS hT => exact impliedRealEq_sound ne_of_false (hS ▸ ha) (hT ▸ hb)
     · simp
 
 theorem ite_sound {c a b : Nat} {t : Bool} (hc : v c = .Boolean t)
@@ -393,12 +529,15 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
     ∀ z ∈ impliedByOp get i n, v z.1 ∈ z.2 := by
   obtain ⟨op, args⟩ := n
   simp only at h
+  have hspec := h
   generalize hargs : args.map v = us at h
   generalize hi : v i = w at h
   have hmod (n w : Nat) : n % 2 ^ w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
   cases h with
-  | const | apply | var | «forall» | witness | real | realAdd | realMul | realLe | realDiv | toReal
-  | floor => simp [impliedByOp, impliedNum, impliedWord]
+  | const | apply | var | «forall» | witness => simp [impliedByOp, impliedReal, impliedNum, impliedWord]
+  | real | realAdd | realMul | realLe | realDiv | toReal | floor =>
+    simpa only [impliedByOp, impliedNum, impliedWord, List.map_nil, List.append_nil]
+      using impliedReal_sound hv hspec
   | bool =>
     obtain rfl := List.map_eq_nil_iff.1 hargs
     refine implied_of_num hv rfl (by simp [hi]) fun _ f hf _ => ⟨?_, by simp [impliedWord]⟩
@@ -460,7 +599,7 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
     simp only [impliedByOp, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
     rw [hi, Dom.mem_oneOf]
     exact ⟨c, d.built?_built c _, by simp⟩
-  | select | distinct => simp [impliedByOp, impliedNum, impliedWord]
+  | select | distinct => simp [impliedByOp, impliedReal, impliedNum, impliedWord]
   | @test d c u b hu hb =>
     obtain ⟨a, rfl, ha⟩ := map_eq_one hargs
     exact test_sound hv ha hi hu hb

@@ -157,6 +157,7 @@ structure Graph where
   nodes : Array Node := #[]
   sorts : Array (Option Srt) := #[]
   linears : Array Linear := #[]
+  quotients : Array Quotient := #[]
   sums : Array Linear := #[]
   polynomials : Array Polynomial := #[]
   free : Array (List (Nat × Srt)) := #[]
@@ -299,6 +300,8 @@ def push (g : Graph) (n : Node) : Graph :=
   let linear := n.linear (fun a => g.linears.getD a (.term a)) i
   let sum := n.sum (fun a => if a == i then linear else g.linears.getD a (.term a))
     (fun a => g.sums.getD a (.term a)) i
+  let quotient := n.quotient g.sorts (fun a => g.linears.getD a (.term a))
+    (fun a => g.quotients.getD a (.term a)) i
   let polynomial := n.polynomial (fun a => g.polynomials.getD a (.term a)) i
   let srt := Problem.lift n.op.sort (n.args.map fun a => g.sorts.getD a none)
   let free := n.op.free (n.args.map fun a => g.free.getD a [])
@@ -312,13 +315,13 @@ def push (g : Graph) (n : Node) : Graph :=
   let ground := if free.isEmpty then g.ground.push i else g.ground
   let g := { g with
     nodes := g.nodes.push n, sorts := g.sorts.push srt, linears := g.linears.push linear
-    sums := g.sums.push sum, polynomials := g.polynomials.push polynomial
+    quotients := g.quotients.push quotient, sums := g.sums.push sum, polynomials := g.polynomials.push polynomial
     free := g.free.push free, ground, greatest, head := g.head.push head
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
   let g := g.evaluateLast n
   let numeric := head == i && n.op matches .apply .. && n.args.any fun a =>
-    g.sorts[a]! matches some .int | some (.word _) | some (.datatype _)
+    g.sorts[a]! matches some .int | some .real | some (.word _) | some (.datatype _)
   let g := if numeric then { g with numeric := g.numeric.push i } else g
   let product := n.op matches .mul && linear == .term i
   let g := g.enroll i n product
@@ -447,6 +450,7 @@ def unfold (d : Datatype) (c x : Nat) : GraphM Unit := do
 def addComparisons (a b : Nat) : GraphM Unit := do
   match (← get).sorts[a]! with
   | some .int => let _ ← add ⟨.le, [a, b]⟩; let _ ← add ⟨.le, [b, a]⟩
+  | some .real => let _ ← add ⟨.realLe, [a, b]⟩; let _ ← add ⟨.realLe, [b, a]⟩
   | some (.word w) =>
     let _ ← add ⟨.wordLt, [a, b]⟩
     let _ ← add ⟨.wordLt, [b, a]⟩
@@ -779,8 +783,8 @@ def root (i n : Nat) : GraphM Unit := modify fun g => { g with roots := g.roots.
 /-- The axioms about the nodes from `start` on. `p` has the nodes of the graph. -/
 def axioms (g : Graph) (p : Problem) (start : Nat) : Array (Cover × Axiom) :=
   let t : Tables := {
-    sorts := g.sorts, linears := g.linears, sums := g.sums, polynomials := g.polynomials
-    free := g.free }
+    sorts := g.sorts, linears := g.linears, quotients := g.quotients, sums := g.sums
+    polynomials := g.polynomials, free := g.free }
   let known := g.model.map fun model => { model, values := g.values }
   g.pending.flatMap (fun a => ((a.covers p t g.index known).map ((·, a))).toArray) ++
   (Array.range' start (g.nodes.size - start)).flatMap fun i =>

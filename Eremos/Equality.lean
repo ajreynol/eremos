@@ -77,7 +77,7 @@ def Link.pair (p : Problem) (sorts : Array (Option Srt)) (get : Nat → Dom) (c 
       if (get t).itv.isTrue then some (i, a) else if (get t).itv.isFalse then some (i, b) else none
     | _ => none
   | .value a b =>
-    if (get a).point?.isSome ∧ (get a).point? = (get b).point? ∧ (sorts.getD a none).isSome ∧
+    if (get a).samePoint (get b) ∧ (sorts.getD a none).isSome ∧
       sorts.getD a none = sorts.getD b none then some (a, b) else none
   | .congruence a b => match p.nodes[a]?, p.nodes[b]? with
     | some m, some n =>

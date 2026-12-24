@@ -157,6 +157,8 @@ structure Sketch where
   phase : Nat → Bool
   /-- The number for a term that has not a single one. -/
   number : Nat → Dom → Int
+  /-- The same for a real number. -/
+  real : Nat → Dom → Rat
   /-- Whether the value of a term matters. -/
   matters : Nat → Bool := fun _ => true
 
@@ -234,7 +236,7 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
   | none => return none
   | some .bool => return some (.bool ((d.point?.map (· != 0)).getD (cell.phase t)))
   | some .int => return some (.int ((d.point?).getD (cell.number t d)))
-  | some .real => return some (.real 0)
+  | some .real => return some (.real (cell.real t d))
   | some (.word w) => return some (.word w (.ofInt w ((d.point?).getD (cell.number t d))))
   | some (.declared s) =>
     let r := cell.root[t]!

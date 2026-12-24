@@ -74,7 +74,8 @@ matters. If terms of the sort need values when the search ends in a cell, add th
 to [`Rules.lean`](../Eremos/Rules.lean) and its case to [`implied_sound`](../verification/EremosProofs/Rules.lean). A sort that
 intervals do not describe also needs a constructor of [`Dom`](../Eremos/Dom.lean).
 If the operator relates numbers linearly, add it to `Node.linear` or `inequality` in
-[`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`.
+[`Linear.lean`](../Eremos/Linear.lean), or to `Node.sum` if it does so modulo `2 ^ w`. For real
+numbers, add it to `Node.quotient` in [`LinearReal.lean`](../Eremos/LinearReal.lean).
 An inequality that depends on bounds must name them in its `Source`, as `bound` and `corner` do,
 so that it also holds in every smaller cell.
 Congruence holds for every operator without a binder, by `Op.eval_congr` in

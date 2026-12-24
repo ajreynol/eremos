@@ -53,8 +53,7 @@ def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (marked : Arra
 /-- Whether two terms have to be equal. -/
 def same (v : View) (a b : Nat) : Bool :=
   v.root a == v.root b ||
-    (v.doms[a]!.point?.isSome && v.doms[a]!.point? == v.doms[b]!.point? &&
-      v.graph.sorts[a]! == v.graph.sorts[b]!)
+    (v.doms[a]!.samePoint v.doms[b]! && v.graph.sorts[a]! == v.graph.sorts[b]!)
 
 /-- The terms that are equal to one. -/
 def equals (v : View) (t : Nat) : Array Nat := v.classes.terms.getD (v.root t) #[t]

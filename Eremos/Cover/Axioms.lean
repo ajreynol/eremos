@@ -1,5 +1,5 @@
 import Eremos.Dom
-import Eremos.Linear
+import Eremos.LinearReal
 import Eremos.Polynomial
 import Eremos.Quantifier
 
@@ -36,14 +36,17 @@ namespace Eremos
 structure Tables where
   sorts : Array (Option Srt)
   linears : Array Linear
+  quotients : Array Quotient
   sums : Array Linear
   polynomials : Array Polynomial
   free : Array (List (Nat × Srt))
 deriving Inhabited
 
 def Problem.tables (p : Problem) : Tables :=
+  let sorts := p.sorts
   let linears := p.linears
-  { sorts := p.sorts, linears, sums := p.sums linears, polynomials := p.polynomials, free := p.free }
+  { sorts, linears, quotients := p.quotients sorts linears, sums := p.sums linears
+    polynomials := p.polynomials, free := p.free }
 
 /-- The problem with more nodes. -/
 def Problem.extend (p : Problem) (nodes : Array Node) : Problem :=
@@ -148,6 +151,13 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
       [[(i, .bool true), (j, .bool false), (k, .bool false)],
         [(j, .bool true), (i, .bool false)], [(k, .bool true), (i, .bool false)]]
     | _, _ => []) ++
+    (match find ⟨.realLe, [a, b]⟩, find ⟨.realLe, [b, a]⟩ with
+    | some j, some k =>
+      [[(i, .bool true), (j, .bool false), (k, .bool false)],
+        [(j, .bool true), (i, .bool false)], [(k, .bool true), (i, .bool false)]]
+    | _, _ => []) ++
+    (if t.sorts.getD a none = some .real ∧ (realDifference a b).terms = [] then
+      [[(i, .bool ((realDifference a b).const = 0))]] else []) ++
     (match find ⟨.wordLt, [a, b]⟩, find ⟨.wordLt, [b, a]⟩ with
     | some j, some k =>
       [[(i, .bool true), (j, .bool true), (k, .bool true)],
@@ -187,6 +197,8 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     | _ => [])
   | ⟨.le, [a, b]⟩ =>
     if (difference a b).terms = [] then [[(i, .bool (0 ≤ (difference a b).const))]] else []
+  | ⟨.realLe, [a, b]⟩ =>
+    if (realDifference a b).terms = [] then [[(i, .bool (0 ≤ (realDifference a b).const))]] else []
   | ⟨.wordLt, [a, b]⟩ =>
     if (difference a b).terms = [] then [[(i, .bool (0 < (difference a b).const))]] else []
   -- `(a | b) + (a & b) = a + b`, and `(a ^ b) + 2 * (a & b) = a + b`.
@@ -258,6 +270,9 @@ where
   /-- What the second number is more than the first. -/
   difference (a b : Nat) : Linear :=
     (t.linears.getD b (.term b)).sub (t.linears.getD a (.term a))
+  /-- A positive multiple of `b - a` for real numbers. -/
+  realDifference (a b : Nat) : Linear :=
+    ((t.quotients.getD b (.term b)).add ((t.quotients.getD a (.term a)).scale (-1))).sum
   /-- The node equals another one, if there is a node that says so. -/
   equation (other : Option Nat) : List Cover :=
     match other.bind fun j => find p index ⟨.eq, [i, j]⟩ with
@@ -533,7 +548,8 @@ def _root_.Eremos.Val.dom : Val → Option Dom
   | .bool b => some (.bool b)
   | .int n => some (.num (.point n))
   | .word _ x => some (.num (.point x.toNat))
-  | .real _ | .element _ _ => none
+  | .real q => some (.real (.point q))
+  | .element _ _ => none
   | .built d c _ => some (.oneOf d.size (2 ^ c))
 
 /-- Why a cover holds. -/

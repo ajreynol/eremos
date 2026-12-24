@@ -667,4 +667,26 @@ theorem spec {i : Nat} (hi : i < p.nodes.size) :
 
 end Problem
 
+/-! ## Operators on real numbers -/
+
+theorem spec_realAdd {us : List SmtValue} {w : SmtValue} (h : Op.Spec .realAdd us w) :
+    ∃ x y : ℝ, us = [.Real x, .Real y] ∧ w = .Real (x + y) := by cases h; exact ⟨_, _, rfl, rfl⟩
+
+theorem spec_realMul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .realMul us w) :
+    ∃ x y : ℝ, us = [.Real x, .Real y] ∧ w = .Real (x * y) := by cases h; exact ⟨_, _, rfl, rfl⟩
+
+theorem spec_realLe {us : List SmtValue} {w : SmtValue} (h : Op.Spec .realLe us w) :
+    ∃ (x y : ℝ) (b : Bool), us = [.Real x, .Real y] ∧ w = .Boolean b ∧ (b = true ↔ x ≤ y) := by
+  cases h with | realLe h => exact ⟨_, _, _, rfl, rfl, h⟩
+
+theorem spec_realDiv {us : List SmtValue} {w : SmtValue} (h : Op.Spec .realDiv us w) :
+    ∃ x y z : ℝ, us = [.Real x, .Real y] ∧ w = .Real z ∧ (y ≠ 0 → z = x / y) := by
+  cases h with | realDiv h => exact ⟨_, _, _, rfl, rfl, h⟩
+
+theorem spec_toReal {us : List SmtValue} {w : SmtValue} (h : Op.Spec .toReal us w) :
+    ∃ n : Int, us = [.Numeral n] ∧ w = .Real n := by cases h; exact ⟨_, rfl, rfl⟩
+
+theorem spec_floor {us : List SmtValue} {w : SmtValue} (h : Op.Spec .floor us w) :
+    ∃ x : ℝ, us = [.Real x] ∧ w = .Numeral ⌊x⌋ := by cases h; exact ⟨_, rfl, rfl⟩
+
 end Eremos

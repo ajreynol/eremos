@@ -249,11 +249,10 @@ theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b :
     simp only [Link.pair] at h
     split at h
     · next hxy =>
-      obtain ⟨h1, h2, h3, h4⟩ := hxy
+      obtain ⟨h1, h3, h4⟩ := hxy
       cases h
-      obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 h1
       obtain ⟨s, hs⟩ := Option.isSome_iff_exists.1 h3
-      refine eq_of_num? (Dom.num?_of_point? (hv _) hn) (Dom.num?_of_point? (hv _) (h2 ▸ hn)) ?_
+      refine Dom.eq_of_samePoint h1 (hv _) (hv _) ?_
       rw [p.typeof_den hM (i := a) hs, p.typeof_den hM (i := b) (h4 ▸ hs)]
     · simp at h
   | congruence x y =>

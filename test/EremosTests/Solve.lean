@@ -575,13 +575,16 @@ def split (d by_ : Dom) : Option Nat :=
 /-! ## Bounds of a variable in the simplex -/
 
 /-- A variable with `1 ≤ x`, and then with `x ≤ h` too. -/
-def bounded (h : Int) : Simplex := (({} : Simplex).addVar.2.setBound 0 true 1).setBound 0 false h
+def bounded (h : Limit) : Simplex :=
+  (({} : Simplex).addVar.2.setBound 0 true ⟨1, false⟩).setBound 0 false h
 
-#guard (bounded 5).value[0]! == 1
+#guard (bounded ⟨5, false⟩).value[0]! == 1
 -- The bounds contradict each other. The value still has to be right for the first one, because
 -- nothing looks at it again when the second one is removed.
-#guard !{ bounded 0 with hi := #[none] }.outOfBounds 0
-#guard ((bounded 5).setBound 0 true 3).value[0]! == 3
+#guard !{ bounded ⟨0, false⟩ with hi := #[none] }.outOfBounds 0
+#guard ((bounded ⟨5, false⟩).setBound 0 true ⟨3, false⟩).value[0]! == 3
+-- A real variable that has to be more than 3 is 3 and a small amount.
+#guard (((({} : Simplex).addVar true).2.setBound 0 true ⟨3, true⟩).settle.valueAt 0) > 3
 
 /-! ## Comparisons whose terms cancel out -/
 
