@@ -99,7 +99,7 @@ code that the compiler would replace.
 | [`Eremos/`](Eremos) | the solver, which depends only on Lean |
 | [`verification/`](verification) | the soundness proofs and their audit, a separate Lake project that uses Mathlib |
 | [`test/`](test) | tests that run while they compile |
-| [`scripts/`](scripts) | the Mathlib download, the CI checks and the comparison with another solver |
+| [`scripts/`](scripts) | [source and certificate reports](scripts/README.md), the Mathlib download, CI checks and comparison with another solver |
 
 | Document | What it is for |
 | --- | --- |
