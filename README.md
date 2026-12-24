@@ -45,14 +45,14 @@ sorts and datatypes without parameters, the Boolean operators, quantifiers with 
 constructors, selectors and testers, the operators on bit-vectors, integer arithmetic
 including multiplication, `div` and `mod`, linear arithmetic with real numbers, `select`,
 `store`, `let`, `define-fun`, and incremental commands such as `push` and
-`check-sat-assuming`. Products of real numbers are read, but little is known about them. Arrays
-have no values yet, so that an assertion about one can be refuted, and is `unknown` otherwise.
+`check-sat-assuming`. Products of real numbers are read, but little is known about them. There
+are no constant arrays, since Logos has no term for them.
 
 With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
 finitely many rows, and one value for everything else. `get-model` prints functions as such
 tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
 
-**Next:** models with arrays. **Strings, sequences and regular expressions are out of scope
+**Next:** runs over all of SMT-LIB in this scope. **Strings, sequences and regular expressions are out of scope
 to start.**
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on

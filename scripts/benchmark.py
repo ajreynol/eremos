@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Run solvers on a fixed sample of SMT-LIB files.
+"""Run solvers on SMT-LIB files.
 
-    scripts/benchmark.py DIR [--held-out] [--logic L]... [--count N] [--timeout S]
-                         [--jobs N] [--solver FILE]...
+    scripts/benchmark.py DIR [--logic L]... [--without L]... [--count N] [--held-out | --all]
+                         [--timeout S] [--memory MB] [--jobs N] [--solver FILE]... [--output FILE]
 
-DIR has one directory for each logic, as in a release of SMT-LIB. The sample depends
-only on the names of the files. A quarter of the files are held out: they are run with
-`--held-out`, to see whether a change that helps on the sample helps elsewhere. Look at
-the totals for them, and never at a single file.
+DIR has one directory for each logic, as in a release of SMT-LIB. Logics are patterns, such as
+`QF_*`. The sample depends only on the names of the files. A quarter of the files are held out:
+they are run with `--held-out`, to see whether a change that helps on the sample helps elsewhere.
+Look at the totals for them, and never at a single file. `--all` runs every file, and is for
+reports, not for finding out what to work on.
+
+With `--output`, each result is added to a file with one JSON object in each line. A run that is
+started again with the same file leaves out what is in it.
 
 Exits with 1 if an answer contradicts the status recorded in a file.
 """
@@ -15,12 +19,15 @@ Exits with 1 if an answer contradicts the status recorded in a file.
 import argparse
 import collections
 import concurrent.futures
+import fnmatch
 import hashlib
+import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EREMOS = ROOT / ".lake" / "build" / "bin" / "eremos"
@@ -28,13 +35,15 @@ EREMOS = ROOT / ".lake" / "build" / "bin" / "eremos"
 # An access out of bounds in Eremos ends the run, instead of a message that nobody sees.
 ENVIRONMENT = {**os.environ, "LEAN_ABORT_ON_PANIC": "1"}
 
+KINDS = ["sat", "unsat", "unknown", "timeout", "memory", "error"]
 
-def sample(directory, logic, count, held_out):
-    """The first files in the order of their hashes, of one of the two parts."""
+
+def sample(directory, logic, count, part):
+    """The first files in the order of their hashes, of one of the two parts or of both."""
     files = []
     for path in (directory / logic).rglob("*.smt2"):
         digest = hashlib.sha256(str(path.relative_to(directory)).encode()).digest()
-        if (digest[0] < 64) == held_out:
+        if part == "all" or (digest[0] < 64) == (part == "held out"):
             files.append((digest, path))
     return [path for _, path in sorted(files)[:count]]
 
@@ -44,49 +53,104 @@ def status(path):
     return match.group(1).decode() if match else None
 
 
-def answer(solver, path, timeout):
+def answer(solver, path, timeout, memory):
+    """The answer, and what the solver says about it if there is none."""
+    limit = ["prlimit", f"--as={memory * 2 ** 20}"] if memory else []
     try:
-        run = subprocess.run([solver, str(path)], capture_output=True, timeout=timeout,
+        run = subprocess.run([*limit, solver, str(path)], capture_output=True, timeout=timeout,
                              env=ENVIRONMENT)
     except subprocess.TimeoutExpired:
-        return "timeout"
+        return "timeout", ""
     words = run.stdout.decode(errors="replace").split()
-    return words[-1] if words and words[-1] in ("sat", "unsat", "unknown") else "error"
+    message = (run.stderr or run.stdout).decode(errors="replace").strip()
+    if re.search(r"out of memory|bad_alloc|memory exhausted", message):
+        return "memory", ""
+    if words and words[-1] in ("sat", "unsat"):
+        return words[-1], ""
+    kind = "unknown" if words and words[-1] == "unknown" else "error"
+    return kind, message[:300] or f"exit code {run.returncode}"
+
+
+def measure(task, args):
+    solver, logic, path = task
+    start = time.monotonic()
+    result, message = answer(solver, path, args.timeout, args.memory)
+    return {"solver": solver, "logic": logic, "file": str(path.relative_to(args.directory)),
+            "answer": result, "seconds": round(time.monotonic() - start, 2),
+            "status": status(path), "message": message}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("directory", type=pathlib.Path)
-    parser.add_argument("--held-out", action="store_true")
-    parser.add_argument("--logic", action="append")
-    parser.add_argument("--count", type=int, default=100)
-    parser.add_argument("--timeout", type=float, default=2.5)
+    parser.add_argument("--logic", action="append", help="logics to run, as patterns")
+    parser.add_argument("--without", action="append", default=[], help="logics to leave out")
+    parser.add_argument("--count", type=int, default=100,
+                        help="the most files of a logic (0 for no limit)")
+    part = parser.add_mutually_exclusive_group()
+    part.add_argument("--held-out", dest="part", action="store_const", const="held out")
+    part.add_argument("--all", dest="part", action="store_const", const="all")
+    parser.set_defaults(part="sample")
+    parser.add_argument("--timeout", type=float, default=2.5, help="seconds for a file")
+    parser.add_argument("--memory", type=int, default=4096,
+                        help="megabytes of address space for a solver (0 for no limit)")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--solver", action="append")
+    parser.add_argument("--output", type=pathlib.Path)
+    parser.add_argument("--reasons", type=int, default=0, metavar="N",
+                        help="list the N most frequent reasons for having no answer")
     args = parser.parse_args()
-    logics = args.logic or ["QF_LIA", "QF_NIA", "QF_IDL", "QF_BV"]
+    patterns = args.logic or ["QF_LIA", "QF_NIA", "QF_IDL", "QF_BV"]
     solvers = args.solver or [str(EREMOS)]
+    logics = [path.name for path in sorted(args.directory.iterdir()) if path.is_dir()
+              and any(fnmatch.fnmatchcase(path.name, p) for p in patterns)
+              and not any(fnmatch.fnmatchcase(path.name, p) for p in args.without)]
 
     tasks = [(solver, logic, path) for logic in logics
-             for path in sample(args.directory, logic, args.count, args.held_out)
+             for path in sample(args.directory, logic, args.count or None, args.part)
              for solver in solvers]
     if not tasks:
         sys.exit("no files found")
-    totals = collections.defaultdict(collections.Counter)
-    wrong = []
+    results = []
+    if args.output and args.output.exists():
+        wanted = {(solver, str(path.relative_to(args.directory))) for solver, _, path in tasks}
+        for line in args.output.read_text().splitlines():
+            result = json.loads(line)
+            if (result["solver"], result["file"]) in wanted:
+                results.append(result)
+        done = {(result["solver"], result["file"]) for result in results}
+        tasks = [(solver, logic, path) for solver, logic, path in tasks
+                 if (solver, str(path.relative_to(args.directory))) not in done]
+        print(f"{len(done)} results from before, {len(tasks)} to go", file=sys.stderr)
+
+    output = args.output.open("a") if args.output else None
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        results = pool.map(lambda task: answer(task[0], task[2], args.timeout), tasks)
-        for (solver, logic, path), result in zip(tasks, results):
-            totals[logic, solver][result] += 1
-            if {result, status(path)} == {"sat", "unsat"}:
-                wrong.append(f"{solver} answers {result}: {path}")
-    kinds = ["sat", "unsat", "unknown", "timeout", "error"]
-    print("".join(f"{word:>9}" for word in ["logic", "solved"] + kinds) + "  solver")
-    for (logic, solver), total in totals.items():
-        row = [logic, total["sat"] + total["unsat"]] + [total[kind] for kind in kinds]
-        print("".join(f"{cell:>9}" for cell in row) + f"  {solver}")
-    for line in wrong:
-        print(line)
+        for number, result in enumerate(pool.map(lambda task: measure(task, args), tasks), 1):
+            results.append(result)
+            if output:
+                output.write(json.dumps(result) + "\n")
+                output.flush()
+            if number % 500 == 0:
+                print(f"{number} of {len(tasks)}", file=sys.stderr)
+
+    totals = collections.defaultdict(collections.Counter)
+    for result in results:
+        for logic in (result["logic"], "total"):
+            totals[logic, result["solver"]][result["answer"]] += 1
+    width = max(len(logic) for logic, _ in totals) + 1
+    print(f"{'logic':<{width}}" + "".join(f"{word:>9}" for word in ["files", "solved"] + KINDS)
+          + "  solver")
+    for (logic, solver), total in sorted(totals.items(), key=lambda t: (t[0][0] == "total", t[0])):
+        row = [sum(total.values()), total["sat"] + total["unsat"]] + [total[kind] for kind in KINDS]
+        print(f"{logic:<{width}}" + "".join(f"{cell:>9}" for cell in row) + f"  {solver}")
+    if args.reasons:
+        reasons = collections.Counter((result["logic"], result["message"].split("\n")[-1])
+                                      for result in results if result["message"])
+        for (logic, message), number in reasons.most_common(args.reasons):
+            print(f"{number:>6}  {logic}: {message}")
+    wrong = [result for result in results if {result["answer"], result["status"]} == {"sat", "unsat"}]
+    for result in wrong:
+        print(f"{result['solver']} answers {result['answer']}: {result['file']}")
     sys.exit(1 if wrong else 0)
 
 

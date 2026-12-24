@@ -515,6 +515,29 @@ def array (assertions : String) : List String := Script.output (
   == ["unsat"]
 #guard array "(assert (forall ((k Int)) (=> (<= 0 k) (= (select a k) 0)))) (assert (<= 0 i j))
   (assert (= b (store a i 1))) (assert (< (select b j) 0))" == ["unsat"]
+-- Models.
+#guard array "(assert (= b (store a i x))) (assert (< (select a j) (select b j)))" == ["sat"]
+#guard array "(assert (distinct a b)) (assert (= (select a i) (select b i)))" == ["sat"]
+#guard array "(assert (distinct (f a) (f b))) (assert (= (select a 0) (select b 0)))" == ["sat"]
+#guard array "(assert (= (select c i) a)) (assert (= (select (select c j) 2) 5))
+  (assert (= (select a 2) 4))" == ["sat"]
+#guard array "(assert (forall ((k Int)) (= (select a k) 3)))" == ["sat"]
+#guard array "(assert (= b (store a 5 8))) (assert (= (select a 5) 9))
+  (assert (forall ((k Int)) (= (select b k) (ite (= k 5) 8 1))))" == ["sat"]
+#guard array "(assert (forall ((k Int) (l Int)) (>= (select (select c k) l) 2)))" == ["sat"]
+#guard array "(assert (not (forall ((d (Array Int Int)) (k Int)) (= (store d k 1) d))))" == ["sat"]
+#guard outputs "(declare-const a (Array Int Int)) (declare-const m (Array (_ BitVec 2) Bool))
+  (assert (= (select a (- 3)) 5)) (assert (= (select a 2) 1)) (assert (select m #b10)) (check-sat)
+  (get-model)"
+  ["sat", "(
+  (define-fun a () (Array Int Int) (store (store ((as const (Array Int Int)) 0) 2 1) (- 3) 5))
+  (define-fun m () (Array (_ BitVec 2) Bool) (store ((as const (Array (_ BitVec 2) Bool)) false) \
+#b10 true))
+)"]
+-- Arrays in fields, which have to be different.
+#guard outputs "(declare-datatype D ((mk (data (Array Int Int))) (nil))) (declare-const s D)
+  (declare-const t D) (assert (distinct s t nil)) (check-sat)" ["sat"]
+#guard outputs "(declare-const x Real) (assert (= (/ x 0.0) 6.0)) (check-sat)" ["sat"]
 -- A datatype with an array.
 #guard outputs "(declare-datatype R ((mk (data (Array Int Bool)) (size Int)))) (declare-const r R)
   (declare-const s R) (assert (= s (mk (store (data r) 3 true) (size r))))

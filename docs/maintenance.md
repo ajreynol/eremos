@@ -160,6 +160,16 @@ To measure a change, compare two builds on SMT-LIB files:
 scripts/benchmark.py DIR --solver OLD --solver NEW
 ```
 
+To run all of SMT-LIB that is in scope, or a sample of it, use patterns for the logics:
+
+```sh
+scripts/benchmark.py DIR --logic '*' --without '*BV*' --without '*FP*' --without 'QF_S*' \
+  --count 40 --timeout 5 --reasons 20 --output scratch/results.jsonl
+```
+
+Start the same command again to continue a run that was stopped. `--all --count 0` runs every
+file. An answer that contradicts the status in a file is listed at the end.
+
 For small differences, run both builds on each file in turn and compare CPU time. If one runs after
 the other, a busy or hot machine can differ by more than the change does.
 

@@ -50,6 +50,8 @@ def showVal : Val → String
     match fields with
     | [] => name
     | v :: vs => s!"({name} {showVal v}{showVals vs})"
+  | .array s e => s!"((as const {showSort names (.array s e.srt)}) {showVal e})"
+  | .updated i e r => s!"(store {showVal r} {showVal i} {showVal e})"
 
 /-- Each value after a space. -/
 def showVals : List Val → String

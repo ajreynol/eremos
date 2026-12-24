@@ -109,6 +109,8 @@ inductive Request where
   | written (w : Nat)
   /-- The element at the index `j` of what `w` writes, because of the node `r`. -/
   | kept (w j r : Nat)
+  /-- What the node `r` reads, in the array `t`, which is equal and has a value. -/
+  | known (t r : Nat)
   /-- Where the arrays in the equation `e` differ. -/
   | difference (e : Nat)
   /-- The product of two integers. -/
@@ -1018,7 +1020,7 @@ partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
     | .forall .., _, some v =>
       .inl ((ctx.graph.instances.getD i #[]).toList.filterMap fun m =>
         if m.witness != v then some m.result else none)
-    | .apply .., args, _ => .inl (args ++ ctx.graph.tests.getD i [])
+    | .apply .., args, _ | .read, args, _ => .inl (args ++ ctx.graph.tests.getD i [])
     | .witness .., _, _ => .inl []
     | _, args, _ => .inl args
   match next with
@@ -1053,7 +1055,8 @@ def nextSplit : SearchM (Option (Nat × Bool)) := do
     for i in [n:(← get).added.size] do
       let s ← get
       let w := s.added[i]!
-      if s.relevant[w.because]! && w.exception.all (· != s.doms[w.because]!.itv.isTrue) then
+      let asked := (← read).graph.shared.contains w.because
+      if (s.relevant[w.because]! || asked) && w.exception.all (· != s.doms[w.because]!.itv.isTrue) then
         if let some split ← justify w.node then
           settle (asserts.size, i)
           return some split
@@ -1126,6 +1129,7 @@ def sketch (ctx : Context) (s : Search) : Sketch where
     | _ => closest start d.itv
   real t d := d.span.closest ((numberIn ctx s t).getD 0)
   matters := if ctx.justify then (s.relevant[·]!) else fun _ => true
+  usual := ctx.justify
 
 /-- The most pivots for one cell. -/
 def maxPivots : Nat := 2000
@@ -1533,13 +1537,22 @@ def separate (ctx : Context) (s : Search) (words : Bool := false) : Option Nat :
         else none
       | _ => none
 
+/-- The pairs of terms that have to be different because of the node `i`. -/
+def differing (ctx : Context) (s : Search) (i : Nat) : List (Nat × Nat) :=
+  let d := s.doms[i]!.itv
+  if !matters ctx s i then []
+  else match ctx.graph.nodes[i]! with
+    | ⟨.eq, [a, b]⟩ => if d.isFalse then [(a, b)] else []
+    | ⟨.distinct, args⟩ =>
+      if d.isTrue then args.zipIdx.flatMap fun (a, k) => (args.drop (k + 1)).map (a, ·) else []
+    | _ => []
+
 /-- What terms of a datatype need, because they have to be different or have few values: a
 constructor to split on for one that can have several, or else to be what theirs builds. -/
 def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request := Id.run do
   let mut terms := ctx.enumerated.toList.filter (matters ctx s)
   for i in ctx.structural do
-    if !matters ctx s i || !s.doms[i]!.itv.isFalse then continue
-    if let [a, b] := ctx.graph.nodes[i]!.args then
+    for (a, b) in differing ctx s i do
       if !s.doms[a]!.disjoint s.doms[b]! then terms := a :: b :: terms
   let mut seen : Std.HashSet Nat := {}
   let mut found := []
@@ -1554,11 +1567,12 @@ def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Reques
   return (none, found.reverse)
 
 /-- What the cell needs to know of the elements of arrays: those that are written, those that are
-read before or after that, and one that shows that two arrays are different. -/
+read before or after that, those of a given model, and one that shows that two arrays are
+different. -/
 def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
   let g := ctx.graph
   let u := g.uses
-  if u.writes.isEmpty && u.arrays.isEmpty then return []
+  if u.writes.isEmpty && u.arrays.isEmpty && (g.model.isNone || u.reads.isEmpty) then return []
   let root (t : Nat) : Nat := s.classes.root[t]!
   let mut found := []
   for e in u.arrays do
@@ -1584,6 +1598,12 @@ def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
         let known := (g.kept.getD w []).any fun (k, o) =>
           root k == root j && (matters ctx s o || g.asked.contains (r, o))
         unless known do found := .kept w j r :: found
+      if g.model.isSome && (g.value b).isNone then
+        if let some t := s.classes.terms[root b]!.find? fun t => (g.value t).isSome then
+          let known := match g.index[(⟨.read, [t, j]⟩ : Node)]? with
+            | some n => matters ctx s n || g.asked.contains (r, n)
+            | none => false
+          unless known do found := .known t r :: found
   return found.reverse
 
 /-- A node that says that an element is as before, where that is not known, and neither is whether
@@ -1685,8 +1705,7 @@ def shared (ctx : Context) (s : Search) : Option (Nat × Nat) × List (Nat × Na
   let mut codes : Codes := {}
   let mut found := []
   for i in ctx.structural do
-    if !matters ctx s i || !s.doms[i]!.itv.isFalse then continue
-    if let [a, b] := g.nodes[i]!.args then
+    for (a, b) in differing ctx s i do
       let (x, codes') := (codeOf ctx s a).run codes
       let (y, codes') := (codeOf ctx s b).run codes'
       codes := codes'
@@ -1878,9 +1897,25 @@ def mismatchedWord (ctx : Context) (s : Search) : Option (Nat × Dom) := Id.run 
         (computed.getD (.word w (wordFrom w d (suggestion ctx.arithmetic s i).floor)))
   return none
 
+/-- Two arrays that have to be different for `a` and `b` to be: these terms, or parts of what they
+are built from. -/
+partial def arraysOf (ctx : Context) (s : Search) (a b : Nat) : Option (Nat × Nat) :=
+  let (r, r') := (s.classes.root.getD a a, s.classes.root.getD b b)
+  if r == r' then none
+  else if ctx.graph.sorts[a]! matches some (.array ..) then some (a, b)
+  else match s.classes.built.getD r none, s.classes.built.getD r' none with
+    | some i, some j =>
+      let (m, n) := (ctx.graph.nodes[i]!, ctx.graph.nodes[j]!)
+      if m.op == n.op then (m.args.zip n.args).findSome? fun (x, y) => arraysOf ctx s x y else none
+    | _, _ => none
+
 /-- What to do about the first term that does not get the value that it has in the cell: split on
 something, or ask for the equation between two arguments. -/
 def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ Request) :=
+  let compare (u v : Nat) : Option ((Nat × Dom) ⊕ Request) :=
+    match ctx.graph.equation u v with
+    | none => some (.inr (.equation u v))
+    | some e => if s.doms[e]!.point?.isNone then some (.inl (e, .bool true)) else none
   b.wrong.findSome? fun
     | .value i =>
       match ctx.graph.nodes[i]! with
@@ -1888,11 +1923,13 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
         | .oneOf n set =>
           if set != 2 ^ set.log2 && set.testBit c then some (.inl (x, .oneOf n (2 ^ c))) else none
         | _ => none
-      | _ => (splitFor ctx s (fun t => numberOf (b.values[t]!)) i).map .inl
-    | .equal u v =>
-      match ctx.graph.equation u v with
-      | none => some (.inr (.equation u v))
-      | some e => if s.doms[e]!.point?.isNone then some (.inl (e, .bool true)) else none
+      | _ =>
+        let arrays := (differing ctx s i).findSome? fun (x, y) =>
+          if b.values[x]! == b.values[y]! then arraysOf ctx s x y else none
+        match arrays with
+        | some (u, v) => compare u v
+        | none => (splitFor ctx s (fun t => numberOf (b.values[t]!)) i).map .inl
+    | .equal u v => compare u v
 
 /-- The most equations between bit-vectors to look at together. -/
 def maxLines : Nat := 500
@@ -2483,6 +2520,10 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := max g.generation[w]! g.generation[j]! })
       covers := covers ++ (← Graph.addKept w j r)
+    | .known t r =>
+      let g ← get
+      modify ({ · with current := max g.generation[t]! g.generation[r]! })
+      Graph.addKnown t r
     | .difference e =>
       let g ← get
       modify ({ · with current := g.generation[e]!, asked := g.asked.insert (e, e) })
@@ -2603,7 +2644,7 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
   let axioms := g.axioms { p with nodes := g.nodes } start
   let g := { g with pending := #[] }
   let comparisons := axioms.filterMap fun
-    | (_, .default ..) => none
+    | (_, .default ..) | (_, .elsewhere ..) => none
     | ([(i, _), (j, _), (k, _)], _) => some (i, j, k)
     | _ => none
   let added := new.filterMap fun
@@ -2705,7 +2746,7 @@ partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Mo
   for (_, q) in s.marks do
     if q < p.nodes.size && g.nodes[q]!.op matches .forall .. && s.doms[q]!.itv.isFalse then
       let vars := witnessesOf g q
-      let (terms, h') := (vars.mapM fun v => match b.values[v]! with
+      let (terms, h') := (vars.mapM fun v => match valueOrAny b b.supply g v with
         | some v => Graph.nodeOf v
         | none => pure none).run h
       h := h'

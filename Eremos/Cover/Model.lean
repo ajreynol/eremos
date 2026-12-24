@@ -9,6 +9,9 @@ When nothing more follows in a cell and nothing is left to split on, its terms g
 * **Each class of a declared sort** gets a value of its own.
 * **A class of a datatype** gets what its constructor builds, or else a value that no other
   class has.
+* **A class of arrays** gets the elements that are read from it. The search asks for those before
+  and after writing, so arrays that are written only have to agree on the element everywhere else.
+  That is the default of the sort.
 * **A function** gets a row in its table for each application. The terms are evaluated in
   order, so the rows always agree with the values of the arguments.
 
@@ -16,7 +19,7 @@ If the terms do not get the values that they have in the cell, `Build.wrong` say
 
 If there are quantifiers, then what the model says of all other values matters too. The declared
 sorts get no more values than their terms have, and the default of a table is the value that it
-has most often.
+has most often. So is the element of an array everywhere else.
 
 Nothing here is proven: the solver evaluates the problem again in the model, or checks a
 certificate.
@@ -35,19 +38,26 @@ structure Supply where
   /-- For the others, a constructor and a field that have infinitely many. -/
   wide : Std.HashMap Datatype (Nat × Nat) := {}
 
+/-- The sort of what is in an array, or in the arrays in it. -/
+def core : Srt → Srt
+  | .array _ t => core t
+  | t => t
+
 namespace Supply
 
 def firstOf (s : Supply) : Srt → Option Val
   | .datatype d => s.first[d]?
+  | .array i t => (s.firstOf t).map (.array i)
   | t => t.default
 
-/-- The number of values of a sort, or `none` if there are infinitely many. It is only right for
-datatypes that are known. -/
+/-- The number of values that `nth` has for a sort, or `none` if there are infinitely many. It is
+only right for datatypes that are known. -/
 def sizeOf (s : Supply) : Srt → Option Nat
   | .bool => some 2
   | .word w => some (2 ^ w)
-  | .int | .real | .declared _ | .array _ _ => none
+  | .int | .real | .declared _ => none
   | .datatype d => s.sizes[d]?
+  | .array _ t => s.sizeOf t
 
 /-- Different values of a sort for different numbers, as long as there are any. -/
 partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
@@ -57,7 +67,7 @@ partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
   | .real => some (.real n)
   | .word w => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .declared id => some (.element id n)
-  | .array _ _ => none
+  | .array i t => do (← s.firstOf (.array i t)).write (← s.nth i 0) (← s.nth t n)
   | .datatype d =>
     match s.wide[d]? with
     | some (c, k) => do
@@ -96,7 +106,7 @@ partial def add (s : Supply) (d : Datatype) : Supply := Id.run do
     order := order.push e
     for ts in fields do
       for t in ts do
-        if let .datatype e := t then todo := e :: todo
+        if let .datatype e := core t then todo := e :: todo
   let mut s := s
   -- Each round finds the values and the sizes that need one step more.
   for _ in [0:order.size + 1] do
@@ -109,9 +119,7 @@ partial def add (s : Supply) (d : Datatype) : Supply := Id.run do
             s := { s with first := s.first.insert e (.built e c vs) }
             break
       if !s.sizes.contains e then
-        let known := fields.all (·.all fun
-          | .datatype e => before.sizes.contains e
-          | t => (before.sizeOf t).isSome)
+        let known := fields.all (·.all fun t => (before.sizeOf t).isSome)
         if known then
           let size := fields.foldl (init := 0) fun n ts =>
             n + ts.foldl (fun k t => k * (before.sizeOf t).getD 1) 1
@@ -123,7 +131,7 @@ partial def add (s : Supply) (d : Datatype) : Supply := Id.run do
         if s.sizes.contains e || s.wide.contains e then continue
         let fields := found.getD e #[]
         for c in [0:fields.size] do
-          let place := fields[c]!.findIdx? fun
+          let place := fields[c]!.findIdx? fun t => match core t with
             | .datatype e => s.wide.contains e
             | t => (s.sizeOf t).isNone
           if let some k := place then
@@ -133,13 +141,19 @@ partial def add (s : Supply) (d : Datatype) : Supply := Id.run do
       if s.sizes.contains e || s.wide.contains e then continue
       let fields := found.getD e #[]
       for c in [0:fields.size] do
-        let place := fields[c]!.findIdx? fun
+        let place := fields[c]!.findIdx? fun t => match core t with
           | .datatype e => !s.sizes.contains e
           | _ => false
         if let some k := place then
           s := { s with wide := s.wide.insert e (c, k) }
           break
   return s
+
+/-- Take note of the datatype that the values of a sort are made of, if there is one. -/
+def addSort (s : Supply) (t : Srt) : Supply :=
+  match core t with
+  | .datatype d => s.add d
+  | _ => s
 
 end Supply
 
@@ -162,6 +176,8 @@ structure Sketch where
   real : Nat → Dom → Rat
   /-- Whether the value of a term matters. -/
   matters : Nat → Bool := fun _ => true
+  /-- Whether arrays have the element that they have most often at all other indices. -/
+  usual : Bool := false
 
 /-- A term that does not get the value that it has in the cell. -/
 inductive Wrong where
@@ -181,6 +197,12 @@ structure Build where
   /-- The number of the last value that was tried for each sort. -/
   count : Std.HashMap Srt Nat := {}
   tables : Std.HashMap Symbol Table := {}
+  /-- For the root of a class of arrays, one that it is related to by writing. -/
+  families : Std.HashMap Nat Nat := {}
+  /-- The nodes that read the arrays of a family. -/
+  reads : Std.HashMap Nat (Array Nat) := {}
+  /-- The element that the arrays of a family have everywhere else. -/
+  bases : Std.HashMap Nat Val := {}
   /-- The application that each row is from. -/
   rows : Std.HashMap (Symbol × List Val) Nat := {}
   values : Array (Option Val) := #[]
@@ -229,12 +251,63 @@ def fresh (d : Datatype) (allowed : Nat → Bool) (known : Nat → Nat → Optio
     if !more then break
   return any
 
+/-- The class that stands for all that are related to one by writing. -/
+partial def Build.family (b : Build) (r : Nat) : Nat :=
+  match b.families[r]? with
+  | some q => b.family q
+  | none => r
+
+/-- Find out which arrays are related, and what is read from them. -/
+def Build.relate (b : Build) (cell : Sketch) : Build := Id.run do
+  let g := cell.graph
+  if g.uses.reads.isEmpty && g.uses.writes.isEmpty then return b
+  let mut b := b
+  for w in g.uses.writes do
+    if let a :: _ := g.nodes[w]!.args then
+      if cell.matters w then
+        let (x, y) := (b.family cell.root[a]!, b.family cell.root[w]!)
+        if x != y then b := { b with families := b.families.insert (max x y) (min x y) }
+  for i in g.uses.reads do
+    if let a :: _ := g.nodes[i]!.args then
+      if cell.matters i then
+        let r := b.family cell.root[a]!
+        b := { b with reads := b.reads.insert r ((b.reads.getD r #[]).push i) }
+  for (r, v) in b.classes do
+    if let some d := v.base then b := { b with bases := b.bases.insert (b.family r) d }
+  return b
+
+/-- The value that comes most often. Of several, the last one. -/
+def commonest (values : List Val) : Option Val := Id.run do
+  let mut (best, most) := (none, 0)
+  let mut counts : Std.HashMap Val Nat := {}
+  for v in values do
+    let n := counts.getD v 0 + 1
+    counts := counts.insert v n
+    if n ≥ most then (best, most) := (some v, n)
+  return best
+
+mutual
+
+/-- The element that an array with the elements `t` has where nothing says what it is. -/
+partial def baseOf (r : Nat) (s t : Srt) : BuildM (Option Val) := do
+  let b ← get
+  let r := b.family r
+  if let some v := b.bases[r]? then return v
+  let usual ←
+    if (← read).usual && s matches .int | .real then
+      pure (commonest ((← (b.reads.getD r #[]).toList.mapM valueOf).filterMap id))
+    else pure none
+  modify fun b => { b with supply := b.supply.addSort t }
+  let base := usual <|> (← get).supply.firstOf t
+  if let some v := base then modify fun b => { b with bases := b.bases.insert r v }
+  return base
+
 /-- The value of a term, from what the cell says about its class. -/
 partial def valueOf (t : Nat) : BuildM (Option Val) := do
   let cell ← read
   let d := cell.doms.getD t .any
   match cell.graph.sorts[t]! with
-  | none | some (.array ..) => return none
+  | none => return none
   | some .bool => return some (.bool ((d.point?.map (· != 0)).getD (cell.phase t)))
   | some .int => return some (.int ((d.point?).getD (cell.number t d)))
   | some .real => return some (.real (cell.real t d))
@@ -247,6 +320,27 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
       let v := .element s n
       (some v, { b with
         classes := b.classes.insert r v, count := b.count.insert (.declared s) (n + 1) })
+  | some (.array s e) =>
+    let r := cell.root[t]!
+    if let some v := (← get).classes[r]? then return v
+    let mut array := (← baseOf r s e).map (.array s)
+    -- The index and the element of each term that reads the array, by the value of the index.
+    let mut rows : Std.HashMap Val (Nat × Nat) := {}
+    for u in cell.terms[r]! do
+      for i in cell.graph.uses.functions[u]! do
+        let ⟨.read, [a, j]⟩ := cell.graph.nodes[i]! | continue
+        if a != u || !cell.matters i then continue
+        let some x ← valueOf j | return none
+        match rows[x]? with
+        | some (k, i') =>
+          if cell.root[i]! != cell.root[i']! && (← valueOf i) != (← valueOf i') then
+            modify fun b => { b with wrong := .equal j k :: b.wrong }
+        | none =>
+          let some y ← valueOf i | return none
+          rows := rows.insert x (j, i)
+          array := array.bind (·.write x y)
+    if let some v := array then modify fun b => { b with classes := b.classes.insert r v }
+    return array
   | some (.datatype e) =>
     let r := cell.root[t]!
     if let some v := (← get).classes[r]? then return v
@@ -282,6 +376,8 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
         | none => b.used }
     return v
 
+end
+
 /-! ## Tables -/
 
 /-- The value of a function for some arguments: that of the row, or else that of the node `i`, for
@@ -303,6 +399,7 @@ def symbolOf (op : Op) (args : List Val) : Option Symbol :=
   | .apply f ps s, _ => some ⟨f, ps, s⟩
   | .quotient, [_, .int 0] => some .quotient
   | .remainder, [_, .int 0] => some .remainder
+  | .realDiv, [_, .real 0] => some .ratio
   | .select d c k, [.built _ c' _] =>
     if c' = c then none else ((d.fields c).bind (·[k]?)).map (.select d c k)
   | _, _ => none
@@ -322,7 +419,7 @@ def evaluateNode (i : Nat) : BuildM (Option Val) := do
   let n := cell.graph.nodes[i]!
   let values := (← get).values
   if n.op matches .forall .. then return cell.doms[i]!.point?.map (.bool <| · != 0)
-  if n.op matches .witness .. then return (← valueOf i)
+  if n.op matches .witness .. | .difference then return (← valueOf i)
   if let some v := evaluateEarly n.op (n.args.map (values[·]!)) then return v
   let some args := n.args.mapM fun a => values[a]!.map (·, a) | return none
   let vs := args.map (·.1)
@@ -375,29 +472,31 @@ def Sketch.build (cell : Sketch) : Build := Id.run do
           count := b.count.insert (.declared s) (max (n + 1) (b.count.getD (.declared s) 0)) }
       | .built .. => b := { b with
           classes := b.classes.insert cell.root[i]! v, used := b.used.insert v }
+      | .array .. | .updated .. => b := { b with classes := b.classes.insert cell.root[i]! v }
       | _ => pure ()
-  return ((run.run cell).run b).2
+  return ((run.run cell).run (b.relate cell)).2
 
-/-- The value that a table gives most often. Of several, the one that comes last. -/
-def commonest (t : Table) (order : List Val → Nat) : Val := Id.run do
-  let rows := t.rows.toList.map (fun (key, v) => (order key, v))
-  let rows := rows.mergeSort fun a b => a.1 ≤ b.1
-  let mut (best, most) := (t.default, 0)
-  let mut counts : Std.HashMap Val Nat := {}
-  for (_, v) in rows do
-    let n := counts.getD v 0 + 1
-    counts := counts.insert v n
-    if n ≥ most then (best, most) := (v, n)
-  return best
+/-- The value of a term, or any if it does not matter. -/
+def valueOrAny (b : Build) (supply : Supply) (g : Graph) (i : Nat) : Option Val :=
+  b.values.getD i none <|> g.sorts[i]!.bind supply.firstOf
+
+/-- The arrays that a value consists of. -/
+partial def arraysIn : Val → List Val
+  | .array s e => .array s e :: arraysIn e
+  | .updated i e r => .updated i e r :: (arraysIn i ++ arraysIn e ++ (arraysIn r).tail)
+  | .built _ _ us => us.flatMap arraysIn
+  | _ => []
 
 /-- The model, with a table for each symbol that the graph has. With `finite`, the declared sorts
-only have the values that some term has. -/
+only have the values that some term has, and each array that a term has as its value gets a name. -/
 def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.run do
   let mut (tables, supply) := (b.tables, b.supply)
   if finite then
     for (f, t) in b.tables do
       if !f.params.isEmpty then
-        tables := tables.insert f { t with default := commonest t fun key => b.rows.getD (f, key) 0 }
+        let rows := t.rows.toList.map fun (key, v) => (b.rows.getD (f, key) 0, v)
+        let rows := rows.mergeSort fun x y => x.1 ≤ y.1
+        tables := tables.insert f { t with default := (commonest (rows.map (·.2))).getD t.default }
   for (op, _) in g.heads do
     let symbol : Option Symbol := match op with
       | .const x s => some ⟨x, [], s⟩
@@ -405,7 +504,7 @@ def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.r
       | _ => none
     let some f := symbol | continue
     if tables.contains f then continue
-    if let .datatype d := f.result then supply := supply.add d
+    supply := supply.addSort f.result
     if let some v := supply.firstOf f.result then tables := tables.insert f { default := v }
   if !finite then return { tables }
   let mut sizes := {}
@@ -415,6 +514,10 @@ def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.r
       let n := max 1 (b.count.getD (.declared s) 0)
       sizes := sizes.insert s n
       for j in [0:n] do tables := tables.insert (Symbol.element s j) { default := .element s j }
+  for i in g.ground do
+    if g.sorts[i]! matches some (.array ..) then
+      for v in (valueOrAny b supply g i).elim [] arraysIn do
+        tables := tables.insertIfNew (Symbol.array v) { default := v }
   return { tables, sizes }
 
 /-- The graph as one about a model, in which nothing is known of its quantifiers. `values` has the

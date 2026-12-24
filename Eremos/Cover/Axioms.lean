@@ -541,6 +541,15 @@ def call (k : Known) (p : Problem) (e : Nat) : Option (Symbol × List Nat × Val
     | _, _ => none
   | _ => none
 
+/-- The value of the array that the equation `e` reads, the index, and the element that it says is
+there. -/
+def entry (k : Known) (p : Problem) (e : Nat) : Option (Val × Nat × Val) :=
+  match p.nodes[e]? with
+  | some ⟨.eq, [i, y]⟩ => match p.nodes[i]?, k.value y with
+    | some ⟨.read, [a, j]⟩, some v => (k.value a).map (·, j, v)
+    | _, _ => none
+  | _ => none
+
 end Known
 
 /-- The domain that has a value, and no other one of the sort if that can be said. -/
@@ -549,7 +558,7 @@ def _root_.Eremos.Val.dom : Val → Option Dom
   | .int n => some (.num (.point n))
   | .word _ x => some (.num (.point x.toNat))
   | .real q => some (.real (.point q))
-  | .element _ _ => none
+  | .element _ _ | .array _ _ | .updated .. => none
   | .built d c _ => some (.oneOf d.size (2 ^ c))
 
 /-! ## Arrays -/
@@ -619,6 +628,10 @@ inductive Axiom where
   | row (e r : Nat) (key : List Val)
   /-- It has the value for all other arguments if they are not those of a row. -/
   | default (e : Nat) (rows : List (Nat × List Val))
+  /-- An array has the element that the equation `e` says, if the index is the one that `r` says. -/
+  | entry (e r : Nat) (index : Val)
+  /-- It has that element at all indices that are not one of those. -/
+  | elsewhere (e : Nat) (rows : List (Nat × Val))
   /-- The node `i` has one of the values of its declared sort, which the equations say. -/
   | finite (i : Nat) (equations : List Nat)
 deriving Repr, Inhabited
@@ -648,6 +661,20 @@ def Known.covers (k : Known) (p : Problem) (sorts : Array (Option Srt)) : Axiom 
           [rows.map (fun (r, _) => (r, .bool true)) ++ [(e, .bool true)]]
         else []
       | none => []
+    | none => []
+  | .entry e r index => match k.entry p e with
+    | some (u, j, v) =>
+      if k.isValue p j index r ∧ u.read index = some v then
+        [[(r, .bool false), (e, .bool true)]]
+      else []
+    | none => []
+  | .elsewhere e rows => match k.entry p e with
+    | some (u, j, v) =>
+      if u.base = some v ∧ (rows.all fun (r, i) => k.isValue p j i r) ∧
+          (u.entries.all fun (i, x) =>
+            x = v ∨ (k.value j).any (· ≠ i) ∨ rows.any (·.2 = i)) then
+        [rows.map (fun (r, _) => (r, .bool true)) ++ [(e, .bool true)]]
+      else []
     | none => []
   | .finite i equations => match sorts.getD i none with
     | some (.declared s) => match k.model.sizes[s]? with

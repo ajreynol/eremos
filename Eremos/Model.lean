@@ -27,6 +27,12 @@ inductive Val where
   | element (sort n : Nat)
   /-- What the constructor with index `c` builds from the fields. -/
   | built (d : Datatype) (c : Nat) (fields : List Val)
+  /-- The array with this element at every index. -/
+  | array (index : Srt) (element : Val)
+  /-- An array with another element at one index. As in Logos, equal arrays have equal descriptions:
+  each index comes after the next one in the order `Val.before`, and none has the element that is
+  everywhere else. `Val.proper` says so. -/
+  | updated (index element rest : Val)
 deriving Repr, Inhabited, Hashable
 
 mutual
@@ -39,6 +45,8 @@ def Val.same : Val → Val → Bool
   | .word u x, .word v y => u == v && x.toNat == y.toNat
   | .element s m, .element t n => s == t && m == n
   | .built d c us, .built e k vs => c == k && allSame us vs && decide (d = e)
+  | .array s u, .array t v => u.same v && decide (s = t)
+  | .updated i u r, .updated j v q => i.same j && u.same v && r.same q
   | _, _ => false
 
 def Val.allSame : List Val → List Val → Bool
@@ -69,6 +77,18 @@ theorem Val.same_iff : ∀ (u v : Val), u.same v = true ↔ u = v
       · rintro ⟨⟨rfl, rfl⟩, rfl⟩; exact ⟨rfl, rfl, rfl⟩
       · rintro ⟨rfl, rfl, rfl⟩; exact ⟨⟨rfl, rfl⟩, rfl⟩
     | _ => simp [Val.same]
+  | .array s u, v => by
+    cases v with
+    | array t w =>
+      simp only [Val.same, Bool.and_eq_true, decide_eq_true_eq, Val.same_iff u w, Val.array.injEq]
+      exact And.comm
+    | _ => simp [Val.same]
+  | .updated i u r, v => by
+    cases v with
+    | updated j w q =>
+      simp only [Val.same, Bool.and_eq_true, Val.same_iff i j, Val.same_iff u w, Val.same_iff r q,
+        Val.updated.injEq, and_assoc]
+    | _ => simp [Val.same]
 
 theorem Val.allSame_iff : ∀ (us vs : List Val), Val.allSame us vs = true ↔ us = vs
   | [], vs => by cases vs <;> simp [Val.allSame]
@@ -86,14 +106,92 @@ def Val.srt : Val → Srt
   | word w _ => .word w
   | element s _ => .declared s
   | built d _ _ => .datatype d
+  | array s e => .array s e.srt
+  | updated _ _ r => r.srt
+
+/-- The value of a constant that a model does not mention, for sorts where there is
+an obvious one. It is also the one that Logos has as the default of the sort. -/
+def Srt.default : Srt → Option Val
+  | .bool => some (.bool false)
+  | .int => some (.int 0)
+  | .real => some (.real 0)
+  | .word w => some (.word w 0)
+  | .declared s => some (.element s 0)
+  | .datatype _ => none
+  | .array s t => t.default.map (.array s)
+
+/-! ### Arrays -/
+
+namespace Val
+
+/-- An order of indices, which is that of Logos: `0, 1, 2, …, -1, -2, …` for integers. It says
+nothing about sorts whose values contain others. -/
+def before : Val → Val → Bool
+  | .bool a, .bool b => !a && b
+  | .int m, .int n => if 0 ≤ m then n < 0 || m < n else n < 0 && n < m
+  | .real p, .real q => p < q
+  | .word u x, .word v y => u == v && x.toNat < y.toNat
+  | .element s m, .element t n => s == t && m < n
+  | _, _ => false
+
+/-- The element of an array at all indices that are not listed. -/
+def base : Val → Option Val
+  | .array _ e => some e
+  | .updated _ _ r => r.base
+  | _ => none
+
+/-- Whether an index can be put before those of an array. -/
+def fits (i : Val) : Val → Bool
+  | .updated j _ _ => j.before i
+  | _ => true
+
+/-- The element of an array at an index. -/
+def read : (a i : Val) → Option Val
+  | .array _ e, _ => some e
+  | .updated j e r, i => if j = i then some e else r.read i
+  | _, _ => none
+
+/-- The indices of an array that are listed, with their elements. -/
+def entries : Val → List (Val × Val)
+  | .updated i e r => (i, e) :: r.entries
+  | _ => []
+
+/-- Change the element at an index of an array whose element elsewhere is `d`. -/
+def writeWith : (a d i e : Val) → Option Val
+  | .array s x, d, i, e => some (if d = e then .array s x else .updated i e (.array s x))
+  | .updated j x r, d, i, e =>
+    if j = i then some (if d = e then r else .updated i e r)
+    else if j.before i then some (if d = e then .updated j x r else .updated i e (.updated j x r))
+    else if i.before j then (r.writeWith d i e).map (.updated j x)
+    else none
+  | _, _, _, _ => none
+
+/-- The array with another element at an index. There is no answer if the order says nothing about
+the index and the others. -/
+def write (a i e : Val) : Option Val := a.base.bind fun d => a.writeWith d i e
+
+end Val
+
+/-! ### Values of a model -/
+
+/-- Whether a sort has infinitely many values, if that is easy to see. -/
+def Srt.infinite (sizes : Std.HashMap Nat Nat) : Srt → Bool
+  | .int | .real => true
+  | .declared s => sizes[s]?.isNone
+  | _ => false
 
 mutual
 
-/-- Whether each constructor in the value is applied to fields of the right sorts, and the declared
-sorts have the values in it. `sizes` has how many, where that is finite. -/
+/-- Whether each constructor in the value is applied to fields of the right sorts, the declared
+sorts have the values in it, and arrays are described as they should be. If their indices have
+finitely many values, then the element at those that are not listed has to be the default of the
+sort. `sizes` has how many values the declared sorts have, where that is finite. -/
 def Val.proper (sizes : Std.HashMap Nat Nat) : Val → Bool
   | .built d c us => d.fields c == some (us.map srt) && allProper sizes us
   | .element s n => sizes[s]?.all (n < ·)
+  | .array s e => (s.infinite sizes || e.srt.default == some e) && e.proper sizes
+  | .updated i e r => i.proper sizes && e.proper sizes && r.proper sizes &&
+    r.srt == .array i.srt e.srt && i.fits r && r.base != some e
   | _ => true
 
 def Val.allProper (sizes : Std.HashMap Nat Nat) : List Val → Bool
@@ -101,16 +199,6 @@ def Val.allProper (sizes : Std.HashMap Nat Nat) : List Val → Bool
   | u :: us => u.proper sizes && allProper sizes us
 
 end
-
-/-- The value of a constant that a model does not mention, for sorts where there is
-an obvious one. -/
-def Srt.default : Srt → Option Val
-  | .bool => some (.bool false)
-  | .int => some (.int 0)
-  | .real => some (.real 0)
-  | .word w => some (.word w 0)
-  | .declared s => some (.element s 0)
-  | .datatype _ | .array _ _ => none
 
 /-- What a model gives a value to: a function, or a constant if there are no parameters.
 Symbols of different sorts are different, even if they share a name. -/

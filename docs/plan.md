@@ -235,7 +235,7 @@ Each has a result that would change the plan.
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Verification conditions** | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
-| **5. Combination and breadth** (current) | linear reals (done), then arrays, and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
+| **5. Combination and breadth** (current) | linear reals and arrays (done), and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
 
@@ -856,8 +856,23 @@ are equal lists only if these are ordered and have no element that is the same a
 value in a model is like that. The proof that a node's value has its sort therefore also says that
 it is [canonical](../verification/EremosProofs/Semantics.lean).
 
-**What is missing:** values of arrays, without which nothing with an array is `sat`, and constant
-arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term.
+**Values.** An array in a model is an element for all indices, and a list of indices with others, in
+the order of Logos. So the evaluator can read and write arrays as Logos does. An index sort with
+finitely many values leaves no choice for the element everywhere else, which is the default of its
+sort.
+
+A cell gives each class of arrays the elements that are read from it. The search has asked for all
+that writing passes on, so arrays that are related by it only have to agree on the element
+everywhere else. With quantifiers that is the one that is read most often, as for functions. Always
+taking the default does not end for `(forall ((i Int)) (= (select a i) 3))`.
+
+**Arrays of a given model.** To find out whether a quantifier holds in a model, the search has to
+know the elements of the arrays there. Two more axioms say what an array has at an index of the
+list, and at all others.
+
+**What is missing:** constant arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term,
+and an order for indices that are arrays or datatypes, without which such an array has at most one
+element that differs.
 
 ## Measuring success
 

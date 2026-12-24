@@ -244,13 +244,20 @@ partial def variablesOf (c : Counter) (vars : List Nat) (t : Nat) : List Nat :=
   else if vars.contains t then [t]
   else c.graph.nodes[t]!.args.flatMap (c.variablesOf vars)
 
-/-- The term from which a function has its value in the model for the value of `v`. -/
+/-- Whether two nodes apply the same function, or read arrays that have the same value. -/
+def alike (c : Counter) (i j : Nat) : Bool :=
+  c.graph.head[j]! == c.graph.head[i]! && match c.graph.nodes[i]!, c.graph.nodes[j]! with
+    | ⟨.read, a :: _⟩, ⟨.read, b :: _⟩ => a == b || c.isKnown a && c.graph.value a == c.graph.value b
+    | _, _ => true
+
+/-- The term from which a function has its value in the model for the value of `v`. Reading an
+array is such a function too. -/
 def argument (c : Counter) (v : Nat) : Option Nat :=
   c.graph.uses.functions[v]!.findSome? fun i =>
     let n := c.graph.nodes[i]!
-    if n.op matches .apply .. then
+    if n.op matches .apply .. | .read then
       (n.args.idxOf? v).bind fun k => c.graph.uses.applications.findSome? fun j =>
-        if j < c.size && c.graph.head[j]! == c.graph.head[i]! then do
+        if j < c.size && c.alike i j then do
           let t ← c.graph.nodes[j]!.args[k]?
           let u ← c.graph.value t
           if some u == c.values.getD v none then some t else none
@@ -261,10 +268,10 @@ def argument (c : Counter) (v : Nat) : Option Nat :=
 def arguments (c : Counter) (v : Nat) : List Nat :=
   c.graph.uses.functions[v]!.toList.flatMap fun i =>
     let n := c.graph.nodes[i]!
-    if n.op matches .apply .. then
+    if n.op matches .apply .. | .read then
       match n.args.idxOf? v with
       | some k => c.graph.uses.applications.toList.filterMap fun j =>
-        if j < c.size && c.graph.head[j]! == c.graph.head[i]! then c.graph.nodes[j]!.args[k]? else none
+        if j < c.size && c.alike i j then c.graph.nodes[j]!.args[k]? else none
       | none => []
     else []
 

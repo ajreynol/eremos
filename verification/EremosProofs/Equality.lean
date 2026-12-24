@@ -25,6 +25,9 @@ theorem spec_mul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .mul us w) :
     ∃ x y : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral (x * y) := by
   cases h; exact ⟨_, _, rfl, rfl⟩
 
+theorem spec_read {us : List SmtValue} {w : SmtValue} (h : Op.Spec .read us w) :
+    ∃ m i, us = [.Map m, i] ∧ w = __smtx_map_lookup m i := by cases h; exact ⟨_, _, rfl, rfl⟩
+
 /-- What `distinct` says about two of its arguments. -/
 theorem spec_distinct {us : List SmtValue} {w : SmtValue} (h : Op.Spec .distinct us w) :
     ∃ b : Bool, w = .Boolean b ∧ ∀ (i j : Nat) (x y : SmtValue), us[i]? = some x →

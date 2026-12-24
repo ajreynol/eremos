@@ -145,6 +145,27 @@ theorem call_iff {e : Nat} {f : Symbol} {args : List Nat} {v : Val}
     · simp at h
   · simp at h
 
+/-- What an equation about an element of an array says. -/
+theorem entry_iff {e j : Nat} {u v : Val} (h : k.entry p e = some (u, j, v)) :
+    ∃ b, p.den M e = .Boolean b ∧ (u.toSmt = .Map (mapOf u.toSmt) →
+      (b = true ↔ __smtx_map_lookup (mapOf u.toSmt) (p.den M j) = v.toSmt)) := by
+  unfold Known.entry at h
+  split at h
+  · next i y he =>
+    split at h
+    · next a j' v' hi hy =>
+      obtain ⟨u', hu, h⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      obtain ⟨x, z, b, hxz, hr, hb⟩ := spec_eq (spec_node hp hM he)
+      obtain ⟨m, l, hm, hread⟩ := spec_read (spec_node hp hM hi)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxz hm
+      refine ⟨b, hr, fun hmap => ?_⟩
+      rw [den_of_value hk hu, hmap, SmtValue.Map.injEq] at hm
+      rw [hb, ← hxz.1, ← hxz.2, den_of_value hk hy, hread, ← hm.1, ← hm.2]
+    · simp at h
+  · simp at h
+
 theorem Known.covers_sound (a : Axiom) : ∀ c ∈ k.covers p p.sorts a, Holds c (p.den M) := by
   intro c hc
   cases a with
@@ -248,6 +269,60 @@ theorem Known.covers_sound (a : Axiom) : ∀ c ∈ k.covers p p.sorts a, Holds c
             · exact hk.agree.others f t _ ht (by simpa using hparams) hne
                 fun vs h => hvs ⟨vs, h⟩
         · simp at hc
+      · simp at hc
+    · simp at hc
+  | entry e r index =>
+    simp only [Known.covers] at hc
+    split at hc
+    · next u j v hentry =>
+      split at hc
+      · next h =>
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc
+        obtain ⟨b, he, hb⟩ := entry_iff hp hM hk hentry
+        obtain ⟨c, hr, hc⟩ := isValue_iff hp hM hk h.1
+        obtain ⟨hmap, hread⟩ := Val.read_sound h.2
+        cases c with
+        | false => exact ⟨(r, .bool false), by simp, by rw [hr]; exact Dom.mem_bool.2 rfl⟩
+        | true =>
+          refine ⟨(e, .bool true), by simp, ?_⟩
+          rw [he, (hb hmap).2 (by rw [hc.1 rfl, hread])]
+          exact Dom.mem_bool.2 rfl
+      · simp at hc
+    · simp at hc
+  | elsewhere e rows =>
+    simp only [Known.covers] at hc
+    split at hc
+    · next u j v hentry =>
+      split at hc
+      · next h =>
+        obtain ⟨hbase, hrows, hall⟩ := h
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc
+        obtain ⟨b, he, hb⟩ := entry_iff hp hM hk hentry
+        simp only [List.all_eq_true, decide_eq_true_eq] at hrows hall
+        by_cases hrow : ∃ z ∈ rows, p.den M z.1 = .Boolean true
+        · obtain ⟨z, hz, hden⟩ := hrow
+          refine ⟨(z.1, .bool true), List.mem_append_left _ (List.mem_map.2 ⟨z, hz, rfl⟩), ?_⟩
+          rw [hden]
+          exact Dom.mem_bool.2 rfl
+        · refine ⟨(e, .bool true), by simp, ?_⟩
+          rw [he, (hb (Val.base_sound hbase).1).2 ?_]
+          · exact Dom.mem_bool.2 rfl
+          refine Val.lookup_of_entries hbase fun z hz hindex => ?_
+          rcases hall z hz with h | h | h
+          · exact h
+          · exfalso
+            cases hw : k.value j with
+            | none => simp [hw] at h
+            | some w =>
+              have := den_of_value hk hw
+              rw [← hindex] at this
+              simp [hw, Val.toSmt_inj this] at h
+          · exfalso
+            obtain ⟨y, hy, hkey⟩ := List.any_eq_true.1 h
+            obtain ⟨b, hden, hb⟩ := isValue_iff hp hM hk (hrows y hy)
+            exact hrow ⟨y, hy, by rw [hden, hb.2 (by rw [← hindex, of_decide_eq_true hkey])]⟩
       · simp at hc
     · simp at hc
   | finite i equations =>

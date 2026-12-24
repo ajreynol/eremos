@@ -301,6 +301,14 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
       simp [Op.toSmt, __smtx_model_eval, ha, Val.toSmt, __smtx_model_eval_dt_tester, e.head_built,
         native_veq, beq_eq_decide]
     · simp at h
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨hmap, hread⟩ := Val.read_sound h
+    rw [Op.toSmt, __smtx_model_eval, ha, hb, hmap]
+    simpa [__smtx_model_eval_select, __smtx_map_select] using hread
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | ⟨hc, _ | _⟩⟩⟩ := hts
+    obtain ⟨hmap, hwrite⟩ := Val.write_sound h
+    rw [Op.toSmt, __smtx_model_eval, ha, hb, hc, hmap, hwrite]
+    rfl
   · simp at h
 
 theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m) (i : Nat)

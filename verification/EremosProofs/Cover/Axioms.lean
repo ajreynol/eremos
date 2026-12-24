@@ -522,10 +522,6 @@ theorem fieldCovers_sound {index : Index} {i : Nat} {n : Node}
 /-! ### Arrays -/
 
 omit hp hM in
-theorem spec_read {us : List SmtValue} {w : SmtValue} (h : Op.Spec .read us w) :
-    ∃ m i, us = [.Map m, i] ∧ w = __smtx_map_lookup m i := by cases h; exact ⟨_, _, rfl, rfl⟩
-
-omit hp hM in
 theorem spec_write {us : List SmtValue} {w : SmtValue} (h : Op.Spec .write us w) :
     ∃ m n i e, us = [.Map m, i, e] ∧ w = .Map n ∧
       ∀ j, __smtx_map_lookup n j = if j = i then e else __smtx_map_lookup m j := by
@@ -1080,7 +1076,7 @@ theorem Axiom.covers_sound {index : Index} {known : Option Known}
   | position b => exact b.covers_sound hp hM
   | combine w e others => exact combineCovers_sound hp hM
   | element e => exact e.covers_sound hp hM
-  | value | row | default | finite => exact given
+  | value | row | default | entry | elsewhere | finite => exact given
 
 end
 

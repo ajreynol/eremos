@@ -208,6 +208,8 @@ def Op.eval (m : Model) : Op → List Val → Option Val
       else ss[k]?.bind fun s => m.apply (.select d c k s) [.built e c' vs]
     | none => none
   | .test d c, [.built e c' _] => if e = d then some (.bool (c' == c)) else none
+  | .read, [a, i] => a.read i
+  | .write, [a, i, e] => a.write i e
   | _, _ => none
 
 structure Node where

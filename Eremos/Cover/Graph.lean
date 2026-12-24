@@ -17,7 +17,7 @@ namespace Eremos.Cover
 /-- Whether an operator is a function whose values the search compares: a declared function,
 one of a datatype or one of arrays. -/
 def _root_.Eremos.Op.isFunction : Op → Bool
-  | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder => true
+  | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder | .realDiv => true
   | .read | .write | .difference => true
   | _ => false
 
@@ -37,7 +37,7 @@ structure Uses where
   words : Array Nat := #[]
   /-- The terms of datatypes. -/
   datatypes : Array (Nat × Datatype) := #[]
-  /-- The equations between terms of datatypes. -/
+  /-- What compares terms of datatypes: equations and `distinct`. -/
   structural : Array Nat := #[]
   /-- The applications of declared functions, and the nodes that read arrays. -/
   applications : Array Nat := #[]
@@ -89,6 +89,8 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
     | some (.datatype _) => { u with structural := u.structural.push i }
     | some (.array ..) => { u with arrays := u.arrays.push i }
     | _ => u
+  | ⟨.distinct, a :: _⟩ =>
+    if sorts[a]! matches some (.datatype _) then { u with structural := u.structural.push i } else u
   | ⟨.ite, [c, _, _]⟩ => { u with branches := use u.branches [c] }
   | _ => u
 
@@ -248,7 +250,7 @@ structure Graph where
   model : Option Model := none
   /-- The values of the nodes there, where they can be computed. -/
   values : Array (Option Val) := #[]
-  /-- The first ground node with each value of a declared sort. -/
+  /-- The first ground node with each value of a declared sort, and each array. -/
   elements : Std.HashMap Val Nat := {}
   /-- The values of declared sorts that were compared with each other. -/
   told : Std.HashMap Srt (List Nat) := {}
@@ -284,9 +286,10 @@ def evaluateLast (g : Graph) (n : Node) : Graph :=
     let v := if isNew then none else Problem.lift (n.op.eval m) (n.args.map fun a => g.values[a]!)
     let g := { g with values := g.values.push v }
     match v with
-    | some (.element s k) =>
-      if g.isOpen i then g else { g with elements := g.elements.insertIfNew (.element s k) i }
-    | _ => g
+    | some v =>
+      if g.isOpen i || !(v matches .element .. | .array .. | .updated ..) then g
+      else { g with elements := g.elements.insertIfNew v i }
+    | none => g
 
 /-- The ground nodes from `start` on. -/
 def groundFrom (g : Graph) (start : Nat) : Array Nat := Id.run do
@@ -512,6 +515,13 @@ def addKept (w j r : Nat) : GraphM (List (Cover × Axiom)) := do
   modify fun g => { g with kept := g.kept.insert w ((j, o) :: known) }
   return [([(o, .bool true)], .element (.kept o))]
 
+/-- Read the array `t` at the index where the node `r` reads one that is equal. -/
+def addKnown (t r : Nat) : GraphM Unit := do
+  let ⟨.read, [_, j]⟩ := (← get).nodes[r]! | return
+  let n ← add ⟨.read, [t, j]⟩
+  want r n
+  modify fun g => { g with asked := g.asked.insert (r, n) }
+
 /-- Say where the arrays in the equation `e` differ if they are not equal. -/
 def addDifference (e : Nat) : GraphM (List (Cover × Axiom)) := do
   let ⟨.eq, [a, b]⟩ := (← get).nodes[e]! | return []
@@ -537,6 +547,10 @@ def addComparisons (a b : Nat) : GraphM Unit := do
 such a name. -/
 def _root_.Eremos.Symbol.element (s n : Nat) : Symbol := ⟨s!"@value_{s}_{n}", [], .declared s⟩
 
+/-- The constant that stands for the value of an array, since no operator has it as its result.
+Another value can have the same name, so the model says whether this is the one. -/
+def _root_.Eremos.Symbol.array (v : Val) : Symbol := ⟨s!"@array_{hash v}", [], v.srt⟩
+
 /-- A ground node that has a value, if there can be one. -/
 partial def nodeOf (v : Val) : GraphM (Option Nat) := do
   match v with
@@ -553,13 +567,20 @@ partial def nodeOf (v : Val) : GraphM (Option Nat) := do
   | .built d c fields =>
     let some ts := (← fields.mapM nodeOf).mapM id | return none
     some <$> add ⟨.construct d c, ts⟩
+  | .array .. | .updated .. =>
+    let g ← get
+    if let some t := g.elements[v]? then return some t
+    let f := Symbol.array v
+    if (g.model.bind (·.tables[f]?)).any (·.default == v) then
+      some <$> add ⟨.const f.name f.result, []⟩
+    else return none
 
-/-- Say which value a term has. For a declared sort, that is said by an equation with the first
-term with the value, and by one node that says that all of these are different. -/
+/-- Say which value a term has. For a declared sort and for arrays, that is said by an equation with
+the first term with the value, and by one node that says that all of these are different. -/
 def tellValue (a : Nat) : GraphM Unit := do
   let g ← get
   let some v := g.value a | return
-  unless v matches .element .. | .built .. do return
+  unless v matches .element .. | .built .. | .array .. | .updated .. do return
   let some y ← nodeOf v | return
   if y != a then
     let _ ← add ⟨.eq, [a, y]⟩
@@ -569,11 +590,12 @@ def tellValue (a : Nat) : GraphM Unit := do
     todo := todo.tail
     let g ← get
     if let .construct .. := g.nodes[y]!.op then todo := g.nodes[y]!.args ++ todo
-    else if let some (.declared s) := g.sorts[y]! then
-      let all := g.told.getD (.declared s) []
+    else if g.sorts[y]! matches some (.declared _) | some (.array ..) then
+      let s := g.sorts[y]!.getD .bool
+      let all := g.told.getD s []
       if !all.contains y then
         let all := y :: all
-        modify fun g => { g with told := g.told.insert (.declared s) all }
+        modify fun g => { g with told := g.told.insert s all }
         if all.length > 1 then
           let _ ← add ⟨.distinct, all⟩
 
@@ -602,6 +624,27 @@ def addRows (i : Nat) (f : Symbol) (args : List Nat) : GraphM Unit := do
   let e ← add ⟨.eq, [i, y]⟩
   modify fun g => { g with
     pending := g.pending.push (.default e rows), tests := g.tests.insert i (rows.map (·.1)) }
+
+/-- Add what the model says about the node `i`, which reads the array `a` at the index `j`. -/
+def addEntries (i a j : Nat) : GraphM Unit := do
+  let g ← get
+  let some u := g.value a | return
+  let some base := u.base | return
+  if (g.value j).isSome then return
+  let mut rows := []
+  for (index, v) in u.entries do
+    let some x ← nodeOf index | return
+    let isNew := !(← get).index.contains ⟨.eq, [j, x]⟩
+    let r ← add ⟨.eq, [j, x]⟩
+    if isNew then addComparisons j x
+    let some y ← nodeOf v | return
+    let e ← add ⟨.eq, [i, y]⟩
+    modify fun g => { g with pending := g.pending.push (.entry e r index) }
+    rows := (r, index) :: rows
+  let some y ← nodeOf base | return
+  let e ← add ⟨.eq, [i, y]⟩
+  modify fun g => { g with
+    pending := g.pending.push (.elsewhere e rows), tests := g.tests.insert i (rows.map (·.1)) }
 
 /-- Say that a term of a declared sort has one of its values, if these are finitely many. -/
 def addChoices (i : Nat) : GraphM Unit := do
@@ -645,6 +688,7 @@ def addTerms (start : Nat) : GraphM Unit := do
     match g.nodes[i]! with
     | ⟨.eq, [a, b]⟩ => addComparisons a b
     | ⟨.apply f ps s, args⟩ => addRows i ⟨f, ps, s⟩ args
+    | ⟨.read, [a, j]⟩ => addEntries i a j
     | ⟨.wordBinary .and w, [a, b]⟩ | ⟨.wordBinary .or w, [a, b]⟩ | ⟨.wordBinary .xor w, [a, b]⟩ =>
       if let some n := g.index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? then
         for op in [WordBinary.or, .xor] do
