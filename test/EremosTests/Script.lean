@@ -219,6 +219,22 @@ def wrapped (rest : String) : String :=
 #guard outputs (wrapped "(and (< 0 x) (distinct (Mod x x) 0))") ["unsat"]
 #guard outputs (wrapped "(and (<= 0 x) (< x y) (distinct (Mod x y) x))") ["unsat"]
 
+/-! ## Multiples of one number -/
+
+/-- A problem about multiples of a positive number `u`, for which `Mod x u` is `0`. -/
+def multiples (rest : String) : String := wrapped s!"(and (< 0 u) {rest})"
+
+#guard outputs (multiples "(distinct (Mod (Mul u z) u) 0)") ["unsat"]
+#guard outputs (multiples "(= (Mod x u) 0) (= (Mod y u) 0) (< x y (+ x u))") ["unsat"]
+#guard outputs (multiples "(distinct (Mod (+ x (Mul z u)) u) (Mod x u))") ["unsat"]
+-- Three multiples together, one of them as a product of three terms.
+#guard outputs (multiples "(= (Mod x u) 0) (= (Mod y u) 0) (distinct (Mod (+ x y) u) 0)") ["unsat"]
+#guard outputs (multiples "(= (Mod x u) 0) (= (Mod y u) 0) (distinct (Mod (+ x (Mul z y)) u) 0)")
+  ["unsat"]
+#guard outputs "(declare-const n Int) (declare-const a Int) (declare-const b Int) (assert (< 0 n))
+  (assert (= (mod a n) 0)) (assert (= (mod b n) 0)) (assert (< a b)) (assert (<= b (+ a n)))
+  (check-sat)" ["sat"]
+
 /-! ## Models with functions, declared sorts and datatypes -/
 
 #guard outputs "(declare-sort U 0) (declare-fun f (U Int) U) (declare-const a U) (declare-const b U)

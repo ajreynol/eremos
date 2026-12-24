@@ -458,6 +458,30 @@ always ahead, two files with a model were lost, one of which took 0.02 seconds. 
 Without functions the closure stays off. Turning it on for all products lost 2 of the 26 files of
 QF_NIA with a model that are solved in 4 seconds, and others took a quarter longer.
 
+**Multiples of one number (done).** `a < c < a + b` has no solution if `b` divides `a` and `c`.
+With `a = b * p` and `c = b * q`, neither the order of `p` and `b` nor that of `q` and `b` matters,
+so splits on single factors have no end. What matters is `q - p`: it is at most `0` or at least
+`1`, and `b` times that contradicts one of the two inequalities. So the search looks for such sums:
+
+- **Equations show what belongs together.** Elimination replaces all terms that are neither
+  products nor remainders. In what is left of the equations and comparisons, the products with a
+  common factor `b` are `b * x` for a sum `x`. That `a + c` is a multiple too takes three products.
+- **The solution of the simplex says where to split.** If the products add up to a value between
+  `k * b` and `(k + 1) * b`, then the split is between `x ≤ k` and `x ≥ k + 1`.
+- **A hidden factor gets a product of its own.** In `(b * c) * q`, the factor besides `b` is
+  `c * q`.
+- **The sum tried least often comes first.** Most sums have no bounds, and splitting on one of them
+  forever hides the one that helps. The first eight sums also come before new products, which are
+  many.
+
+Rows of the simplex seemed to show the same without elimination. But its cuts have rows too, and
+these gave sums that say nothing about the problem.
+
+Of 1,800 random facts about multiples, quotients and remainders of one number, Eremos refutes 1,138
+and cvc5 976, each in 3 seconds, and cvc5 alone refutes 4. On the first 500 of them, Eremos went
+from 211 to 331. In the second family of the target, cvc5 alone had solved 14 files of the half
+that guided the work. Now Eremos refutes each of them in 0.05 seconds or less.
+
 **Staying in the cell (done).** The search used to start over whenever terms were added. It now
 keeps the domains, the classes and the simplex, which makes large files 1.5 to 2.4 times as fast.
 Three things went wrong at first:
@@ -648,8 +672,8 @@ default options. No refutation was rejected.
 
 The target has a second family of 779 files, from projects that use more arithmetic. Half of them
 guided the work on products and masks. Of the 379 others, each in 5 seconds and with 11 at a time,
-Eremos refutes 329 and cvc5 287. Only Eremos refutes 49, and only cvc5 7. For the 280 that both
-refute, Eremos takes 27 seconds and cvc5 109.
+Eremos refutes 328 and cvc5 287. Only Eremos refutes 43, and only cvc5 2. For the 285 that both
+refute, Eremos takes 26 seconds and cvc5 107.
 
 **Still to do:**
 

@@ -206,6 +206,8 @@ structure Graph where
   roots : Array (Nat × Nat) := #[]
   /-- What the search has asked for. -/
   asked : Std.HashSet (Nat × Nat) := {}
+  /-- Sums that the search splits on. The simplex has to know their domains. -/
+  splits : Array Nat := #[]
   /-- For the node of a bit, equations and the nodes of the bits that are the same because of
   them. -/
   same : Std.HashMap Nat (List (Nat × Nat)) := {}
@@ -359,6 +361,17 @@ def addLinear (x : Linear) : GraphM Nat := do
     let n ← if (← get).sorts.getD t none matches some (.word _) then add ⟨.wordToInt, [t]⟩ else pure t
     let m ← if c == 1 then pure n else do add ⟨.mul, [← add ⟨.int c, []⟩, n]⟩
     sum ← if empty then pure m else add ⟨.add, [sum, m]⟩
+    empty := false
+  return sum
+
+/-- The term that `addLinear` gives for an expression over integers, if it is there. -/
+def linear? (g : Graph) (x : Linear) : Option Nat := do
+  let find (n : Node) : Option Nat := g.index[n]?
+  let mut sum ← find ⟨.int x.const, []⟩
+  let mut empty := x.const == 0
+  for (t, c) in x.terms do
+    let m ← if c == 1 then some t else do find ⟨.mul, [← find ⟨.int c, []⟩, t]⟩
+    sum ← if empty then some m else find ⟨.add, [sum, m]⟩
     empty := false
   return sum
 

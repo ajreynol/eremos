@@ -94,6 +94,11 @@ structure Arithmetic where
   /-- The nodes that are sums of several terms, and those of them about nothing but factors. -/
   sums : Array Nat := #[]
   sumsOfFactors : Array Nat := #[]
+  /-- The equations and the comparisons between integers. -/
+  equations : Array Nat := #[]
+  comparisons : Array Nat := #[]
+  /-- How many of the sums in `Graph.splits` have a row in the simplex. -/
+  splits : Nat := 0
   /-- The bounds that depend on the domain of each term. -/
   users : Array (Array Cause) := #[]
   /-- The term that each variable stands for, if any. -/
@@ -152,6 +157,11 @@ def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linear
       let (lower, value) := boundOf scale x.const
       { a with bounds := a.bounds.push { source, condition, var, lower, value, expression := x } }
 
+/-- Let the domain of the node `t`, which is a sum, bound that sum. -/
+def bindSum (a : Arithmetic) (linears : Array Linear) (t : Nat) : Arithmetic :=
+  let (var, scale, a) := a.row linears[t]!
+  { a with bounded := a.bounded.push { node := t, var, scale, const := linears[t]!.const } }
+
 /-- Add everything that the nodes from `start` on say about linear arithmetic. `p` has the nodes
 of the graph, and `shared` are numbers that can turn out to be equal because of functions. Also
 returns the bounds that are new. The simplex can have variables that were added for cuts. -/
@@ -170,9 +180,11 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
     let source (upper : Bool) : Source := .relation i upper
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
+      if p.nodes[i]!.op matches .le then a := { a with comparisons := a.comparisons.push i }
       a := a.addBound p sorts linears (source true) (some (i, true))
       a := a.addBound p sorts linears (source true) (some (i, false))
     | ⟨.eq, [b, _]⟩ =>
+      if sorts[b]! == some .int then a := { a with equations := a.equations.push i }
       if isNumber b then
         for upper in [true, false] do a := a.addBound p sorts linears (source upper) (some (i, true))
     | ⟨.ite, [c, _, _]⟩ =>
@@ -192,12 +204,11 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
         for x in [.term i, first, second] do
           for (t, _) in x.terms do a := (a.term t).2
         for t in [b, c] do
-          unless linears[t]!.terms.isEmpty || linears[t]! == .term t do
-            let (var, scale, a') := a.row linears[t]!
-            let bounded := { node := t, var, scale, const := linears[t]!.const }
-            a := { a' with bounded := a'.bounded.push bounded }
+          unless linears[t]!.terms.isEmpty || linears[t]! == .term t do a := a.bindSum linears t
     let several := !(linears[i]!.terms matches [] | [_])
     if several && isNumber i then a := { a with sums := a.sums.push i }
+  for i in g.splits.extract a.splits do a := a.bindSum linears i
+  a := { a with splits := g.splits.size }
   let factors := a.factors.size
   for k in [products:a.products.size] do
     let q := a.products[k]!
