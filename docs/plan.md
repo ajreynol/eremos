@@ -461,6 +461,29 @@ the function took up to 40 million tries for half a million matches. An index fr
 of its arguments and a class to the applications gives the same matches, in half the time for files
 that spend most of it on matching.
 
+**No match twice.** A class of equal terms can have many applications of one function to equal
+arguments, and each is a way to match a nested pattern. One pattern matched in 10.7 million ways, of
+which 6 were distinct. Three things avoid that:
+
+- **Of the applications in one class with equal arguments,** only one is tried.
+- **What a part of a pattern matches in a class** is remembered during a round.
+- **If all variables of a part have terms,** its class is looked up and not searched for.
+
+That file takes 0.8 seconds and did not end in 20. Another one takes 0.1 instead of 9.8.
+
+**What else a round costs.** A round looks at 1,000 to 2,000 quantifiers. The patterns of 70% of them
+have a function without any application that matters, and are now left out at once. Looking for
+numbers that are equal in the solution of the simplex took a quarter of the time in large files.
+It compared the arguments of all functions after every split, and used the first pair. Now it looks
+at one function at a time and stops at that pair. If the patterns match nothing new, all terms of
+the right sorts are tried, and that stops after 1,000 instances instead of finding up to 1.4
+million, of which 100 were used. With all of this, 198 files that took more than 0.25 seconds take a
+quarter less time, and 23 of 162 files that had not ended in 3 seconds now do.
+
+**Stopping at the first instance that refutes the cell** saves most of a round, but costs as much as
+it saves. In two of five rounds some instance does, from 1.4 quantifiers in the mean. With the
+instances of only one of them, the search needs more rounds.
+
 **Bounds that creep.** Without sums, `x < y` and `y < x` raise the bounds of `x` and `y` step by
 step without end, so a term is only followed for some changes after each split. For integers,
 these small steps were 90% of all deductions in the target, and the simplex finds what they
@@ -529,20 +552,19 @@ seconds and with 14 at a time:
 
 | | Files | cvc5 | Eremos | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 802 | 643 | 714 | 73 | 2 |
-| UFDTNIA | 115 | 90 | 101 | 14 | 3 |
+| UFDTLIA | 802 | 643 | 725 | 82 | 0 |
+| UFDTNIA | 115 | 90 | 104 | 18 | 4 |
 | UFBVDTLIA | 11 | 11 | 11 | 0 | 0 |
 | UFBVDTNIA | 72 | 72 | 71 | 0 | 1 |
-| All | 1000 | 816 | 897 | 87 | 6 |
+| All | 1000 | 816 | 911 | 100 | 5 |
 
-For the 810 files that both refute, Eremos takes 70 seconds and cvc5 375. cvc5 runs with its
+For the 811 files that both refute, Eremos takes 62 seconds and cvc5 375. cvc5 runs with its
 default options. No refutation was rejected.
 
 **Still to do:**
 
-1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
-   each round matches all patterns again. In files with hundreds of rounds, that takes about a
-   third of the time.
+1. **Rounds that build on the last one.** Each round matches all patterns again and works out what
+   each match says, although little has changed. That is a quarter of the time in large files.
 2. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
    nothing is carried. A carry at a position would say more.
 3. **A build that checks its own cells.** The two checks above are not part of the repository yet.

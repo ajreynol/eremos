@@ -494,7 +494,9 @@ def shifted (k n : Nat) : Problem := { nodes := #[u, v, word k, word n,
 conflict. -/
 def split (d by_ : Dom) : Option Nat :=
   let problem : Problem := { nodes := #[u] }
-  let ctx : Context := { problem, added := 1, rich := true, sorts := problem.sorts, users := #[#[]] }
+  let graph := Graph.ofProblem problem
+  let ctx : Context := {
+    graph, problem, added := 1, rich := true, sorts := graph.sorts, users := #[#[]] }
   let s := ((guess 0 by_).run ctx |>.run { ({} : Search) with
     doms := #[d], root := #[d], last := #[0], changes := #[0], waiting := #[false] }).2
   if s.conflict.isNone then some s.levels.size else none

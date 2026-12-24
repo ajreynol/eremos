@@ -48,7 +48,7 @@ structure Context where
   /-- The problem with the nodes of the graph. -/
   problem : Problem
   sorts : Array (Option Srt) := #[]
-  /-- The nodes that each node is an argument of, without those that have variables. -/
+  /-- The nodes with a rule that each node is an argument of, without those that have variables. -/
   users : Array (Array Nat) := #[]
   /-- The constants that are integers. -/
   numbers : Array Nat := #[]
@@ -183,6 +183,8 @@ structure Search where
   unsettled : Array (Nat × Nat × Nat) := #[]
   /-- Instances of a higher generation wait. -/
   generation : Nat := 1
+  /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
+  compared : Nat := 0
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -332,7 +334,7 @@ def maxChanges : Option Srt → Nat
 /-- Look at everything that depends on a term's domain. -/
 def notify (ctx : Context) (s : Search) (t : Nat) : Search := Id.run do
   let mut s := { s with terms := s.terms.push t }
-  unless s.waiting[t]! do
+  unless s.waiting[t]! || quiet ctx.graph.nodes[t]!.op ctx.sorts[t]! do
     s := { s with nodes := s.nodes.push t, waiting := s.waiting.set! t true }
   for u in ctx.users[t]! do
     unless s.waiting[u]! do
@@ -343,8 +345,8 @@ def notify (ctx : Context) (s : Search) (t : Nat) : Search := Id.run do
 def assign (t : Nat) (d : Dom) (reason : Option Reason) : SearchM Bool := do
   let s ← get
   let old := s.doms.getD t .any
+  if old.subset d then return false
   let new := old.meet d
-  if new == old then return false
   if new.isEmpty then
     let facts ← match reason with
       | some r => explain r t .empty s.trail.size
@@ -1061,11 +1063,14 @@ partial def codeOf (ctx : Context) (s : Search) (t : Nat) : StateM Codes (Nat ×
 
 /-- Terms that have equal values in the solution of the simplex, where a function would then
 have equal arguments and different values, or a constructor would build what has to be
-different. -/
-def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
+different. If there is an equation between two of them that is undecided, this is only the first one
+found, with the place in `Graph.numeric` where to go on. -/
+def shared (ctx : Context) (s : Search) : Option (Nat × Nat) × List (Nat × Nat) := Id.run do
   let g := ctx.graph
-  if ctx.equations.numbers.isEmpty && ctx.structural.isEmpty then return []
+  if ctx.equations.numbers.isEmpty && ctx.structural.isEmpty then return (none, [])
   let differ (a b : Nat) : Bool := s.classes.root[a]! != s.classes.root[b]!
+  let undecided (a b : Nat) : Option Nat :=
+    (g.equation a b).filter (s.doms[·]!.point?.isNone)
   let mut codes : Codes := {}
   let mut found := []
   for i in ctx.structural do
@@ -1076,26 +1081,35 @@ def shared (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
       codes := codes'
       if x == y then
         if let (some j, some k) := (s.classes.built[s.classes.root[a]!]!, s.classes.built[s.classes.root[b]!]!) then
-          if let some pair := (g.nodes[j]!.args.zip g.nodes[k]!.args).find? fun (a, b) => differ a b then
-            found := pair :: found
-  let mut first : Std.HashMap (Nat × List (Nat × Int × Nat)) Nat := {}
-  for i in g.uses.applications do
-    let n := g.nodes[i]!
-    if ctx.justify && !s.relevant[i]! then continue
-    let (args, codes') := (n.args.mapM (codeOf ctx s)).run codes
-    codes := codes'
-    let key := (g.head[i]!, args)
-    match first[key]? with
-    | none => first := first.insert key i
-    | some j =>
-      if !differ i j then continue
-      let (x, codes') := (codeOf ctx s i).run codes
-      let (y, codes') := (codeOf ctx s j).run codes'
+          let fields := g.nodes[j]!.args.zip g.nodes[k]!.args
+          if let some (a, b) := fields.find? fun (a, b) => differ a b then
+            if let some e := undecided a b then return (some (e, s.compared), [])
+            found := (a, b) :: found
+  -- Equal arguments of other sorts are in one class, so that only these functions matter.
+  let count := g.numeric.size
+  for k in [0:count] do
+    let place := (s.compared + k) % count
+    let h := g.numeric[place]!
+    let applications := if ctx.justify then s.byHead[h]! else
+      g.uses.applications.filter (g.head[·]! == h)
+    if applications.size < 2 then continue
+    let mut first : Std.HashMap (List (Nat × Int × Nat)) Nat := {}
+    for i in applications do
+      let args := g.nodes[i]!.args
+      let (key, codes') := (args.mapM (codeOf ctx s)).run codes
       codes := codes'
-      if x == y then continue
-      if let some pair := (n.args.zip g.nodes[j]!.args).find? fun (a, b) => differ a b then
-        found := pair :: found
-  return found.reverse
+      match first[key]? with
+      | none => first := first.insert key i
+      | some j =>
+        if !differ i j then continue
+        let (x, codes') := (codeOf ctx s i).run codes
+        let (y, codes') := (codeOf ctx s j).run codes'
+        codes := codes'
+        if x == y then continue
+        if let some (a, b) := (args.zip g.nodes[j]!.args).find? fun (a, b) => differ a b then
+          if let some e := undecided a b then return (some (e, place), [])
+          found := (a, b) :: found
+  return (none, found.reverse)
 
 /-- The most products to ask for at once. -/
 def maxProducts : Nat := 20
@@ -1316,7 +1330,7 @@ def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request
       let u := if op matches .wordBinary .lshr _ then u else i
       unless g.asked.contains (i, o) do requests := .bit i u o :: requests
       if u == i then
-        for t in g.uses.all[i]! do
+        for t in g.uses.ruled[i]! do
           if bitwise t then
             if matter t && !g.asked.contains (t, o) then
               requests := .bit t t o :: requests
@@ -1341,7 +1355,7 @@ def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request
     todo := todo.tail
     if symbolic.contains t then continue
     symbolic := symbolic.insert t
-    for i in g.uses.all[t]! do
+    for i in g.uses.ruled[t]! do
       if matter i then
         if isWord i then todo := i :: todo
         else if equations.contains i then todo := g.nodes[i]!.args ++ todo
@@ -1387,7 +1401,7 @@ def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request
         if !g.asked.contains (e, n) && (g.positions.getD other []).length < maxPositions then
           requests := .transfer e n :: requests
       -- Terms that are built from this one.
-      for t in g.uses.all[b.term]! do
+      for t in g.uses.ruled[b.term]! do
         let node := g.nodes[t]!
         let lifts := bitwise t || node.op matches .wordUnary .not _ | .wordUnary .neg _ ||
           node.args[0]? == some b.term &&
@@ -1435,6 +1449,10 @@ partial def luby (i : Nat) : Nat :=
 /-- The most instances to add in one round. -/
 def maxInstances : Nat := 100
 
+/-- Without patterns, almost every choice of terms says something new. It is enough to find this
+many. -/
+def maxFound : Nat := 1000
+
 /-- Where to look for instances. -/
 inductive Scope where
   /-- Match the patterns with terms that matter in the cell. -/
@@ -1449,30 +1467,28 @@ deriving BEq
 def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
   let ctx ← read
   let s ← get
-  let usePatterns := scope != .sorts
-  let marked := s.marks.map (·.2)
-  let quantifiers := marked.filter (ctx.graph.nodes[·]!.op matches .forall ..)
-  let heads := quantifiers.foldl (init := ({} : Std.HashSet Nat)) fun m q =>
-    if !usePatterns then m else (ctx.graph.patterns.getD q []).foldl (init := m) fun m pattern =>
-      pattern.foldl (init := m) fun m t => m.insert ctx.graph.head[t]!
   let g := ctx.graph
-  let (matter, byHead) := if scope != .ground then (s.relevant, s.byHead) else
-    (Array.replicate g.nodes.size true, g.ground.foldl (init := Array.replicate g.nodes.size #[])
-      fun byHead i => byHead.modify g.head[i]! (·.push i))
-  let v := View.ofCell g s.doms s.classes matter marked byHead heads
-  let mut requests := []
+  let marked := s.marks.map (·.2)
+  let quantifiers := marked.filter (g.nodes[·]!.op matches .forall ..)
+  let requests := quantifiers.foldl (init := []) fun requests q =>
+    if s.doms[q]!.itv.isFalse && (g.instances.getD q #[]).all (!·.witness) then
+      .refute q :: requests
+    else requests
+  if !requests.isEmpty then return (requests, false)
+  let byHead := if scope != .ground then s.byHead else
+    g.ground.foldl (init := Array.replicate g.nodes.size #[]) fun byHead i =>
+      byHead.modify g.head[i]! (·.push i)
+  let v := View.ofCell g s.doms s.classes marked byHead
   let mut found : Array Match := #[]
   let mut matching : Matching := {}
   for q in quantifiers do
-    if s.doms[q]!.itv.isFalse then
-      if (ctx.graph.instances.getD q #[]).all (!·.witness) then requests := .refute q :: requests
-    else
-      let (new, m) := (matches_ v usePatterns q).run matching
-      matching := m
-      found := found ++ new
-  let work := ctx.graph.nodes.size + matching.steps
+    if scope == .sorts && found.size ≥ maxFound then break
+    if s.doms[q]!.itv.isFalse then continue
+    let (new, m) := (matches_ v (scope != .sorts) q).run matching
+    matching := m
+    found := found ++ new
+  let work := g.nodes.size + matching.steps
   modify fun s => { s with work := s.work + work }
-  if !requests.isEmpty then return (requests, false)
   let early := found.filter (·.generation < s.generation)
   let refuting := early.filter (·.refutes)
   let chosen := if refuting.isEmpty then early else refuting
@@ -1540,16 +1556,15 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if let some (t, d) := split then
         guess t d
         return ← loop limit restarts nextRestart
-      let pairs := shared ctx s
+      let (undecided, pairs) := shared ctx s
       modify fun s => { s with work := s.work + ctx.graph.nodes.size }
-      let equation (a b : Nat) : Option Nat :=
-        ctx.graph.index[(⟨.eq, [a, b]⟩ : Node)]? <|> ctx.graph.index[(⟨.eq, [b, a]⟩ : Node)]?
-      -- An equation of the problem can be false in the cell without being looked at.
-      let missing (a b : Nat) : Bool := (equation a b).all (!matters ctx s ·)
       -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
-      if let some i := pairs.findSome? fun (a, b) => (equation a b).filter (s.doms[·]!.point?.isNone) then
-        guess i (.bool true)
+      if let some (e, place) := undecided then
+        modify fun s => { s with compared := place }
+        guess e (.bool true)
         return ← loop limit restarts nextRestart
+      -- An equation of the problem can be false in the cell without being looked at.
+      let missing (a b : Nat) : Bool := (ctx.graph.equation a b).all (!matters ctx s ·)
       let mut requests := pairs.filterMap fun (a, b) =>
         if missing a b then some (.equation a b) else none
       requests := unfolds ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
@@ -1620,7 +1635,7 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   let mut ctx := { ctx with
     graph := g, problem, sorts := g.sorts, linears := g.linears, equations
     comparisons := ctx.comparisons ++ comparisons
-    structural := u.structural, divisions := u.divisions, words := u.words, users := u.all
+    structural := u.structural, divisions := u.divisions, words := u.words, users := u.ruled
     numbers := u.constants, linear := u.linear
     enumerated := ctx.enumerated ++ nodes.filter fun i => match g.sorts[i]! with
       | some (.datatype d) => (List.range d.size).all fun c => d.fields c == some []
@@ -1777,8 +1792,11 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
     Result × Graph × Array Step :=
   let g := if rich then ((Graph.addTerms start).run g).2 else g
   let g := (Array.range' start (g.nodes.size - start)).foldl (init := g) fun g i =>
-    if g.nodes[i]!.op matches .forall .. && !g.isOpen i && !g.patterns.contains i then
-      { g with patterns := g.patterns.insert i (g.choosePatterns i) }
+    if g.nodes[i]!.op matches .forall .. && !g.isOpen i then
+      let patterns := (g.patterns[i]?).getD (g.choosePatterns i)
+      { g with
+        patterns := g.patterns.insertIfNew i patterns
+        plans := g.plans.insert i (patterns.map (g.plan i)) }
     else g
   let axioms := g.axioms { p with nodes := g.nodes } start
   let g := { g with pending := #[] }

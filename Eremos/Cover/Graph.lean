@@ -22,8 +22,8 @@ def _root_.Eremos.Op.isFunction : Op → Bool
 
 /-- Ground nodes that the search looks up by what they are, in order. -/
 structure Uses where
-  /-- The nodes that each node is an argument of. -/
-  all : Array (Array Nat) := #[]
+  /-- The nodes that each node is an argument of, without those that no rule is about. -/
+  ruled : Array (Array Nat) := #[]
   /-- The functions among these, and the products of terms. -/
   functions : Array (Array Nat) := #[]
   /-- The equations that a node is a side of. -/
@@ -48,6 +48,11 @@ structure Uses where
   linear : Bool := true
 deriving Inhabited
 
+/-- Whether no rule says anything about the nodes with an operator, because of it or of the sort.
+What is known of them comes from other nodes. -/
+def quiet (op : Op) (sort : Option Srt) : Bool :=
+  op matches .const .. | .apply .. | .forall .. | .witness .. && !(sort matches some (.word _))
+
 /-- Take note of a ground node. `sorts` has the sort of every node up to it, `product` says
 whether it is a product of terms, and `shift` whether it is a shift by a term. -/
 def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (product shift : Bool) :
@@ -55,8 +60,10 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
   let args := n.args.eraseDups
   let use (a : Array (Array Nat)) (l : List Nat) := l.foldl (fun a t => a.modify t (·.push i)) a
   let isWord (t : Nat) : Bool := sorts[t]! matches some (.word _)
+  -- Choose before the update. With a choice inside, the array would be copied each time.
+  let ruled := if quiet n.op sorts[i]! then [] else args
   let u := { u with
-    all := use u.all args
+    ruled := use u.ruled ruled
     functions := if n.op.isFunction || product then use u.functions args else u.functions
     words := if isWord i || args.any isWord then u.words.push i else u.words
     datatypes := match sorts[i]! with
@@ -94,6 +101,20 @@ structure Bit where
   also : List Nat := []
 deriving Inhabited
 
+/-- How to look for instances with one pattern. -/
+structure Plan where
+  pattern : List Nat
+  /-- The first nodes with the operators that the pattern has. Each needs a term. -/
+  heads : List Nat
+  /-- The variables that get a term. Those after the last one that is in the pattern are left to
+  the next instance. -/
+  vars : List (Nat × Srt)
+  /-- What is left without these variables. -/
+  body : Nat
+  /-- Whether the pattern has all of them. -/
+  complete : Bool
+deriving Inhabited
+
 structure Graph where
   nodes : Array Node := #[]
   sorts : Array (Option Srt) := #[]
@@ -127,6 +148,10 @@ structure Graph where
   products : Std.HashMap Monomial Nat := {}
   /-- Patterns of quantifiers, as in `Problem`. -/
   patterns : Std.HashMap Nat (List (List Nat)) := {}
+  plans : Std.HashMap Nat (List Plan) := {}
+  /-- The first applications of the declared functions that have an argument that is a number, or a
+  value that can contain one. -/
+  numeric : Array Nat := #[]
   /-- The generation of nodes that are added. -/
   current : Nat := 0
   /-- The instances of each quantifier. -/
@@ -215,19 +240,26 @@ def push (g : Graph) (n : Node) : Graph :=
     free := g.free.push free, ground, greatest, head := g.head.push head
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
+  let numeric := head == i && n.op matches .apply .. && n.args.any fun a =>
+    g.sorts[a]! matches some .int | some (.word _) | some (.datatype _)
+  let g := if numeric then { g with numeric := g.numeric.push i } else g
   let product := n.op matches .mul && linear == .term i
   let g := g.enroll i n product
   -- Take this out of the graph, so that it is updated in place.
   let u := g.uses
   let g := { g with uses := {} }
   let u := { u with
-    all := u.all.push #[], functions := u.functions.push #[]
+    ruled := u.ruled.push #[], functions := u.functions.push #[]
     equations := u.equations.push #[], branches := u.branches.push #[] }
   let shift := match n with
     | ⟨.wordBinary .shl _, [_, o]⟩ | ⟨.wordBinary .lshr _, [_, o]⟩ =>
       !g.linears[o]!.terms.isEmpty
     | _ => false
   { g with uses := if free.isEmpty then u.add g.sorts i n product shift else u }
+
+/-- The equation between two terms, if there is one. -/
+def equation (g : Graph) (a b : Nat) : Option Nat :=
+  g.index[(⟨.eq, [a, b]⟩ : Node)]? <|> g.index[(⟨.eq, [b, a]⟩ : Node)]?
 
 /-- Whether a node is a product of terms that are not constant. -/
 def isProduct (g : Graph) (i : Nat) : Bool := g.nodes[i]!.op matches .mul && g.linears[i]! == .term i
@@ -664,6 +696,19 @@ def choosePatterns (g : Graph) (q : Nat) : List (List Nat) := Id.run do
       pattern := a :: pattern
       left := left.filter (!free.contains ·)
   return [pattern]
+
+/-- Work out how to look for instances of a quantifier with a pattern. If that is empty, any terms
+of the right sorts will do. -/
+def plan (g : Graph) (q : Nat) (pattern : List Nat) : Plan :=
+  let (vars, _) := g.variables q
+  let has (x : Nat × Srt) : Bool := pattern.any fun t => g.free[t]!.contains x
+  let count := if pattern.isEmpty then vars.length
+    else vars.length - (vars.reverse.takeWhile (!has ·)).length
+  let vars := vars.take count
+  let heads := pattern.flatMap fun t => (g.below t).toList.filterMap fun a =>
+    if g.isOpen a && !(g.nodes[a]!.op matches .var ..) then some g.head[a]! else none
+  { pattern, vars, heads := heads.eraseDups, complete := vars.all has
+    body := (List.range count).foldl (init := q) fun q _ => g.nodes[q]!.args.headD 0 }
 
 end Graph
 

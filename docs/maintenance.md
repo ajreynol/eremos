@@ -148,6 +148,13 @@ To measure a change, compare two builds on SMT-LIB files:
 scripts/benchmark.py DIR --solver OLD --solver NEW
 ```
 
+For small differences, run both builds on each file in turn and compare CPU time. If one runs after
+the other, a busy or hot machine can differ by more than the change does.
+
+Lean updates an array in place only if nothing else refers to it, and otherwise copies all of it.
+That includes a structure that still has the array, and a choice such as `if b then a else a.push x`
+inside an update of that structure. Choose first, and then update.
+
 Use `--held-out` before recording a result in the [plan](plan.md), and do not tune on
 those files.
 

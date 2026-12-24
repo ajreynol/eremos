@@ -201,6 +201,13 @@ def dividing (rest : String) (lines : List String) : Bool :=
 #guard outputs "(declare-sort U 0) (declare-fun P (U) Bool) (declare-fun Q (U) Bool)
   (assert (forall ((x U)) (=> (P x) (Q x)))) (assert (exists ((x U)) (P x)))
   (assert (forall ((x U)) (not (Q x)))) (check-sat)" ["unsat"]
+-- All `f (.. (f a))` are equal, so the pattern matches in one way. There are `20 ^ 20` ways to go
+-- through the terms.
+def nested (x : String) : String := (List.range 20).foldl (fun t _ => s!"(f {t})") x
+#guard outputs (s!"(declare-sort U 0) (declare-fun P (U) Bool) (declare-fun f (U) U)
+  (declare-const a U) (assert (= (f a) a)) (assert (P {nested "a"}))
+  (assert (forall ((x U)) (! (not (P {nested "x"})) :pattern ((P {nested "x"}))))) (check-sat)")
+  ["unsat"]
 -- The quantifier inside gets its own instance, for a witness that depends on `a`.
 #guard outputs "(declare-sort U 0) (declare-fun R (U U) Bool) (declare-const a U)
   (assert (forall ((x U)) (exists ((y U)) (R x y)))) (assert (forall ((y U)) (not (R a y))))
