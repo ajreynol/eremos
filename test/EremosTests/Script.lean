@@ -282,6 +282,15 @@ def real (assertions : String) : List String := Script.output (
 -- Quantifiers.
 #guard real "(assert (forall ((z Real)) (< z x)))" == ["unsat"]
 #guard real "(assert (forall ((z Real)) (=> (< x z) (< y z)))) (assert (< x y))" == ["unsat"]
+#guard real "(assert (forall ((z Real)) (or (< z x) (> z y))))" == ["sat"]
+#guard real "(assert (forall ((v Real) (w Real)) (=> (< v w) (exists ((u Real)) (< v u w)))))"
+  == ["sat"]
+#guard real "(assert (forall ((v Real) (w Real)) (=> (<= v w) (exists ((u Real)) (< v u w)))))"
+  == ["unsat"]
+-- The integer between a real number and the next one.
+#guard real "(assert (forall ((z Real)) (exists ((k Int)) (and (<= k z) (< z (+ k 1))))))" == ["sat"]
+#guard real "(assert (forall ((z Real)) (exists ((k Int)) (and (< k z) (< z (+ k 1))))))"
+  == ["unsat"]
 
 /-! ## Models with functions, declared sorts and datatypes -/
 

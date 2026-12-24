@@ -25,6 +25,16 @@ structure Row where
   coeffs : Array Int
 deriving Inhabited, Repr
 
+/-- More than any variable. Larger literals are slow, since they are read from a string where they
+are used. -/
+@[inline] def noVariable : Nat := 4294967295
+
+/-- Take `x` out of an array, where the order does not matter. -/
+def removeFrom (a : Array Nat) (x : Nat) : Array Nat :=
+  match a.idxOf? x with
+  | some i => (a.swapIfInBounds i (a.size - 1)).pop
+  | none => a
+
 namespace Row
 
 /-- The position of a variable. -/
@@ -60,8 +70,8 @@ def substitute (r : Row) (c : Int) (d : Row) : Row × Array Nat × Array Nat := 
   let mut i := 0
   let mut j := 0
   while i < r.vars.size || j < d.vars.size do
-    let u := r.vars.getD i (2 ^ 60)
-    let v := d.vars.getD j (2 ^ 60)
+    let u := r.vars.getD i noVariable
+    let v := d.vars.getD j noVariable
     if u < v then
       if u != x then
         vars := vars.push u
@@ -217,7 +227,7 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
         let mut cols := s.cols
         s := { s with cols := #[] }
         for v in fresh do cols := cols.modify v (·.push i)
-        for v in gone do cols := cols.modify v (·.erase i)
+        for v in gone do cols := cols.modify v (removeFrom · i)
         s := { s with rows := s.rows.set! i other, cols, work := s.work + 1 }
   return s
 

@@ -252,6 +252,90 @@ partial def established (s : Search) (fact : Dom) (e : Nat) : Nat :=
     let entry := s.trail[e - 1]!
     if entry.old.subset fact then established s fact entry.previous else e
 
+/-! ### Nodes with Booleans alone
+
+These are most of the nodes in many problems, so what the rules say about them is computed directly
+here. The checker uses the rules. -/
+
+/-- What is known of a Boolean: `1` if it is true, `0` if it is false, and else `2`. -/
+@[inline] def truthOf (d : Dom) : UInt8 := match d with
+  | .num ⟨some l, some h⟩ _ => if l == h then (if l == 0 then 0 else 1) else 2
+  | _ => 2
+
+/-- What a node implies about its arguments and itself, if these are all Booleans. Nothing that is
+known already is returned. `r` is what is known of the node. -/
+@[specialize] def deduceBooleans (isBool : Nat → Bool) (get : Nat → UInt8) (i : Nat) (n : Node) :
+    Option (List (Nat × Bool)) :=
+  match n.op, n.args with
+  | .not, [a] =>
+    let (r, x) := (get i, get a)
+    if r == 2 then if x == 2 then some [] else some [(i, x == 0)]
+    else if x == 1 - r then some [] else some [(a, r == 0)]
+  | .and, [a, b] => some (connect (get i) (get a) (get b) 1 a b)
+  | .or, [a, b] => some (connect (get i) (get a) (get b) 0 a b)
+  | .eq, [a, b] =>
+    if !isBool a then none
+    else
+      let (r, x, y) := (get i, get a, get b)
+      if r == 2 then if x == 2 || y == 2 then some [] else some [(i, x == y)]
+      else if x == 2 then if y == 2 then some [] else some [(a, (r == 1) == (y == 1))]
+      else if y == 2 || (r == 1) != (x == y) then some [(b, (r == 1) == (x == 1))] else some []
+  | .ite, [c, a, b] =>
+    if !isBool a then none
+    else
+      let (r, t, x, y) := (get i, get c, get a, get b)
+      let same (z : UInt8) (u : Nat) : List (Nat × Bool) :=
+        if r == z then [] else if z == 2 then [(u, r == 1)] else [(i, z == 1)]
+      if t == 1 then some (same x a)
+      else if t == 0 then some (same y b)
+      else if r == 2 then if x == y && x != 2 then some [(i, x == 1)] else some []
+      else if x == 1 - r then some [(c, false)]
+      else if y == 1 - r then some [(c, true)]
+      else some []
+  | _, _ => none
+where
+  /-- For a conjunction, `unit` is `1`, and for a disjunction it is `0`. -/
+  @[inline] connect (r x y unit : UInt8) (a b : Nat) : List (Nat × Bool) :=
+    let zero := 1 - unit
+    if x == zero || y == zero then if r == zero then [] else [(i, zero == 1)]
+    else if r == unit then
+      if x == unit then if y == unit then [] else [(b, unit == 1)]
+      else if y == unit then [(a, unit == 1)] else [(a, unit == 1), (b, unit == 1)]
+    else if x == unit then if y == unit then [(i, unit == 1)]
+      else if r == zero then [(b, zero == 1)] else []
+    else if r == zero && y == unit then [(a, zero == 1)] else []
+
+/-- `explainNode` for nodes with Booleans alone. -/
+def explainBooleans (isBool : Nat → Bool) (n : Node) (i t : Nat) (target : Dom) (e : Nat)
+    (s : Search) : Option (List (Nat × Dom)) := Id.run do
+  unless n.op matches .and | .or | .not | .eq | .ite do return none
+  let terms := i :: n.args
+  let mut facts : List (Nat × Nat × UInt8) := []
+  let mut fixed : List (Nat × UInt8) := []
+  for u in terms do
+    if facts.any (·.2.1 == u) || fixed.any (·.1 == u) then continue
+    let (d, last) := before s u e
+    let x := truthOf d
+    if x == 2 then continue
+    if truthOf (s.root.getD u .any) == x then fixed := (u, x) :: fixed
+    else facts := (established s (.bool (x == 1)) last, u, x) :: facts
+  let suffice (facts : List (Nat × Nat × UInt8)) : Bool :=
+    let get (u : Nat) : UInt8 := match facts.find? (·.2.1 == u) with
+      | some (_, _, x) => x
+      | none => (fixed.lookup u).getD 2
+    match deduceBooleans isBool get i n with
+    | some found =>
+      found.any (fun (u, b) => get u == (if b then 0 else 1) || u == t && (Dom.bool b).subset target) ||
+        (get t != 2 && (Dom.bool (get t == 1)).subset target)
+    | none => false
+  unless (deduceBooleans isBool (fun _ => 2) i n).isSome && suffice facts do return none
+  -- Leave out facts, the latest first.
+  let sorted := facts.mergeSort fun a b => a.1 ≥ b.1
+  let kept := sorted.foldl (init := sorted) fun kept f =>
+    let less := kept.filter (·.2.1 != f.2.1)
+    bif suffice less then less else kept
+  return some (kept.map fun (_, u, x) => (u, .bool (x == 1)))
+
 /-- Facts that suffice for the rule of node `i` to restrict `t` to `target` before
 entry `e`. -/
 def explainNode (n : Node) (i t : Nat) (target : Dom) (e : Nat) (s : Search) :
@@ -355,7 +439,12 @@ def explainEqual (p : Problem) (links : List Link) (goal : Goal) (t : Nat) (targ
 def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat × Dom)) := do
   let s ← get
   match r with
-  | .node i => return explainNode (← read).problem.nodes[i]! i t target e s
+  | .node i =>
+    let ctx ← read
+    let n := ctx.graph.nodes[i]!
+    match explainBooleans (ctx.sorts.getD · none == some .bool) n i t target e s with
+    | some facts => return facts
+    | none => return explainNode n i t target e s
   | .cover j =>
     -- The first member is the one that was implied.
     return s.covers[j]!.toList.tail.map fun (u, d) => (u, (before s u e).1.complement d)
@@ -376,10 +465,16 @@ def maxChanges : Option Srt → Nat
 /-- Look at everything that depends on a term's domain. -/
 def notify (ctx : Context) (s : Search) (t : Nat) : Search := Id.run do
   let mut s := { s with terms := s.terms.push t }
-  unless s.waiting[t]! || quiet ctx.graph.nodes[t]!.op ctx.sorts[t]! do
+  -- Whether a node with Booleans alone implies nothing new. It is looked at when more is known.
+  let nothing (s : Search) (n : Node) (u : Nat) : Bool :=
+    match deduceBooleans (ctx.sorts.getD · none == some .bool) (truthOf <| s.doms.getD · .any) u n with
+    | some [] => true
+    | _ => false
+  let n := ctx.graph.nodes[t]!
+  unless s.waiting[t]! || quiet n.op ctx.sorts[t]! || nothing s n t do
     s := { s with nodes := s.nodes.push t, waiting := s.waiting.set! t true }
   for u in ctx.users[t]! do
-    unless s.waiting[u]! do
+    unless s.waiting[u]! || nothing s ctx.graph.nodes[u]! u do
       s := { s with nodes := s.nodes.push u, waiting := s.waiting.set! u true }
   return s
 
@@ -470,9 +565,13 @@ def record (r : Reason) : SearchM Unit := do
 
 def visitNode (i : Nat) : SearchM Unit := do
   modify fun s => { s with waiting := s.waiting.set! i false, work := s.work + 1 }
-  let facts :=
+  let ctx ← read
+  let n := ctx.graph.nodes[i]!
+  let facts : List (Nat × Dom) :=
     let doms := (← get).doms
-    implied (doms.getD · .any) i ((← read).problem.nodes[i]!)
+    match deduceBooleans (ctx.sorts.getD · none == some .bool) (truthOf <| doms.getD · .any) i n with
+    | some facts => facts.map fun (t, b) => (t, Dom.bool b)
+    | none => implied (doms.getD · .any) i n
   let mut changed := false
   for (t, d) in facts do
     if (← get).conflict.isNone then
@@ -691,6 +790,56 @@ one where the learned cover implies something. That is often much lower. But mos
 them is about other parts of the problem, and would have to be found again. -/
 def maxJump : Nat := 3
 
+/-- A fact that a conflict needs, with the entry that established it. -/
+structure Needed where
+  place : Nat
+  entry : Entry
+  fact : Dom
+
+/-- What is known about whether facts follow from earlier ones that a conflict needs. -/
+structure Shorten where
+  /-- Facts that follow, by the place of the entry that established them, with the reasons. -/
+  holds : Std.HashMap Nat (Dom × Reason) := {}
+  /-- Facts that do not, or for which it took too long. -/
+  fails : Std.HashMap Nat Dom := {}
+  /-- How many more reasons can be looked at. -/
+  left : Nat
+
+/-- The most reasons to look at to leave out facts of one learned cover. -/
+def maxReasons : Nat := 200
+
+/-- Whether a fact follows from those in `facts` that were established before it, which are given by
+term. It cannot if something it depends on has a basis that none of them has. -/
+partial def follows (facts : Std.HashMap Nat (List Needed)) (bases : Std.HashSet Nat) (f : Needed) :
+    StateT Shorten SearchM Bool := do
+  let known ← get
+  if known.holds[f.place]?.any (·.1.subset f.fact) then return true
+  if known.fails[f.place]?.any (f.fact.subset ·) then return false
+  let fail : StateT Shorten SearchM Bool := do
+    modify fun k => { k with fails := k.fails.insert f.place f.fact }
+    return false
+  if known.left == 0 then return ← fail
+  let reason ← match f.entry.goal with
+    | some goal => some <$> reasonFor goal
+    | none => pure f.entry.reason
+  let some reason := reason | return ← fail
+  modify fun k => { k with left := k.left - 1 }
+  let s ← getThe Search
+  let mut open_ : List Needed := []
+  for (t, d) in ← explain reason f.entry.term f.fact f.place do
+    for fact in d.facts do
+      let place := established s fact (before s t f.place).2
+      if place == 0 then continue
+      let entry := s.trail[place - 1]!
+      if entry.level == 0 then continue
+      if (facts.getD t []).any fun g => g.place < f.place && g.fact.subset fact then continue
+      if !bases.contains entry.basis then return ← fail
+      open_ := { place := place - 1, entry, fact } :: open_
+  for g in open_ do
+    unless ← follows facts bases g do return ← fail
+  modify fun k => { k with holds := k.holds.insert f.place (f.fact, reason) }
+  return true
+
 /-- Learn from a conflict, and undo at least the level that it depends on. Returns whether the
 problem is refuted. -/
 def learn (conflict : Conflict) : SearchM Bool := do
@@ -718,8 +867,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
   -- others have a lower one. Those that hold at level `0` are explained too.
   let mut hints : List (Nat × Reason) := []
   let mut unique : Option (Entry × Dom) := none
-  let mut others : Array (Nat × Dom) := #[]
-  let mut implied := 0
+  let mut others : Array Needed := #[]
   while !left.isEmpty do
     let key := left.maxD 0
     left := left.erase key
@@ -739,10 +887,24 @@ def learn (conflict : Conflict) : SearchM Bool := do
       for (t, d) in ← explain r entry.term fact i do left ← need left t d i
     | none =>
       if unique.isNone then unique := some (entry, fact)
-      else
-        implied := max implied entry.basis
-        let parts := if fact.hasOpposite then [fact] else fact.facts
-        others := others ++ (parts.map (entry.term, ·)).toArray
+      others := others.push { place := i, entry, fact }
+  -- The first one is `unique`. Leave out others that follow from the rest.
+  if others.size > 2 then
+    let facts := others.foldl (init := ({} : Std.HashMap Nat (List Needed))) fun m f =>
+      m.insert f.entry.term (f :: m.getD f.entry.term [])
+    let bases := others.foldl (·.insert ·.entry.basis) ({} : Std.HashSet Nat)
+    let first := (others.map (·.place))[0]?.getD 0
+    let (kept, known) ← (others.filterM fun (f : Needed) => do
+      if f.place == first || f.entry.reason.isNone && f.entry.goal.isNone then return true
+      return !(← follows facts bases f)).run { left := maxReasons }
+    others := kept
+    hints := known.holds.fold (init := hints) fun hints i (_, r) => (i, r) :: hints
+  let mut implied := 0
+  let mut excluded : List (Nat × Dom) := []
+  for f in others.toList.tail do
+    implied := max implied f.entry.basis
+    let parts := if f.fact.hasOpposite then [f.fact] else f.fact.facts
+    excluded := excluded ++ parts.map (f.entry.term, ·)
   let reasons := (hints.mergeSort fun a b => a.1 ≤ b.1).map (·.2) ++ conflict.hint.toList
   modify fun s => { s with bump := s.bump * 1.05 }
   if (← get).bump > 1e100 then
@@ -756,7 +918,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
   | some (entry, fact) =>
     let root := (← get).root
     let negate (t : Nat) (fact : Dom) : Nat × Dom := (t, (root.getD t .any).complement fact)
-    let c := negate entry.term fact :: others.toList.map fun (t, fact) => negate t fact
+    let c := negate entry.term fact :: excluded.map fun (t, fact) => negate t fact
     let target := if implied + maxJump < entry.basis then entry.basis - 1
       else min implied (entry.basis - 1)
     backtrack target
@@ -2353,7 +2515,7 @@ partial def witnessesOf (g : Graph) (q : Nat) : List Nat :=
 def maxCounters : Nat := 10
 
 /-- How deep searches for counterexamples may be nested. -/
-def maxDepth : Nat := 4
+def maxDepth : Nat := 12
 
 mutual
 

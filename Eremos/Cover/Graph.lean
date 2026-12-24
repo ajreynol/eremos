@@ -367,6 +367,20 @@ def addLinear (x : Linear) : GraphM Nat := do
     empty := false
   return sum
 
+/-- Add a sum of multiples of numbers, divided by `d`, as a real term. -/
+def addQuotient (const : Int) (terms : List (Nat × Int)) (d : Int) : GraphM Nat := do
+  let mut sum ← add ⟨.real (const / d), []⟩
+  let mut empty := const == 0
+  for (t, c) in terms do
+    let n ← match (← get).sorts.getD t none with
+      | some .real => pure t
+      | some (.word _) => do add ⟨.toReal, [← add ⟨.wordToInt, [t]⟩]⟩
+      | _ => add ⟨.toReal, [t]⟩
+    let m ← if c == d then pure n else do add ⟨.realMul, [← add ⟨.real (c / d), []⟩, n]⟩
+    sum ← if empty then pure m else add ⟨.realAdd, [sum, m]⟩
+    empty := false
+  return sum
+
 /-- The term that `addLinear` gives for an expression over integers, if it is there. -/
 def linear? (g : Graph) (x : Linear) : Option Nat := do
   let find (n : Node) : Option Nat := g.index[n]?

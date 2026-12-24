@@ -808,7 +808,34 @@ without real numbers take 0 to 4% more time.
 - **Division by a literal is a product.** Division by other terms is known where the divisor
   has one value, and so are products.
 
-**What is missing:** products of real terms that both have many values, and division by terms.
+- **An instance for a real variable is a bound that the counterexample has for it,** or the middle
+  between two bounds that are both strict, as in Ferrante and Rackoff's quantifier elimination. If
+  an integer variable is compared with a real term, its bound is that term rounded down.
+
+**Speed of the search.** These came from profiles of problems with real numbers, and help others:
+
+- **Booleans are propagated without the rules.** What `and`, `or`, `not`, `=` and `ite` imply for
+  Booleans is computed from three small numbers, and a node is not looked at if that is nothing. The
+  checker still uses the rules. This took 28% off the time for quantifier-free real problems.
+- **A learned cover leaves out facts that follow from its others.** It gets 5 to 55% shorter, and
+  12% less time is needed. The checker needs the reasons for these facts as further hints.
+
+**What did not help:** covers that say which of two bounds on the same sum implies the other. With
+hundreds of them, the search solved the same problems.
+
+**Results.** On samples of 216 and 215 files from eight logics with real numbers, at 5 seconds:
+
+| | Sample used for development | Held-out sample |
+| --- | ---: | ---: |
+| Eremos | 159 | 148 |
+| cvc5 1.4.3 (development version), default options | 182 | 168 |
+
+The gap is in `LRA`, for formulas with up to ten alternations of quantifiers, and in `QF_LRA` and
+`QF_RDL`, where Eremos finds 400 to 900 conflicts a second.
+
+**What is missing:** products of real terms that both have many values, and division by terms. A
+search for a counterexample does not reuse the instances of inner quantifiers that an earlier one
+found, although they could be instances for other values of the outer variables too.
 
 ## Measuring success
 

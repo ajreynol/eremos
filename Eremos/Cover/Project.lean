@@ -13,6 +13,9 @@ many like it. So the terms for the variables should say where the values come fr
   small constant. The facts that made the body false hold for that too, and there are finitely
   many such terms. This is quantifier elimination as in Cooper's method, but only for the case
   that the counterexample is in.
+* **A real number** is the closest bound too, if it may be equal to it. Otherwise it is the middle
+  between the closest bounds, or `1` away from the only one. This is quantifier elimination as in
+  Ferrante and Rackoff's method, again only for one case.
 * **Any other value** is that of some term that has it, or of one whose value also makes the body
   false, or a literal.
 
@@ -21,10 +24,12 @@ Nothing here is proven: every instance follows from its quantifier.
 
 namespace Eremos.Cover
 
-/-- A sum that is not negative in the counterexample, or that is `0`. -/
+/-- A sum that is not negative in the counterexample, or that is `0`, or positive if `strict`.
+Only facts about real numbers are strict. -/
 structure Fact where
   sum : Linear
   equal : Bool := false
+  strict : Bool := false
 deriving Inhabited
 
 /-- What is known of the counterexample. -/
@@ -72,6 +77,40 @@ def facts (c : Counter) : List Fact := Id.run do
     | _ => pure ()
   return found
 
+/-- The value of a number, which can be real. -/
+def realAt (c : Counter) (i : Nat) : Rat := match c.values.getD i none <|> c.graph.value i with
+  | some (.real q) => q
+  | _ => c.numberAt i
+
+def realOf (c : Counter) (x : Linear) : Rat :=
+  x.terms.foldl (fun q (t, k) => q + k * c.realAt t) x.const
+
+/-- The facts that made the bodies false, about real numbers. -/
+def realFacts (c : Counter) : List Fact := Id.run do
+  let mut found := []
+  for i in c.marks do
+    if c.isKnown i then continue
+    let some truth := c.doms[i]!.point? | continue
+    let difference (a b : Nat) : Linear :=
+      (c.graph.quotients[b]!.add (c.graph.quotients[a]!.scale (-1))).sum
+    match c.graph.nodes[i]! with
+    | ⟨.realLe, [a, b]⟩ =>
+      let x := difference a b
+      found := (if truth != 0 then { sum := x } else { sum := x.scale (-1), strict := true }) :: found
+    | ⟨.eq, [a, b]⟩ =>
+      if c.graph.sorts[a]! != some .real then continue
+      let x := difference a b
+      if truth != 0 then found := { sum := x, equal := true } :: found
+      else found := { sum := if c.realOf x < 0 then x.scale (-1) else x, strict := true } :: found
+    | _ => pure ()
+  return found
+
+/-- Terms of a fact that all stand for integers make it one about integers. -/
+def round (c : Counter) (f : Fact) : Fact ⊕ Fact :=
+  if f.sum.isInteger c.graph.sorts then
+    .inl { sum := if f.strict then f.sum.add { const := -1 } else f.sum, equal := f.equal }
+  else .inr f
+
 /-- The most terms to replace in one fact. -/
 def maxReplaced : Nat := 100
 
@@ -105,6 +144,24 @@ def simplify (c : Counter) (vars : List Nat) (f : Fact) (modulus : Int) :
       unless c.isKnown t do fixed := t :: fixed
       x := without.add value
   return ({ f with sum := x }, modulus, fixed)
+
+/-- A fact about real numbers with variables and known terms alone, and the terms that must keep
+their values. -/
+def simplifyReal (c : Counter) (vars : List Nat) (f : Fact) : Fact × List Nat := Id.run do
+  let mut (x, fixed) := (f.sum, [])
+  for _ in [0:maxReplaced] do
+    let next := x.terms.find? fun (t, _) =>
+      !vars.contains t && !(c.isKnown t && t < c.size)
+    let some (t, k) := next | break
+    let without := x.sub ((Linear.term t).scale k)
+    let y : Quotient ← match c.graph.nodes[t]!, c.isKnown t with
+      | ⟨.ite, [b, u, v]⟩, false =>
+        pure c.graph.quotients[if c.numberAt b != 0 then u else v]!
+      | _, known =>
+        unless known do fixed := t :: fixed
+        pure (.const (c.realAt t))
+    x := (without.scale y.den).add (y.sum.scale k)
+  return ({ f with sum := x }, fixed)
 
 /-- What a variable becomes: a sum divided by a number. -/
 structure Solution where
@@ -146,6 +203,40 @@ def eliminate (c : Counter) : List Nat → List Fact → (modulus : Int) → Lis
     let replaced := here.map fun f =>
       { f with sum := ((rest f.sum).scale k).add (sum.scale (coefficient f.sum)) }
     { var := v, sum, divisor := k } :: eliminate c vars (replaced ++ others) (k * modulus)
+
+/-- Eliminate real variables one after the other. Also returns the facts that this leaves. -/
+def eliminateReal (c : Counter) : List Nat → List Fact → List Solution × List Fact
+  | [], facts => ([], facts)
+  | v :: vars, facts =>
+    let coefficient (x : Linear) : Int := (x.terms.lookup v).getD 0
+    let rest (x : Linear) : Linear := x.sub ((Linear.term v).scale (coefficient x))
+    let here := facts.filter (coefficient ·.sum != 0)
+    let others := facts.filter (coefficient ·.sum == 0)
+    -- What `k * v` is or is compared with because of a fact, with `k > 0`.
+    let solve (x : Linear) : Nat × Linear :=
+      let k := coefficient x
+      (k.natAbs, if k > 0 then (rest x).scale (-1) else rest x)
+    let closest (lower : Bool) : Option (Nat × Linear × Rat × Bool) :=
+      here.foldl (init := none) fun best f =>
+        if (coefficient f.sum > 0) != lower then best
+        else
+          let (k, x) := solve f.sum
+          let q := c.realOf x / k
+          let better := best.all fun (_, _, r, strict) =>
+            (if lower then r < q else q < r) || (q == r && f.strict && !strict)
+          if better then some (k, x, q, f.strict) else best
+    let (k, sum) : Nat × Linear := match here.find? (·.equal) with
+      | some f => solve f.sum
+      | none => match closest true, closest false with
+        | some (k, x, _, false), _ | _, some (k, x, _, false) => (k, x)
+        | some (k, x, _), some (l, y, _) => (2 * k * l, (x.scale l).add (y.scale k))
+        | some (k, x, _), none => (k, x.add { const := k })
+        | none, some (k, x, _) => (k, x.sub { const := k })
+        | none, none => (1, {})
+    let replaced := here.map fun f =>
+      { f with sum := ((rest f.sum).scale k).add (sum.scale (coefficient f.sum)) }
+    let (solutions, facts) := eliminateReal c vars (replaced ++ others)
+    ({ var := v, sum, divisor := k } :: solutions, facts)
 
 /-- The arguments of functions and of products that a fact needs. They keep their values. -/
 partial def variablesOf (c : Counter) (vars : List Nat) (t : Nat) : List Nat :=
@@ -254,23 +345,33 @@ def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.H
   let sorts := c.graph.sorts
   let mut done := if exact then {} else chosen
   let isInt (v : Nat) : Bool := c.graph.sorts[v]! == some .int
-  let ints := vars.filter isInt
-  let simple := c.facts.foldl (init := ([], 1, [])) fun (facts, modulus, fixed) f =>
-    let (f, modulus, more) := c.simplify ints f modulus
+  let isReal (v : Nat) : Bool := c.graph.sorts[v]! == some .real
+  let numbers := vars.filter fun v => isInt v || isReal v
+  let split (facts : List Fact) : List Fact × List Fact := (facts.map c.round).partitionMap id
+  let (rounded, reals) := split c.realFacts
+  let simple := (c.facts ++ rounded).foldl (init := ([], 1, [])) fun (facts, modulus, fixed) f =>
+    let (f, modulus, more) := c.simplify (vars.filter isInt) f modulus
     (f :: facts, modulus, more ++ fixed)
   let (facts, modulus, fixed) := simple
+  let reals := reals.map (c.simplifyReal numbers)
   let applied := c.marks.toList.filter fun i =>
     !c.isKnown i && c.graph.nodes[i]!.op.isFunction
-  let fixed := (fixed ++ applied).flatMap (c.variablesOf ints)
+  let fixed := (reals.flatMap (·.2) ++ fixed ++ applied).flatMap (c.variablesOf numbers)
+  -- Real variables come first. That can leave facts about integers.
+  let (solutions, others) := c.eliminateReal
+    (vars.filter fun v => isReal v && !exact && !done.contains v && !fixed.contains v)
+    (reals.map (·.1))
+  let (rounded, mixed) := split others
+  let facts := rounded ++ facts
   let mut left := []
   for v in vars do
-    if done.contains v then continue
+    if done.contains v || solutions.any (·.var == v) then continue
     let isLeft := isInt v && !exact && !fixed.contains v && modulus.natAbs < 2 ^ 32
     if isLeft then left := v :: left
     else
       let t ← match c.values.getD v none with
         | some value =>
-          let search := !(sorts[v]! matches some .bool) && !(isInt v && !exact)
+          let search := !(sorts[v]! matches some .bool) && !(numbers.contains v && !exact)
           match c.argument v <|> (if search then c.anyWith v value else none) with
           | some t => pure t
           | none =>
@@ -292,13 +393,36 @@ def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.H
     x.terms.foldl (init := { const := x.const }) fun x (t, k) =>
       if known.contains t then x.add { const := k * c.numberAt t }
       else x.add ((Linear.term t).scale k)
-  let facts := facts.map fun f => { f with sum := settle f.sum }
+  let mut facts := facts.map fun f => { f with sum := settle f.sum }
+  -- An integer is at most a real number if it is at most that number rounded down. The rounded
+  -- number is a new term, which gets the next index in the counterexample.
+  let mut c := { c with values :=
+    c.values ++ Array.replicate (c.graph.nodes.size - c.values.size) none }
+  if !left.isEmpty then
+    for f in mixed do
+      let (ints, reals) := f.sum.terms.partition fun (t, _) =>
+        (sorts[t]!).any Srt.isNumber && !done.contains t
+      if ints.isEmpty then continue
+      -- `ints + rest > 0` says that `-ints ≤ -⌊-rest⌋ - 1`.
+      let sign : Int := if f.strict then -1 else 1
+      let rest := (⟨f.sum.const, reals⟩ : Linear).scale sign
+      let t ← Graph.add ⟨.floor, [← Graph.addQuotient rest.const
+        (rest.terms.map fun (t, k) => (done.getD t t, k)) 1]⟩
+      let i := c.values.size
+      done := done.insert i t
+      let ints : Linear := { const := if f.strict then -1 else 0, terms := ints }
+      let fact : Fact := { equal := f.equal, sum := ints.add ((Linear.term i).scale sign) }
+      facts := fact :: facts
+      c := { c with values := c.values.push (some (.int (c.realOf rest).floor)) }
   for s in (c.eliminate left facts modulus).reverse do
     let mut sum : Linear := { const := s.sum.const }
     for (t, k) in s.sum.terms do sum := sum.add ((Linear.term (done.getD t t)).scale k)
     let t ← Graph.addLinear sum
-    let t ← if s.divisor == 1 then pure t else Graph.add ⟨.div s.divisor, [t]⟩
+    let t ← if s.divisor == (1 : Int) then pure t else Graph.add ⟨.div s.divisor, [t]⟩
     done := done.insert s.var t
+  for s in solutions.reverse do
+    let terms := s.sum.terms.map fun (t, k) => (done.getD t t, k)
+    done := done.insert s.var (← Graph.addQuotient s.sum.const terms s.divisor)
   return vars.mapM (done[·]?)
 
 end Eremos.Cover
