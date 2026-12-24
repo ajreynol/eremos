@@ -22,6 +22,8 @@ structure View where
   /-- The terms that matter in the cell, by their operators, for those in patterns. -/
   terms : Std.HashMap Nat (Array Nat) := {}
   relevant : Array Bool
+  /-- All relevant terms that are not constants, by the first node with their operator. -/
+  byHead : Array (Array Nat) := #[]
   /-- One relevant term of each class, by sorts, those of early instances first. Few
   quantifiers need this. -/
   ofSort : Thunk (Std.HashMap Srt (Array Nat)) := .pure {}
@@ -34,7 +36,7 @@ def root (v : View) (t : Nat) : Nat := v.classes.root.getD t t
 its first node, and `heads` are the operators to match. -/
 def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (relevant : Array Bool)
     (marked : Array Nat) (byHead : Array (Array Nat)) (heads : Std.HashSet Nat) : View := Id.run do
-  let mut v : View := { graph, doms, classes, relevant }
+  let mut v : View := { graph, doms, classes, relevant, byHead }
   let mut terms := v.terms
   for h in heads do
     if graph.nodes[h]!.op.isFunction then
@@ -114,27 +116,104 @@ partial def matchTerm (v : View) (base : Nat) (pattern t : Nat) (found : Found) 
     let mut all := []
     for u in v.equals t do
       if g.head[u]! == g.head[pattern]! && v.relevant[u]! then
-        all := (← matchArgs v base (n.args.zip g.nodes[u]!.args) found) ++ all
+        all := (← matchArgs v base n.args g.nodes[u]!.args found) ++ all
     return all
 where
-  matchArgs (v : View) (base : Nat) : List (Nat × Nat) → Found → StateM Nat (List Found)
-    | [], found => return [found]
-    | (p, t) :: rest, found => do
-      let mut all := []
-      for f in ← matchTerm v base p t found do all := (← matchArgs v base rest f) ++ all
-      return all
+  matchArgs (v : View) (base : Nat) : List Nat → List Nat → Found → StateM Nat (List Found)
+    | p :: ps, t :: ts, found => do
+      match ← matchTerm v base p t found with
+      | [] => return []
+      | [f] => matchArgs v base ps ts f
+      | fs =>
+        let mut all := []
+        for f in fs do all := (← matchArgs v base ps ts f) ++ all
+        return all
+    | _, _, found => return [found]
+
+/-- What is kept while patterns are matched in one cell. -/
+structure Matching where
+  steps : Nat := 0
+  /-- For an operator and one of its arguments, the places in `View.terms` of the terms whose
+  argument is in each class, by its root. -/
+  places : Std.HashMap (Nat × Nat) (Std.HashMap Nat (Array Nat)) := {}
+  /-- The classes that have a term with an operator. -/
+  roots : Std.HashMap Nat (Array Nat) := {}
+
+abbrev MatchM := StateM Matching
+
+/-- The places of the terms with an operator whose argument `k` is in a class. -/
+def placesOf (v : View) (head k root : Nat) : MatchM (Array Nat) := do
+  if let some m := (← get).places[(head, k)]? then return m.getD root #[]
+  let mut m : Std.HashMap Nat (Array Nat) := {}
+  for (u, i) in (v.terms.getD head #[]).zipIdx do
+    let r := v.root (v.graph.nodes[u]!.args.getD k 0)
+    m := m.alter r fun places => some ((places.getD #[]).push i)
+  let places := m.getD root #[]
+  modify fun s => { s with places := s.places.insert (head, k) m }
+  return places
+
+def rootsOf (v : View) (head : Nat) : MatchM (Array Nat) := do
+  if let some roots := (← get).roots[head]? then return roots
+  let (_, roots) := v.byHead[head]!.foldl (init := (({} : Std.HashSet Nat), #[])) fun (seen, roots) u =>
+    let r := v.root u
+    if seen.contains r then (seen, roots) else (seen.insert r, roots.push r)
+  modify fun s => { s with roots := s.roots.insert head roots }
+  return roots
+
+/-- The class whose terms equal a term, among arguments of functions. Of these, all with the
+same value are in one class, but the term itself does not have to be in it. -/
+def classOf (v : View) (t : Nat) : Option Nat :=
+  match v.doms[t]!.point?, v.graph.sorts[t]! with
+  | some n, some s => v.classes.values[(s, n)]?.map v.root
+  | _, _ => some (v.root t)
+
+/-- The places in `View.terms` of all terms that a term of a pattern can match, in order, or `none`
+if these are not known to be few. Any argument that has to be in one class rules out the others,
+and so does one that has to have some operator. -/
+def candidates (v : View) (base head : Nat) (args : List Nat) (found : Found) :
+    MatchM (Option (Array Nat)) := do
+  let g := v.graph
+  if !g.nodes[head]!.op.isFunction then return none
+  let mut best : Option (Array Nat) := none
+  let better (best : Option (Array Nat)) (new : Array Nat) : Option (Array Nat) :=
+    if best.all (new.size < ·.size) then some new else best
+  for (p, k) in args.zipIdx do
+    let term := match g.nodes[p]!.op with
+      | .var l _ => match found.getD (l - base) 0 with
+        | 0 => none
+        | t + 1 => some t
+      | _ => if g.isOpen p then none else some p
+    if let some t := term then
+      match classOf v t with
+      | some r => best := better best (← placesOf v head k r)
+      | none => return some #[]
+  if best.isSome then return best
+  let count := (v.terms.getD head #[]).size
+  for (p, k) in args.zipIdx do
+    let inner := g.head[p]!
+    if g.nodes[p]!.op.isFunction && 2 * v.byHead[inner]!.size < count then
+      let mut places := #[]
+      for r in ← rootsOf v inner do places := places ++ (← placesOf v head k r)
+      best := better best places
+  return best.map (·.qsort (· < ·))
 
 /-- All ways to make each term of a pattern equal to a term of the cell. -/
-def matchPattern (v : View) (base count : Nat) (pattern : List Nat) : StateM Nat (List Found) := do
+def matchPattern (v : View) (base count : Nat) (pattern : List Nat) : MatchM (List Found) := do
   let mut found : List Found := [Array.replicate count 0]
   for t in pattern do
     let args := v.graph.nodes[t]!.args
+    let head := v.graph.head[t]!
+    let terms := v.terms.getD head #[]
     let mut next := []
     let mut size := 0
     for f in found do
-      for u in v.terms.getD v.graph.head[t]! #[] do
+      if size > maxMatches then break
+      let places ← candidates v base head args f
+      for i in [0:(places.map (·.size)).getD terms.size] do
         if size > maxMatches then break
-        let new ← matchTerm.matchArgs v base (args.zip v.graph.nodes[u]!.args) f
+        let u := terms[(places.map (·[i]!)).getD i]!
+        let (new, steps) := (matchTerm.matchArgs v base args v.graph.nodes[u]!.args f).run 0
+        modify fun s => { s with steps := s.steps + steps }
         size := size + new.length
         next := new ++ next
     found := next
@@ -147,13 +226,14 @@ def maxTried : Nat := 30
 occur in the quantifier, and otherwise all that there are. If there is none, the match has a
 `0` left. -/
 def complete (v : View) (vars : List (Nat × Srt)) (occurs : Nat × Srt → Bool) (found : Found) :
-    StateM Nat (List Found) := do
+    MatchM (List Found) := do
   let mut all := [found]
   for (x, k) in vars.zipIdx do
     if found.getD k 0 != 0 then continue
     let terms := v.ofSort.get.getD x.2 #[]
     let terms := if occurs x then terms.take maxTried else terms.take 1
-    modify (· + all.length * terms.size)
+    let steps := all.length * terms.size
+    modify fun s => { s with steps := s.steps + steps }
     all := all.flatMap fun f =>
       if terms.isEmpty then [f] else terms.toList.map fun t => f.set! k (t + 1)
     all := all.take maxMatches
@@ -224,7 +304,7 @@ deriving Inhabited
 
 /-- The instances of a quantifier that say something new in the cell. Without `patterns`,
 these are for all terms of the right sorts. -/
-def matches_ (v : View) (usePatterns : Bool) (q : Nat) : StateM Nat (Array Match) := do
+def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) := do
   let g := v.graph
   let patterns := if usePatterns then g.patterns.getD q [] else [[]]
   let .forall base _ := g.nodes[q]!.op | return #[]
@@ -252,7 +332,7 @@ def matches_ (v : View) (usePatterns : Bool) (q : Nat) : StateM Nat (Array Match
       if seen.contains key then continue
       seen := seen.insert key
       let (x, memo) := (evaluate v base f body).run {}
-      modify (· + 1 + memo.size)
+      modify fun s => { s with steps := s.steps + 1 + memo.size }
       if x.dom.itv.isTrue then continue
       let generation := terms.foldl (fun n t => max n (t.elim 0 (g.generation[·]!))) 0
       -- Without a pattern, there is less reason to think that an instance is useful.

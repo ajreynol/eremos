@@ -477,8 +477,9 @@ def checkClasses : SearchM Bool := do
   return restricted
 
 /-- Apply every rule and cover, and look for equal terms, until nothing changes or there is a
-conflict. -/
+conflict. What is known of terms that are new comes first, so that no rule has to guess it. -/
 partial def saturate : SearchM Unit := do
+  if !(← get).classes.pending.isEmpty && (← get).conflict.isNone then let _ ← checkClasses
   propagate
   if (← read).equations.enabled && (← get).conflict.isNone then
     if ← checkClasses then saturate
@@ -1220,14 +1221,15 @@ def findInstances (usePatterns : Bool) : SearchM (List Request × Bool) := do
   let v := View.ofCell ctx.graph s.doms s.classes s.relevant marked s.byHead heads
   let mut requests := []
   let mut found : Array Match := #[]
-  let mut work := ctx.graph.nodes.size
+  let mut matching : Matching := {}
   for q in quantifiers do
     if s.doms[q]!.itv.isFalse then
       if (ctx.graph.instances.getD q #[]).all (!·.witness) then requests := .refute q :: requests
     else
-      let (new, n) := (matches_ v usePatterns q).run 0
-      work := work + n
+      let (new, m) := (matches_ v usePatterns q).run matching
+      matching := m
       found := found ++ new
+  let work := ctx.graph.nodes.size + matching.steps
   modify fun s => { s with work := s.work + work }
   if !requests.isEmpty then return (requests, false)
   let early := found.filter (·.generation < s.generation)

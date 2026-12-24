@@ -142,10 +142,11 @@ def backtrack (c : Classes) (size : Nat) : Classes := Id.run do
     | .merge small a b =>
       let big := c.root[small]!
       let moved := c.terms[small]!
+      let few := c.distinct[small]!.length
       c := { c with
         root := moved.foldl (fun r t => r.set! t small) c.root
         terms := c.terms.modify big fun ts => ts.take (ts.size - moved.size)
-        distinct := c.distinct.modify big (·.drop c.distinct[small]!.length)
+        distinct := c.distinct.modify big (·.drop few)
         edge := c.edge.set! (if c.edge[a]!.any (·.1 == b) then a else b) none }
     | .application key => c := { c with applications := c.applications.erase key }
     | .value key => c := { c with values := c.values.erase key }
@@ -223,7 +224,8 @@ def clashes (c : Classes) (r r' : Nat) : List (Nat × Nat × Nat) :=
 /-- Whether terms with these roots cannot be equal, as they are arguments of a `distinct` that is
 true. Returns that and their indices. -/
 def apart (c : Classes) (doms : Array Dom) (r r' : Nat) : Option (Nat × Nat × Nat) :=
-  (c.clashes r r').find? (doms[·.1]!.itv.isTrue)
+  (c.distinct.getD r []).findSome? fun (d, i) => (c.distinct.getD r' []).findSome? fun (e, j) =>
+    if d == e && i != j && doms[d]!.itv.isTrue then some (d, i, j) else none
 
 /-- Look for equations of a term that are false because of a `distinct`. -/
 def refute (g : Graph) (q : Equations) (doms : Array Dom) (c : Classes) (t : Nat) : Classes :=
@@ -311,7 +313,10 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
   let mut new : List (Nat × Nat × Link) := []
   if d.itv.isTrue then
     if let ⟨.eq, [a, b]⟩ := g.nodes[t]! then
-      if q.member[a]! then new := (a, b, .equation t) :: new
+      if q.member[a]! then
+        match c.apart doms c.root[a]! c.root[b]! with
+        | some (d, i, j) => return { c with found := c.found.push (.apart t d i j, t) }
+        | none => new := (a, b, .equation t) :: new
   if d.itv.isTrue || d.itv.isFalse then
     if d.itv.isTrue then
       if let ⟨.distinct, args⟩ := g.nodes[t]! then

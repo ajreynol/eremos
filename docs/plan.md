@@ -452,6 +452,12 @@ Each class of equal terms knows which of its terms are arguments of one, so two 
 have some cannot be merged, and an equation between them is false. That file takes 0.24 seconds,
 and the median file of the samples less than half of what it took.
 
+**Candidates for a pattern.** Most patterns have an argument that is known: one without variables,
+or one with a variable that an earlier term of the pattern has bound. Trying all applications of
+the function took up to 40 million tries for half a million matches. An index from a function, one
+of its arguments and a class to the applications gives the same matches, in half the time for files
+that spend most of it on matching.
+
 **The samples of the target.** In 5 seconds, Eremos refutes 85 of the 96 files and cvc5 82, all of
 which Eremos refutes too. These files have guided the work. Of 150 random files that have not,
 Eremos refutes 125 and cvc5 124: five only by Eremos, and four only by cvc5. For the 120 that both
@@ -460,7 +466,8 @@ refute, Eremos takes 47 seconds and cvc5 81.
 **Still to do:**
 
 1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
-   each round matches all patterns again. That takes about a quarter of the time.
+   each round matches all patterns again. In files with hundreds of rounds, that takes about a
+   third of the time.
 2. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 3. **Models with datatypes,** which `sat` needs.
 4. **Shifts by terms.** One of the other files is about `((1 << n) - 1) << o` at width 64. No cover
