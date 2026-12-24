@@ -155,6 +155,34 @@ theorem xor_add_and (x y : Nat) : (x ^^^ y) + ((x &&& y) + (x &&& y)) = x + y :=
       have h2 := Nat.and_mod_two_eq_one (a := x) (b := y)
       omega
 
+/-- If every bit of `y` is one of `x`, then the difference has the others of `x`. -/
+theorem add_neg_of_and_not {w x y : Nat} (hx : x < 2 ^ w) (hy : y < 2 ^ w)
+    (h : y &&& (2 ^ w - 1 - x) = 0) :
+    (x + (2 ^ w - y)) % 2 ^ w = x &&& (2 ^ w - 1 - y) := by
+  have flip : ∀ z k, z < 2 ^ w → (2 ^ w - 1 - z).testBit k = (decide (k < w) && !z.testBit k) := by
+    intro z k hz
+    rw [show 2 ^ w - 1 - z = 2 ^ w - (z + 1) by omega]
+    exact Nat.testBit_two_pow_sub_succ hz k
+  have hxy : x &&& y = y := Nat.eq_of_testBit_eq fun k => by
+    have hk := congrArg (·.testBit k) h
+    simp only [Nat.testBit_and, flip x k hx, Nat.zero_testBit] at hk ⊢
+    by_cases hw : k < w
+    · revert hk; cases x.testBit k <;> cases y.testBit k <;> simp [hw]
+    · simp [testBit_high hx (Nat.le_of_not_lt hw), testBit_high hy (Nat.le_of_not_lt hw)]
+  have hor : (x &&& (2 ^ w - 1 - y)) ||| y = x := Nat.eq_of_testBit_eq fun k => by
+    have hk := congrArg (·.testBit k) hxy
+    simp only [Nat.testBit_or, Nat.testBit_and, flip y k hy] at hk ⊢
+    by_cases hw : k < w
+    · revert hk; cases x.testBit k <;> cases y.testBit k <;> simp [hw]
+    · simp [testBit_high hx (Nat.le_of_not_lt hw), testBit_high hy (Nat.le_of_not_lt hw)]
+  have hand : (x &&& (2 ^ w - 1 - y)) &&& y = 0 := Nat.eq_of_testBit_eq fun k => by
+    simp only [Nat.testBit_and, flip y k hy, Nat.zero_testBit]
+    cases y.testBit k <;> simp
+  have hsum := or_add_and (x &&& (2 ^ w - 1 - y)) y
+  rw [hor, hand] at hsum
+  rw [show x + (2 ^ w - y) = (x &&& (2 ^ w - 1 - y)) + 2 ^ w by omega, Nat.add_mod_right,
+    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left hx)]
+
 /-! ## Nodes -/
 
 /-- Some term has a value in its domain. -/

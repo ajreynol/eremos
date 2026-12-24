@@ -1296,8 +1296,9 @@ equations between bitwise terms that are false. -/
 def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request := Id.run do
   let g := ctx.graph
   -- Whether a node is one of the problem or of an instance, and decides about it in the cell.
-  let matter (i : Nat) : Bool :=
+  let own (i : Nat) : Bool :=
     !g.synthetic.contains i && if ctx.justify then s.relevant[i]! else i < ctx.added
+  let matter (i : Nat) : Bool := own i || (g.overlaps[i]?).any own
   let truth (t : Nat) : Option Bool := s.doms[t]!.point?.map (· != 0)
   let shifts := g.uses.shifts.filter fun i =>
     matter i &&
@@ -1367,7 +1368,7 @@ def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request
       if truth t == none then
         let value : Bool := match g.nodes[t]! with
           | ⟨.wordLt, [x, y]⟩ => suggestion ctx.arithmetic s x < suggestion ctx.arithmetic s y
-          | _ => s.phase[t]!
+          | _ => g.overlaps.contains t || s.phase[t]!
         return (some (t, .bool value), [])
     if b.guard.all fun (t, v) => truth t == some v then stack := b.parts ++ stack
     stack := b.also ++ stack
@@ -1737,7 +1738,7 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
           let n ← Graph.bitOf w a c
           let m ← Graph.bitOf w b c
           modify fun g => { g with
-            pending := g.pending.push (.order i n m), compared := g.compared.insert z i }
+            pending := g.pending.push (.position (.order i n m)), compared := g.compared.insert z i }
     | .bit i u j =>
       let g ← get
       modify ({ · with current := g.generation[i]!, asked := g.asked.insert (i, j) })

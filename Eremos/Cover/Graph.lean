@@ -146,12 +146,14 @@ structure Graph where
   /-- For the node of a bit, equations and the nodes of the bits that are the same because of
   them. -/
   same : Std.HashMap Nat (List (Nat × Nat)) := {}
+  /-- Equations that decide about the bits of a sum, with the sum. -/
+  overlaps : Std.HashMap Nat Nat := {}
   /-- What says where the sides of a comparison differ, with the comparison. -/
   compared : Std.HashMap Nat Nat := {}
   /-- Terms for sums that are positions. -/
   sumsOf : Std.HashMap Linear Nat := {}
-  /-- Axioms about positions that are new. -/
-  pending : Array Position := #[]
+  /-- Axioms that are new, about positions and about terms that were there before. -/
+  pending : Array Axiom := #[]
 deriving Inhabited
 
 abbrev GraphM := StateM Graph
@@ -403,15 +405,15 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
     positions := g.positions.insert u ((j, n) :: g.positions.getD u []) }
   let say (axiomParts : List Nat) (b : Bit) : GraphM Unit := modify fun g => { g with
     bits := g.bits.insert n { b with term := u, position := j }
-    pending := g.pending.push (.bit n axiomParts) }
+    pending := g.pending.push (.position (.bit n axiomParts)) }
   let less (a b : Nat) : GraphM Nat := add ⟨.wordLt, [a, b]⟩
   let g ← get
   if let some c := g.index[(⟨.wordUnary .lowest w, [u]⟩ : Node)]? then
     let lt ← less j c
-    modify fun g => { g with pending := g.pending.push (.below n c lt) }
+    modify fun g => { g with pending := g.pending.push (.position (.below n c lt)) }
   if let some c := g.index[(⟨.wordUnary .highest w, [u]⟩ : Node)]? then
     let lt ← less c j
-    modify fun g => { g with pending := g.pending.push (.above n c lt) }
+    modify fun g => { g with pending := g.pending.push (.position (.above n c lt)) }
   let sum := g.sums[u]!
   let both (a b : Nat) : GraphM Unit := do
     let parts := [← bitOf w a j, ← bitOf w b j]
@@ -436,6 +438,22 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
     let also := [← bitOf w a c]
     say [x, c, lt, gt]
       { term := u, position := j, tests := [lt, gt], parts := [x], guard := some (gt, true), also }
+  -- The bits of `a + b`, if no bit is one in both, and those of `a - c`, if `a` has those of `c`.
+  let sumOf (a b : Nat) : GraphM Unit := do
+    let and (x y : Nat) : GraphM Nat := add ⟨.wordBinary .and w, [x, y]⟩
+    let not (x : Nat) : GraphM Nat := add ⟨.wordUnary .not w, [x]⟩
+    let (overlap, value) ← match g.nodes[b]! with
+      | ⟨.wordUnary .neg _, [c]⟩ => pure (← and c (← not a), ← and a (← not c))
+      | _ => pure (← and a b, ← add ⟨.wordBinary .or w, [a, b]⟩)
+    let test ← add ⟨.eq, [overlap, ← add ⟨.word w 0, []⟩]⟩
+    let e ← add ⟨.eq, [u, value]⟩
+    let m ← bitOf w value j
+    modify fun g => { g with
+      overlaps := g.overlaps.insert test u
+      -- The sum can be an old node, which has a new axiom now.
+      pending := (g.pending.push (.position (.agree n m e))).push (.node u)
+      bits := g.bits.insert n
+        { term := u, position := j, tests := [test], parts := [m], guard := some (test, true) } }
   if g.linears[u]!.terms.isEmpty then say [] { term := u, position := j }
   else match g.nodes[u]! with
     | ⟨.wordBinary .and _, [a, b]⟩ | ⟨.wordBinary .or _, [a, b]⟩
@@ -494,6 +512,9 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
         if let [a, b] := args then
           if g.sums[b]!.terms.isEmpty then withConstant a b
           else if g.sums[a]!.terms.isEmpty then withConstant b a
+      if op matches .wordBinary .add _ then
+        if ((← get).bits[n]?).all (·.parts.isEmpty) then
+          if let [a, b] := args then sumOf a b
   return n
 
 /-- Add the position of the lowest bit of `a`, and the bit there. -/
@@ -503,7 +524,7 @@ partial def lowestOf (w a : Nat) : GraphM Nat := do
   let c ← add node
   for (j, n) in (← get).positions.getD a [] do
     let lt ← add ⟨.wordLt, [j, c]⟩
-    modify fun g => { g with pending := g.pending.push (.below n c lt) }
+    modify fun g => { g with pending := g.pending.push (.position (.below n c lt)) }
   let _ ← bitOf w a c
   return c
 
@@ -516,7 +537,7 @@ def highestOf (w a : Nat) : GraphM Nat := do
   let c ← add node
   for (j, n) in (← get).positions.getD a [] do
     let lt ← add ⟨.wordLt, [c, j]⟩
-    modify fun g => { g with pending := g.pending.push (.above n c lt) }
+    modify fun g => { g with pending := g.pending.push (.position (.above n c lt)) }
   let _ ← bitOf w a c
   return c
 
@@ -524,7 +545,7 @@ def highestOf (w a : Nat) : GraphM Nat := do
 positions. -/
 def agree (n m e : Nat) : GraphM Unit :=
   modify fun g => { g with
-    pending := g.pending.push (.agree n m e)
+    pending := g.pending.push (.position (.agree n m e))
     same := (g.same.insert n ((e, m) :: g.same.getD n [])).insert m ((e, n) :: g.same.getD m []) }
 
 /-- Ask for a bit because of the node `i`. -/
@@ -535,7 +556,7 @@ def axioms (g : Graph) (p : Problem) (start : Nat) : Array (Cover × Axiom) :=
   let t : Tables := {
     sorts := g.sorts, linears := g.linears, sums := g.sums, polynomials := g.polynomials
     free := g.free }
-  g.pending.flatMap (fun b => ((b.covers p t).map ((·, .position b))).toArray) ++
+  g.pending.flatMap (fun a => ((a.covers p t g.index).map ((·, a))).toArray) ++
   (Array.range' start (g.nodes.size - start)).flatMap fun i =>
     if g.isOpen i then #[]
     else ((axiomsOf p t g.index i g.nodes[i]!).map ((·, .node i))).toArray

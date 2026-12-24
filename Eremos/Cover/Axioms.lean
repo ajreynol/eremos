@@ -65,6 +65,16 @@ def literalAt (p : Problem) (i : Nat) : Option Int :=
   | some ⟨.int k, []⟩ => if k = 0 then none else some k
   | _ => none
 
+/-- The node `i` equals `value` if the word `overlap` of width `w` is zero. -/
+def disjointCovers (p : Problem) (index : Index) (w i : Nat) (overlap value : Option Nat) :
+    List Cover :=
+  let found := do
+    let test ← find p index ⟨.eq, [← overlap, ← find p index ⟨.word w 0, []⟩]⟩
+    return (test, ← find p index ⟨.eq, [i, ← value]⟩)
+  match found with
+  | some (test, e) => [[(test, .bool false), (e, .bool true)]]
+  | none => []
+
 /-- The covers that hold because of what one node means. -/
 def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : List Cover :=
   let find := find p index
@@ -132,6 +142,18 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
     match sum with
     | some e => [[(e, .bool true)]]
     | none => []
+  -- `a + b = a | b` if no bit is one in both, and `a - c = a & ~c` if no bit is only one in `c`.
+  | ⟨.wordBinary .add w, [a, b]⟩ =>
+    disjointCovers p index w i (find ⟨.wordBinary .and w, [a, b]⟩)
+        (find ⟨.wordBinary .or w, [a, b]⟩) ++
+      match p.nodes[b]? with
+      | some ⟨.wordUnary .neg v, [c]⟩ =>
+        if v = w then
+          disjointCovers p index w i
+            (do find ⟨.wordBinary .and w, [c, ← find ⟨.wordUnary .not w, [a]⟩]⟩)
+            (do find ⟨.wordBinary .and w, [a, ← find ⟨.wordUnary .not w, [c]⟩]⟩)
+        else []
+      | _ => []
   -- The lowest and the highest bit that is one is one, if there is any.
   | ⟨.wordUnary .lowest w, [a]⟩ | ⟨.wordUnary .highest w, [a]⟩ =>
     match find ⟨.wordBinary .lshr w, [a, i]⟩ with

@@ -327,6 +327,30 @@ theorem equation_true {e a b : Nat} (he : Op.Spec .eq ([a, b].map (p.den M)) (p.
     Dom.mem_bool]
   rw [hiff, ← huv.1, ← huv.2, h]
 
+theorem disjointCovers_sound {index : Index} {w i : Nat} {overlap value : Option Nat}
+    (h : ∀ o v, overlap = some o → value = some v → p.den M o = wordValue w 0 →
+      p.den M i = p.den M v) :
+    ∀ c ∈ disjointCovers p index w i overlap value, Holds c (p.den M) := by
+  unfold disjointCovers
+  dsimp only
+  split
+  · next test e he =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨o, ho, z, hz, t, ht, v, hv, e', he, rfl, rfl⟩ := he
+    obtain ⟨x, y, b, hxy, hb, hiff⟩ := spec_eq (spec_find hp hM ht)
+    obtain ⟨x', y', c, hxy', hc, hiff'⟩ := spec_eq (spec_find hp hM he)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy hxy'
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, holds_cons, holds_nil, hb, hc,
+      Dom.mem_bool]
+    cases b
+    · exact .inl rfl
+    · right
+      rw [hiff', ← hxy'.1, ← hxy'.2]
+      refine h o v ho hv ?_
+      rw [hxy.1, hiff.1 rfl, ← hxy.2, (spec_word (spec_find hp hM hz)).1]
+  · simp
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
@@ -499,6 +523,54 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
       refine equation_true (spec_find hp hM he) ?_
       simp only [hu, hs, WordBinary.apply, Nat.add_mod_mod, Nat.mod_add_mod, xor_add_and]
     · simp
+  -- Sums in which nothing is carried.
+  · next w a b =>
+    obtain ⟨x, y, hx, hy, hxy, hi⟩ := spec_wordBinary hspec
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy
+    rw [List.forall_mem_append]
+    refine ⟨disjointCovers_sound hp hM fun o v ho hv h => ?_, ?_⟩
+    · obtain ⟨x', y', _, _, hxy', ho⟩ := spec_wordBinary (spec_find hp hM ho)
+      obtain ⟨x'', y'', _, _, hxy'', hv⟩ := spec_wordBinary (spec_find hp hM hv)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxy' hxy''
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hxy'.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hxy'.2)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hxy''.1)
+      obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hxy''.2)
+      obtain ⟨_, h⟩ := wordValue_inj (ho.symm.trans h)
+      rw [WordBinary.apply, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left hx)] at h
+      have key := or_add_and x y
+      rw [h, Nat.add_zero] at key
+      simp only [hi, hv, WordBinary.apply, key]
+    · split
+      · next v c hb =>
+        split
+        · next hw =>
+          subst hw
+          refine disjointCovers_sound hp hM fun o u ho hu h => ?_
+          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho hu
+          obtain ⟨na, hna, ho⟩ := ho
+          obtain ⟨nc, hnc, hu⟩ := hu
+          obtain ⟨z, hz, hc, hbz⟩ := spec_wordUnary (spec_node hp hM hb)
+          obtain ⟨x', _, ha', hna⟩ := spec_wordNot (spec_find hp hM hna)
+          obtain ⟨z', _, hc', hnc⟩ := spec_wordNot (spec_find hp hM hnc)
+          obtain ⟨q, r, _, _, hqr, ho⟩ := spec_wordBinary (spec_find hp hM ho)
+          obtain ⟨q', r', _, _, hqr', hu⟩ := spec_wordBinary (spec_find hp hM hu)
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hc ha' hc' hqr hqr'
+          obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans ha')
+          obtain ⟨_, rfl⟩ := wordValue_inj (hc.symm.trans hc')
+          obtain ⟨_, rfl⟩ := wordValue_inj (hc.symm.trans hqr.1)
+          obtain ⟨_, rfl⟩ := wordValue_inj (hna.symm.trans hqr.2)
+          obtain ⟨_, rfl⟩ := wordValue_inj (hxy.1.symm.trans hqr'.1)
+          obtain ⟨_, rfl⟩ := wordValue_inj (hnc.symm.trans hqr'.2)
+          obtain ⟨_, rfl⟩ := wordValue_inj (hxy.2.symm.trans hbz)
+          obtain ⟨_, h⟩ := wordValue_inj (ho.symm.trans h)
+          rw [WordBinary.apply, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left hz)] at h
+          rw [hi, hu]
+          simp only [WordBinary.apply, WordUnary.apply, Nat.add_mod_mod]
+          rw [add_neg_of_and_not hx hz h,
+            Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_left hx)]
+        · simp
+      · simp
   -- The lowest bit that is one, and the highest one.
   · next w a =>
     split

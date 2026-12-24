@@ -246,6 +246,10 @@ def shifts (formula : String) : String :=
 #guard outputs (shifts "(distinct (bvadd (bvor x y) (bvand x y)) (bvadd x y))") ["unsat"]
 #guard outputs (shifts "(distinct (bvadd (bvxor x y) (bvmul (_ bv2 64) (bvand x y)))
   (bvadd x y))") ["unsat"]
+-- Sums in which nothing is carried, and one that can carry.
+#guard outputs (shifts "(distinct (bvadd (bvand x (ones s)) (bvand x (bvnot (ones s)))) x)") ["unsat"]
+#guard outputs (shifts "(distinct (bvand x (bvsub x one)) (bvsub x (bvand x (bvneg x))))") ["unsat"]
+#guard outputs (shifts "(distinct (bvadd x y) (bvor x y))") ["sat"]
 -- Three equations together, modulo `2 ^ 64`.
 #guard outputs (shifts "(and (= y (bvsub n one)) (= j (bvadd s one)) (= s (bvor x y))
   (distinct (bvadd x (bvsub n (bvand x y))) j))") ["unsat"]

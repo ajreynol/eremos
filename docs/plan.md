@@ -487,7 +487,7 @@ One file needs only the first of these, and takes 0.1 seconds instead of more th
 them, the first check finds nothing in 318 files, where it found something in 20 before.
 
 **Shifts by terms, and masks (done).** `x & ~((1 << s) - 1) = (x >> s) << s` is about all shifts
-`s` at once, and at width 64 there are too many values to try. Four parts deal with that:
+`s` at once, and at width 64 there are too many values to try. Five parts deal with that:
 
 - **A bit at a position that is a term.** Bit `j` of `u` is the lowest bit of the node `u >> j`.
   An [axiom](../Eremos/Cover/Axioms.lean) says what an operator does to it. For example, bit `j` of
@@ -502,10 +502,14 @@ them, the first check finds nothing in 318 files, where it found something in 20
   contradicts it, and that sum is one cover.
 - **Sums of bitwise operators.** `(a | b) + (a & b) = a + b` and `(a xor b) + 2 * (a & b) = a + b`
   are axioms for terms that the problem has.
+- **Sums in which nothing is carried.** `a + b` is `a | b` if no bit is one in both, and `a - c` is
+  `a & ~c` if `a` has all bits of `c`. If the bits of a sum are asked for and nothing else says
+  what they are, the search splits on whether this is so.
 
 Two samples of the files with bit-vectors and nonlinear arithmetic (UFBVDTNIA) show the effect, in
 4 seconds. Of the one that guided the work, 266 of 267 are solved instead of 252. Of the one that
-did not, it is 265 of 268 instead of 257. What was learned:
+did not, it is 265 of 268 instead of 257. Of 213 random formulas about masks at widths up to 64 that
+cvc5 refutes, Eremos refutes 212 in 5 seconds, and 183 without these parts. What was learned:
 
 - **Few positions are enough.** With no limit on them, files without shifts by terms got slower, and
   two files of QF_BV with a model were lost. The search now tries a model first.
@@ -516,19 +520,22 @@ did not, it is 265 of 268 instead of 257. What was learned:
 - **A split must leave something.** The bits and the bounds of a term that is no longer followed can
   contradict each other. A split outside of the bounds looked like a refutation, and the checker
   rejected it.
+- **An old term can get a new axiom.** An axiom needs all of its terms, and the last of them can come
+  long after the first. The search only asked for the axioms of new terms, and so it stayed in cells
+  that an axiom contradicts.
 
 **The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
 seconds and with 14 at a time:
 
 | | Files | cvc5 | Eremos | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 802 | 643 | 712 | 71 | 2 |
+| UFDTLIA | 802 | 643 | 714 | 73 | 2 |
 | UFDTNIA | 115 | 90 | 101 | 14 | 3 |
 | UFBVDTLIA | 11 | 11 | 11 | 0 | 0 |
 | UFBVDTNIA | 72 | 72 | 71 | 0 | 1 |
-| All | 1000 | 816 | 895 | 85 | 6 |
+| All | 1000 | 816 | 897 | 87 | 6 |
 
-For the 810 files that both refute, Eremos takes 73 seconds and cvc5 375. cvc5 runs with its
+For the 810 files that both refute, Eremos takes 70 seconds and cvc5 375. cvc5 runs with its
 default options. No refutation was rejected.
 
 **Still to do:**
@@ -536,9 +543,8 @@ default options. No refutation was rejected.
 1. **Cheaper matching.** The large files need few conflicts, but up to 90 rounds of instances, and
    each round matches all patterns again. In files with hundreds of rounds, that takes about a
    third of the time.
-2. **Bits of sums.** `a + b` is `a | b` if no bit is one in both. Without that, Eremos does not
-   refute `(x & m) + (x & ~m) ≠ x` for a mask `m` of `s` ones, or `x & (x - 1) ≠ x - (x & -x)`.
-   Carries at a position would say more.
+2. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
+   nothing is carried. A carry at a position would say more.
 3. **A build that checks its own cells.** The two checks above are not part of the repository yet.
 4. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 5. **Models with datatypes,** which `sat` needs.
