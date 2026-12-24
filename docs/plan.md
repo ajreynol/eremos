@@ -347,10 +347,11 @@ Of 40 random files for each logic, in 2.5 seconds:
 | QF_UFIDL | 17 | 7 | 9 |
 
 **Terms that are added during a search (done).** The [graph](../Eremos/Cover/Graph.lean) of
-terms grows. When the search is stuck in a cell, it asks for more terms and goes on with
-them in the same cell. What is new forms a batch that knows the level at which it was looked
-at. When the search goes back below that level, it looks at the batch again. If arithmetic gives two arguments of a
-function the same value, it asks for the equation between them and splits on that.
+terms grows. When the search is stuck in a cell, it asks for more terms and goes on with them
+in the same cell. What is new forms a batch that knows the level at which it was looked at.
+When the search goes back below that level, it looks at the batch again. If arithmetic gives
+two arguments of a function the same value, it asks for the equation between them and splits on
+that.
 
 **Quantifiers (done).** A bound variable is a node, numbered by its depth, so that nothing
 can be captured and names do not matter. A quantifier that is false has a witness, which is
