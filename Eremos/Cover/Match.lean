@@ -152,6 +152,8 @@ structure Progress where
   pool : Array Pooled := #[]
   /-- How many of the instances of the quantifier were taken out of the pool. -/
   made : Nat := 0
+  /-- What the instances say, if that was needed. -/
+  parts : Option (Array Part × Arg) := none
 deriving Inhabited
 
 /-- What is kept from one round to the next. -/
@@ -575,11 +577,12 @@ def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) :=
       let k := pool.size - 1 - k
       let x := pool[k]!
       if !x.why.isEmpty && x.why.all (·.holds v) then continue
-      let (now, memo) :=
-        (evaluate v plan.parts x.found plan.whole).run (.replicate plan.parts.size none)
-      modify fun s => { s with steps := s.steps + plan.parts.size }
+      if p.parts.isNone then p := { p with parts := some (g.parts plan) }
+      let (parts, whole) := p.parts.getD default
+      let (now, memo) := (evaluate v parts x.found whole).run (.replicate parts.size none)
+      modify fun s => { s with steps := s.steps + parts.size }
       if now.dom.itv.isTrue then
-        let why := (whyValue v plan.parts x.found memo plan.whole true).getD []
+        let why := (whyValue v parts x.found memo whole true).getD []
         pool := pool.set! k { x with why }
         continue
       if plan.complete && usePatterns then

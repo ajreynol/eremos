@@ -147,9 +147,8 @@ structure Plan where
   vars : List (Nat × Srt)
   /-- What is left without these variables. -/
   body : Nat
-  /-- Its terms with variables, each after its arguments, and which of them it is. -/
-  parts : Array Part
-  whole : Arg
+  /-- The level of the first one. -/
+  base : Nat
   /-- Whether the pattern has all of them. -/
   complete : Bool
 deriving Inhabited
@@ -884,7 +883,7 @@ partial def atoms (g : Graph) (base a : Nat) :
       atoms.push { head := g.head[a]!, places := (Place.slot slots :: places).toArray })
 
 /-- Add the terms with variables in `a` to those that there are. `known` has what nodes became. -/
-partial def parts (g : Graph) (base a : Nat) :
+partial def addParts (g : Graph) (base a : Nat) :
     Std.HashMap Nat Arg × Array Part → Std.HashMap Nat Arg × Array Part :=
   fun (known, parts) => Id.run do
     if known.contains a then return (known, parts)
@@ -893,7 +892,7 @@ partial def parts (g : Graph) (base a : Nat) :
     if let .var l _ := n.op then return (known.insert a (.var (l - base)), parts)
     -- Nothing is known of a quantifier inside.
     let args := if n.op matches .forall .. | .witness .. then [] else n.args
-    let (known, parts) := args.foldl (fun s b => g.parts base b s) (known, parts)
+    let (known, parts) := args.foldl (fun s b => g.addParts base b s) (known, parts)
     let args := args.map fun b => known.getD b default
     return (known.insert a (.part parts.size), parts.push { op := n.op, head := g.head[a]!, args })
 
@@ -910,9 +909,13 @@ def plan (g : Graph) (q : Nat) (pattern : List Nat) : Plan :=
     | _ => 0
   let (slots, _, atoms) := pattern.foldl (fun s t => g.atoms base t s) (count, {}, #[])
   let body := (List.range count).foldl (init := q) fun q _ => g.nodes[q]!.args.headD 0
-  let (known, parts) := g.parts base body ({}, #[])
-  { pattern, vars, atoms, slots, complete := vars.all has, body, parts
-    whole := known.getD body default }
+  { pattern, vars, atoms, slots, complete := vars.all has, body, base }
+
+/-- What the instances of a plan say: the terms with variables, each after its arguments, and which
+of them it is. This can be large, so it is only worked out for a quantifier with a match. -/
+def parts (g : Graph) (plan : Plan) : Array Part × Arg :=
+  let (known, parts) := g.addParts plan.base plan.body ({}, #[])
+  (parts, known.getD plan.body default)
 
 end Graph
 
