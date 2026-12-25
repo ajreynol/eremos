@@ -1081,6 +1081,8 @@ The standard error of the difference is 0.7 % of all files, and no answers contr
 seconds, the two solve 81.6 % and 77.9 %. cvc5 leads in QF_BV (211 to 206 of 233), QF_ABV and AUFDTLIRA,
 and Eremos most in QF_NIA (110 to 81 of 164) and QF_SLIA (470 to 453 of 477). The work of
 [milestone 6](#milestone-6-less-time-for-each-conflict) gains only 8 of these files and loses 1.
+The table is from before the [models of arrays](#milestone-5-arrays) next to quantifiers. With these,
+Eremos solves 238 instead of 224 of the 288 files that have both, and cvc5 211.
 
 **A closer look at the logics without strings,** with 5 seconds and before milestone 6. These are 5,263 held-out
 files from 64 logics. Scaled to the sizes of the logics, that is 263,017 files:
