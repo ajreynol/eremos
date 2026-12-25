@@ -1,3 +1,4 @@
+import Init.Internal.Order.MonadTail
 import Std.Data.HashMap
 import Std.Data.TreeMap
 import Eremos.Problem
@@ -874,8 +875,12 @@ def enter (scope : Nat) : ReadM Names :=
     let names := b.scopes[scope]?.getD before
     (before, { b with globals := names.globals, sortNames := names.sortNames })
 
+-- Lets `partial_fixpoint` see tail calls after a `←`. Unlike `partial`, it gives equations, so that
+-- something can be proven about these functions.
+attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_right
+
 /-- Do the tasks. `done` has the terms that are read, the last one first. -/
-partial def run : List Task → (done : List Item) → ReadM Item
+def run : List Task → (done : List Item) → ReadM Item
   | [], [i] => return i
   | [], _ => malformed "expected a term"
   | .read t locals :: tasks, done => do
@@ -953,6 +958,7 @@ partial def run : List Task → (done : List Item) → ReadM Item
         | .term i => .term i
         | .regex r => .regex r)
     run tasks done
+partial_fixpoint
 
 /-- Read a term. -/
 def runTerm (tasks : List Task) : ReadM Nat := do

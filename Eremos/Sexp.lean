@@ -1,3 +1,5 @@
+import Init.Internal.Order.MonadTail
+
 /-!
 # S-expressions
 
@@ -21,6 +23,10 @@ inductive Sexp where
 deriving Inhabited, BEq, Repr
 
 namespace Sexp
+
+-- Lets `partial_fixpoint` see tail calls after a `←`. Unlike `partial`, it gives equations, so that
+-- something can be proven about these functions.
+attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_right
 
 /-- The words that SMT-LIB 2.6 reserves. -/
 def reservedWords : List String :=
@@ -52,13 +58,15 @@ def quote (name : String) : String :=
   then name else s!"|{name}|"
 
 /-- The first position from `i` on whose byte does not satisfy `p`. -/
-@[specialize] partial def scan (b : ByteArray) (p : UInt8 → Bool) (i : Nat) : Nat :=
+@[specialize] def scan (b : ByteArray) (p : UInt8 → Bool) (i : Nat) : Nat :=
   if i < b.size && p (b.get! i) then scan b p (i + 1) else i
+partial_fixpoint
 
 /-- Skip white space and comments. -/
-partial def skip (b : ByteArray) (i : Nat) : Nat :=
+def skip (b : ByteArray) (i : Nat) : Nat :=
   let i := scan b isSpace i
   if i < b.size && b.get! i == 59 then skip b (scan b (fun c => c != 10 && c != 13) i) else i
+partial_fixpoint
 
 /-- The line of a position, counted from 1. -/
 def lineOf (b : ByteArray) (pos : Nat) : Nat :=
@@ -71,9 +79,10 @@ structure Error where
 
 /-- The end of a string literal whose contents start at `i`. Two quotes in a row
 stand for one. -/
-partial def scanString (b : ByteArray) (i : Nat) : Nat :=
+def scanString (b : ByteArray) (i : Nat) : Nat :=
   let i := scan b (· != 34) i
   if i + 1 < b.size && b.get! (i + 1) == 34 then scanString b (i + 2) else i
+partial_fixpoint
 
 /-- Read the atom at `i`, where there is a byte that is not white space. -/
 def atom (b : ByteArray) (i : Nat) : Except Error (Sexp × Nat) := do
@@ -114,7 +123,7 @@ def atom (b : ByteArray) (i : Nat) : Except Error (Sexp × Nat) := do
 
 /-- Read the s-expression at or after `i`. Returns it with the position after it,
 or `none` at the end of the input. -/
-partial def next (b : ByteArray) (i : Nat) : Except Error (Option (Sexp × Nat)) :=
+def next (b : ByteArray) (i : Nat) : Except Error (Option (Sexp × Nat)) :=
   go i []
 where
   /-- `stack` has the lists being read, innermost first, each with its position and
@@ -126,17 +135,18 @@ where
       | [] => return none
       | (start, _) :: _ => throw ⟨start, "a parenthesis is not closed"⟩
     if b.get! i == 40 then go (i + 1) ((i, []) :: stack)
+    else if b.get! i == 41 then
+      match stack with
+      | [] => throw ⟨i, "unexpected )"⟩
+      | [(_, items)] => return some (.list items.reverse, i + 1)
+      | (_, items) :: (start, outer) :: stack =>
+        go (i + 1) ((start, .list items.reverse :: outer) :: stack)
     else
-      let (item, j) ←
-        if b.get! i == 41 then
-          match stack with
-          | [] => throw ⟨i, "unexpected )"⟩
-          | (_, items) :: _ => pure (.list items.reverse, i + 1)
-        else atom b i
-      let stack := if b.get! i == 41 then stack.tail else stack
+      let (item, j) ← atom b i
       match stack with
       | [] => return some (item, j)
       | (start, items) :: stack => go j ((start, item :: items) :: stack)
+  partial_fixpoint
 
 end Sexp
 
