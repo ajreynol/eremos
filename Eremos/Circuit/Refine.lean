@@ -81,7 +81,7 @@ end Guess
 partial def Guess.close (g : Guess) : Guess := Id.run do
   let nodes := g.planner.context.problem.nodes
   let mut classes := g.classes
-  -- The newest first, because these equations are shortcuts for several others.
+  -- The newest first, because these can stand for several others.
   for e in g.planner.links.reverse do
     if g.value e == some (.bool true) then
       if let ⟨_, [x, y]⟩ := nodes[e]! then classes := classes.join x y (.equation e)

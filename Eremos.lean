@@ -8,7 +8,6 @@ import Eremos.Circuit.Queue
 import Eremos.Circuit.Ranges
 import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
-import Eremos.Circuit.Shortcuts
 import Eremos.Circuit.Simplify
 import Eremos.Circuit.Steps
 import Eremos.Circuit.Wires

@@ -321,10 +321,14 @@ class Generator:
                     steps.pop()
                 rng.shuffle(steps)
                 branches.append(f"(and {' '.join(steps)})" if len(steps) > 1 else steps[0])
+            if rng.random() < 0.2:
+                branches.append("guard")
             lines.append(f"(assert (or {' '.join(branches)}))")
+        lines.append(f"(assert {rng.choice(['(not guard)', '(not guard)', 'guard', '(or guard true)'])})")
         a, b = (ends[0], ends[-1]) if rng.random() < 0.7 else rng.sample(names, 2)
         lines.append(f"(assert (not (= {a} {b})))")
-        return ["(push 1)", *(f"(declare-const {x} {sort})" for x in names), *lines, "(check-sat)", "(pop 1)"]
+        return ["(push 1)", "(declare-const guard Bool)", *(f"(declare-const {x} {sort})" for x in names),
+                *lines, "(check-sat)", "(pop 1)"]
 
     def elements(self):
         """A formula about arrays that is often valid, or the opposite of a valid one."""

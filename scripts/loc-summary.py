@@ -42,7 +42,7 @@ GROUPS = {
         "Circuit search": (
             "Eremos/Circuit/Classes Eremos/Circuit/Engine Eremos/Circuit/Log Eremos/Circuit/Plan "
             "Eremos/Circuit/Queue Eremos/Circuit/Ranges Eremos/Circuit/Refine Eremos/Circuit/Sat "
-            "Eremos/Circuit/Shortcuts Eremos/Circuit/Simplify"
+            "Eremos/Circuit/Simplify"
         ),
         "Repair search": "Eremos/Repair",
     },

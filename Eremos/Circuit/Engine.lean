@@ -1,5 +1,4 @@
 import Eremos.Circuit.Ranges
-import Eremos.Circuit.Shortcuts
 import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
 import Eremos.Engine
@@ -157,9 +156,7 @@ def search (planner : Planner) (build : Build) (facts : Array Fact) (isOpen : Bo
 def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
   if t.known.isRefuted then .unsat else
   let isOpen := isOpen p
-  let (short, planner) := shortcuts (plan t isOpen)
-  let (facts, planner) := instances planner
-  let facts := short ++ facts
+  let (facts, planner) := instances (plan t isOpen)
   let steps := planner.steps
   let hasNew := planner.context.problem.nodes.size != p.nodes.size
   let build := build (if hasNew then planner.context else t) steps

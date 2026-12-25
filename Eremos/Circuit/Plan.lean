@@ -96,6 +96,9 @@ structure Planner where
   links : Array Nat := #[]
   /-- Nodes that say that terms are distinct. -/
   distincts : Array Nat := #[]
+  /-- For terms on the paths that explained why others are equal, up to three neighbors there. With
+  three, different paths meet at the term. -/
+  neighbors : Std.HashMap Nat (List Nat) := {}
   /-- How often a call was one of two that are not equal but should be. -/
   hits : Std.HashMap Nat Nat := {}
 deriving Inhabited
@@ -116,7 +119,7 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   | some i => (i, s)
   | none =>
     let { context, index, replaced, state, steps, waiting, calls, equations, indices, arrays,
-          elements, links, distincts, hits } := s
+          elements, links, distincts, neighbors, hits } := s
     let { problem, sorts, known, sums } := context
     let { nodes, asserts, patterns } := problem
     let { values, isRefuted } := known
@@ -125,7 +128,8 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
       context := { problem := { nodes := nodes.push n, asserts, patterns }, sorts := sorts.push sort
                    known := { values := values.push none, isRefuted }, sums }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
-      steps, waiting, calls, equations, indices, arrays, elements, links, distincts, hits })
+      steps, waiting, calls, equations, indices, arrays, elements, links, distincts,
+      neighbors, hits })
 
 /-- A node that says that two terms are equal. -/
 def equation (s : Planner) (x y : Nat) : Nat × Planner :=

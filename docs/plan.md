@@ -257,10 +257,12 @@ as numbers, and say little about problems that mix their bits.
   makes their clauses itself.
 - **A term of a declared sort has no wires, only the equations about it are inputs.** What the true ones
   imply is [closed under congruence](../Eremos/Circuit/Classes.lean), and where a false equation should be
-  true, facts say why. There are two kinds of fact that the search gets before it starts. If assertions
-  restrict terms to [a few constants](../Eremos/Circuit/Ranges.lean), these say what each application is
-  for all values of its arguments. If each branch of a disjunction makes the same two terms equal, a
-  [new equation](../Eremos/Circuit/Shortcuts.lean) says so.
+  true, facts say why. If assertions restrict terms to [a few constants](../Eremos/Circuit/Ranges.lean),
+  the search gets facts before it starts, which say what each application is for all values of its
+  arguments.
+- **Where explanations meet, there is a new equation.** The search remembers which terms are next to each
+  other in explanations. A term with three neighbors is where different ones meet, and the part of an
+  explanation between two such terms gets an equation of its own, which others can use.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -420,19 +422,20 @@ the two are about equal. No answers contradict each other.
   verifier Certora and multiply and divide words of 256 bits. cvc5 solves none of these, and covers
   three. The engine says that more steps would not help, so that the others get the time.
 
-**It also does well with functions of terms that are only equal or not.** These are development files of
-QF_UF, with 10 seconds for each. The family of quasigroups has 85 % of the files of this logic, but less
-than half of the sample:
+**It also does well with functions of terms that are only equal or not.** These are held-out files of
+QF_UF, up to 30 of each family, with 10 seconds for each:
 
 | | Files | Covers | Rounds with circuits | cvc5 |
 | --- | --- | --- | --- | --- |
-| Quasigroups (`QG-classification`) | 150 | 142 | 149 | 149 |
-| Rows of disjunctions (`eq_diamond`) | 25 | 6 | 25 | 25 |
-| Finite models (`NEQ`, `PEQ`, `SEQ`) | 75 | 41 | 51 | 52 |
-| Others | 78 | 78 | 78 | 78 |
+| Quasigroups (`QG-classification`) | 30 | 26 | 30 | 30 |
+| Rows of disjunctions (`eq_diamond`) | 27 | 8 | 27 | 27 |
+| Finite models (`NEQ`, `PEQ`, `SEQ`) | 34 | 19 | 21 | 25 |
+| Others | 51 | 51 | 51 | 51 |
 
-Of the 56 held-out files, with 20 seconds for each, the rounds solve 56, covers 54 and cvc5 56. No answers
-contradict each other.
+85 % of the files of this logic are about quasigroups. No answers contradict each other. The families are
+the ones that the work was guided by, so held-out files only show that it is not about single files. On
+the 328 development files, the rounds solve 303 instead of 267, and more of the finite models (51 instead
+of 41 of 75) than the held-out files suggest.
 
 - **Facts about all values belong at the start.** With these, none of the 150 files about quasigroups
   needs another one, so the first search is the only one.
@@ -441,9 +444,15 @@ contradict each other.
   `gensys_icl006` takes 18,000 conflicts instead of 78,000.
 - **An equation and its mirror image must be one input.** With two, the search learned everything twice,
   and models had terms that were equal to two constants. One file went from 8 models to none.
-- **A chain needs a shortcut.** In a row of `n` disjunctions that each make two terms equal in two ways,
-  no equation of the problem says that. Without one there are `2 ^ n` explanations, and 26,000 of them
-  did not refute a row of 20. With one, all 25 files take well under a second.
+- **A rule for the shape of a formula only solves the family that it was made for.** In a row of `n`
+  disjunctions that each make two terms equal in two ways, there are `2 ^ n` explanations, and 26,000 of
+  them did not refute a row of 20. A first rule looked for such disjunctions and added an equation for each.
+  It solved all 27 files of the family that were held out. But of 24 generated variants, with a guard, with
+  `ite`, with clauses or with congruence, it solved 15. With new equations where explanations meet, it is 23
+  without looking at the formula. Of 21 problems of other shapes that were made afterwards, that solves all,
+  and the first rule 18. cvc5 solves 18 of the 24 and 11 of the 21.
+- **The limits for finite ranges hardly matter.** With limits that are 2 to 4 times lower, or 3 to 4 times
+  higher, the rounds solve 126 and 129 of the held-out files, and 127 with those in use.
 - **A size can keep an array alive.** The compiler moved the computation of an array's size behind the
   call that extends the array, which then had to copy it: 15.7 seconds instead of 0.7 for 20,000 terms.
   `dbgTraceIfShared` shows which value has two owners, and the generated code shows why.

@@ -93,6 +93,20 @@ def equation (s : Explainer) (x y : Nat) : Nat × Explainer :=
   let (e, planner) := s.planner.equation x y
   (e, { s with planner := { planner with waiting := planner.waiting.push e } })
 
+/-- Remember the neighbors of the terms on a path. -/
+def pass (s : Explainer) (path : List Nat) : Explainer :=
+  let { classes, planner, old, new, done } := s
+  let add (all : Std.HashMap Nat (List Nat)) (u v : Nat) :=
+    all.alter u fun l =>
+      let l := l.getD []
+      some (if l.length ≥ 3 || l.contains v then l else v :: l)
+  let neighbors := (path.zip (path.drop 1)).foldl (init := planner.neighbors) fun all (u, v) =>
+    add (add all u v) v u
+  { classes, planner := { planner with neighbors }, old, new, done }
+
+/-- Whether different paths meet at a term. -/
+def isMeeting (s : Explainer) (u : Nat) : Bool := (s.planner.neighbors.getD u []).length ≥ 3
+
 mutual
 
 /-- The equations between the arguments of two calls, with facts that say why they hold. -/
@@ -108,11 +122,21 @@ partial def arguments (s : Explainer) (m n before : Nat) : List (Option Nat) × 
       equations := some e :: equations
   return (equations.reverse, s)
 
-/-- The equations on the path between two terms. -/
+/-- The equations on the path between two terms. Where different paths meet, there is an equation for
+the part up to there, because it is needed again when the rest changes. -/
 partial def steps (s : Explainer) (x y before : Nat) : List Nat × Explainer := Id.run do
   let some path := s.classes.path x y before | return ([], s)
-  let mut s := s
+  let mut s := s.pass (path.map (·.1) ++ [y])
   let mut all := []
+  let ends := (path.drop 1).filterMap fun (u, _) => if s.isMeeting u then some u else none
+  if path.length > 2 && !ends.isEmpty && ends.length + 1 < path.length then
+    let mut u := x
+    for v in ends ++ [y] do
+      let (e, s') := s.explain u v before
+      s := s'
+      all := e :: all
+      u := v
+    return (all.reverse, s)
   for (u, edge) in path do
     match edge.reason with
     | .equation e => all := e :: all

@@ -207,16 +207,17 @@ def two : List Node :=
 #guard isUnsat [u "zero", u "one", eq 0 1, no 2, times 0 1, times 1 0, eq 4 0, eq 4 1, or 6 7,
   eq 5 0, eq 5 1, or 9 10, eq 4 5, no 12, times 4 5, times 5 4, eq 14 15, no 16] [3, 8, 11, 13, 17, 6, 9]
 
-/-- A row of disjunctions, each of which makes two terms equal over one of two others. -/
+/-- A row of disjunctions, each of which makes two terms equal over one of two others, or `p` is true.
+There are `2 ^ n` ways to go through it. -/
 def row (n : Nat) : List Node × List Nat := Id.run do
-  let mut nodes := #[u "start"]
-  let mut asserts := []
+  let mut nodes := #[u "start", p, no 1]
+  let mut asserts := [2]
   let mut last := 0
   for i in [0:n] do
     let k := nodes.size
     nodes := nodes ++ #[u s!"left{i}", u s!"right{i}", u s!"end{i}", eq last k, eq k (k + 2),
-      eq last (k + 1), eq (k + 2) (k + 1), and (k + 3) (k + 4), and (k + 5) (k + 6), or (k + 7) (k + 8)]
-    asserts := (k + 9) :: asserts
+      eq last (k + 1), eq (k + 2) (k + 1), and (k + 3) (k + 4), and (k + 5) (k + 6), or (k + 7) (k + 8), or (k + 9) 1]
+    asserts := (k + 10) :: asserts
     last := k + 2
   let k := nodes.size
   return ((nodes.push (eq 0 last)).push (no k) |>.toList, (k + 1) :: asserts)
