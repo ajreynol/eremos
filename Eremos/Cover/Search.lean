@@ -98,6 +98,8 @@ inductive Request where
   | known (t r : Nat)
   /-- Where the arrays in the equation `e` differ. -/
   | difference (e : Nat)
+  /-- The elements at an index of arrays that are equal in the cell, because of a node. -/
+  | entry (because : Nat) (arrays : List Nat) (index : Val)
   /-- The product of two integers. -/
   | product (a b : Nat)
   /-- The product of `b` and that of the terms in `m`. -/
@@ -1687,6 +1689,16 @@ def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Reques
     | _, _ => pure ()
   return (none, found.reverse)
 
+/-- Ask for elements of two arrays with these values, which differ although the arrays are equal in
+the cell. If that has been done, the elements are arrays that differ. -/
+partial def newEntry (ctx : Context) (because a b : Nat) (x y : Val) : Option Request := do
+  let index ← Graph.differsAt x y
+  let g := ((Graph.addEntry because [a, b] index).run ctx.graph).2
+  if !g.wanted.isEmpty then return .entry because [a, b] index
+  let j ← ((Graph.nodeOf index).run g).1
+  let element (t : Nat) : Option Nat := g.index[(⟨.read, [t, j]⟩ : Node)]?
+  newEntry ctx because (← element a) (← element b) (← x.read index) (← y.read index)
+
 /-- What the cell needs to know of the elements of arrays: those that are written, those that are
 read before or after that, those of a given model, and one that shows that two arrays are
 different. -/
@@ -1709,6 +1721,17 @@ def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
         m.alter (root t) fun l => some ((w, i) :: l.getD [])
       writes := add writes w
       if root a != root w then writes := add writes a
+  -- Arrays that are equal in the cell, but not in the model that is given.
+  if g.model.isSome then
+    let mut values : Std.HashMap Nat (Nat × Val) := {}
+    for t in g.ground do
+      if g.sorts[t]! matches some (.array ..) && matters ctx s t then
+        let some x := g.value t | continue
+        match values[root t]? with
+        | none => values := values.insert (root t) (t, x)
+        | some (o, y) =>
+          if x == y then continue
+          if let some request := newEntry ctx t o t y x then found := request :: found
   let mut seen : Std.HashSet (Nat × Nat) := {}
   for r in u.reads do
     if !matters ctx s r then continue
@@ -2032,10 +2055,15 @@ partial def arraysOf (ctx : Context) (s : Search) (a b : Nat) : Option (Nat × N
 /-- What to do about the first term that does not get the value that it has in the cell: split on
 something, or ask for the equation between two arguments. -/
 def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ Request) :=
+  let split (i : Nat) := (splitFor ctx s (fun t => numberOf (b.values[t]!)) i).map .inl
   let compare (u v : Nat) : Option ((Nat × Dom) ⊕ Request) :=
     match ctx.graph.equation u v with
     | none => some (.inr (.equation u v))
-    | some e => if s.doms[e]!.point?.isNone then some (.inl (e, .bool true)) else none
+    | some e =>
+      if s.doms[e]!.point?.isNone then some (.inl (e, .bool true))
+      -- Nothing else needs this equation, so its value in the model is not checked.
+      else if s.doms[e]!.itv.isFalse then split e
+      else none
   b.wrong.findSome? fun
     | .value i =>
       match ctx.graph.nodes[i]! with
@@ -2050,9 +2078,17 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
       | _ =>
         let arrays := (differing ctx s i).findSome? fun (x, y) =>
           if b.values[x]! == b.values[y]! then arraysOf ctx s x y else none
-        match arrays with
+        -- Arrays that are equal in the cell, but one of them is built from others.
+        let element := match ctx.graph.nodes[i]! with
+          | ⟨.eq, [x, y]⟩ =>
+            if s.doms[i]!.itv.isTrue && ctx.graph.sorts[x]! matches some (.array ..) then do
+              newEntry ctx i x y (← b.values[x]!) (← b.values[y]!)
+            else none
+          | _ => none
+        if let some request := element then some (.inr request)
+        else match arrays with
         | some (u, v) => compare u v
-        | none => (splitFor ctx s (fun t => numberOf (b.values[t]!)) i).map .inl
+        | none => split i
     | .equal u v => compare u v
 
 /-- The most equations between bit-vectors to look at together. -/
@@ -2687,6 +2723,10 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := max g.generation[t]! g.generation[r]! })
       Graph.addKnown t r
+    | .entry because arrays index =>
+      let g ← get
+      modify ({ · with current := g.generation[because]! })
+      Graph.addEntry because arrays index
     | .difference e =>
       let g ← get
       modify ({ · with current := g.generation[e]!, asked := g.asked.insert (e, e) })

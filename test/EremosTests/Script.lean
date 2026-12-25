@@ -612,6 +612,34 @@ def array (assertions : String) : List String := Script.output (
 #guard outputs "(declare-datatype R ((mk (data (Array Int Bool)) (size Int)))) (declare-const r R)
   (declare-const s R) (assert (= s (mk (store (data r) 3 true) (size r))))
   (assert (not (select (data s) 3))) (check-sat)" ["unsat"]
+-- What is written is the array for the variable, or another one.
+#guard array "(assert (forall ((d (Array Int Int))) (= x (select (select (store c i d) j) y))))"
+  == ["sat"]
+#guard array "(assert (forall ((d (Array Int Int))) (= x (select (select (store c i d) j) y))))
+  (assert (= i j))" == ["unsat"]
+#guard array "(assert (forall ((d (Array Int Int))) (= (select d 0) x)))" == ["unsat"]
+#guard array "(declare-const d (Array Int (Array Int Int)))
+  (assert (forall ((e (Array Int Int))) (distinct d (store c 4 e))))" == ["sat"]
+#guard array "(declare-const d (Array Int (Array Int Int)))
+  (assert (forall ((e (Array Int Int)) (z Int))
+    (distinct d (store (store c 4 e) 5 (store (select c 5) 0 z)))))" == ["sat"]
+#guard array "(declare-const d (Array Int (Array Int Int))) (assert (= (select c 7) (select d 7)))
+  (assert (forall ((k Int)) (= (select c k) (select d k))))
+  (assert (forall ((e (Array Int Int))) (distinct d (store c i e))))" == ["unsat"]
+-- The index at which two arrays differ is not the one that is written, which nothing else says.
+#guard answer "(declare-const c (Array (_ BitVec 8) (Array (_ BitVec 8) (_ BitVec 2))))
+  (declare-const d (Array (_ BitVec 8) (Array (_ BitVec 8) (_ BitVec 2))))
+  (declare-const u (_ BitVec 8))
+  (assert (not (exists ((e (Array (_ BitVec 8) (_ BitVec 2)))) (= d (store c u e)))))" == ["sat"]
+-- A sort that is only the one of a field has values in a model too.
+#guard answer "(declare-sort V 0) (declare-datatype M ((mk (code Int) (data V))))
+  (declare-const a (Array Int M)) (declare-const u Int)
+  (assert (forall ((x Int)) (or (= x u) (= (code (select a x)) 3))))
+  (assert (= (code (select a u)) 4))" == ["sat"]
+#guard answer "(declare-sort V 0) (declare-datatype M ((mk (code Int) (data V))))
+  (declare-const a (Array Int M)) (declare-const b (Array Int M)) (declare-const u Int)
+  (assert (forall ((x Int)) (distinct (select a x) (select b x))))
+  (assert (= (code (select a u)) (code (select b u))))" == ["sat"]
 #guard fails "(declare-const a (Array Int Real)) (assert (= (select a 0.5) 0.5))"
 #guard fails "(declare-const a (Array Int Real)) (assert (= (store a 1 1) a))"
 

@@ -263,6 +263,29 @@ class Generator:
             f"(=> (forall ((k {index})) (= (select {a} k) (select {b} k))) (= {a} {b}))",
         ])
 
+    def written(self):
+        """A formula with a quantifier about an array, or about an element that is written into one."""
+        rng = self.rng
+        sort = rng.choice(list(self.arrays))
+        index, element = self.arrays[sort]
+        a, b = (self.leaf(sort, self.names) for _ in range(2))
+        i, j = (self.leaf(index, self.names) for _ in range(2))
+        e = self.leaf(element, self.names)
+        write = f"(store {b} {i} v)"
+        kind = rng.choice(["forall", "forall", "exists"])
+        return rng.choice([
+            f"(forall ((v {element})) (distinct {a} {write}))",
+            f"(forall ((v {element})) (distinct {a} (store {write} {j} {e})))",
+            f"(forall ((v {element})) (=> (= {a} {write}) (= v {e})))",
+            f"({kind} ((v {element})) (= {e} (select {write} {j})))",
+            f"({kind} ((w {sort})) (= (select w {i}) {e}))",
+            f"(forall ((w {sort})) (=> (= (select w {i}) {e}) (distinct w {a})))",
+            f"(exists ((w {sort})) (and (= (select w {i}) (select {a} {i})) (distinct w {a})))",
+            f"(exists ((w {sort})) (forall ((x {index})) (= (select w x) {e})))",
+            f"({kind} ((w {sort})) (exists ((x {index})) (distinct (select w x) (select {a} x))))",
+            f"({kind} ((w {sort}) (x {index})) (= (select (store w x {e}) {i}) (select {a} x)))",
+        ])
+
     def renamed(self):
         """A question about a function whose body uses a name that has another meaning afterwards."""
         rng = self.rng
@@ -939,6 +962,7 @@ class Generator:
         closed = [self.closed() for _ in range(12 if self.quantifiers else 0)]
         closed += [self.structural() for _ in range(20 if self.datatypes else 0)]
         closed += [self.elements() for _ in range(20 if self.arrays else 0)]
+        closed += [self.written() for _ in range(12 if self.arrays and self.quantifiers else 0)]
         closed += [self.masks() for _ in range(12 if self.words() else 0)]
         for formula in closed:
             for t in (formula, f"(not {formula})"):
@@ -1035,7 +1059,9 @@ def answers(command, script, timeout=60):
     except subprocess.TimeoutExpired:
         return ["timeout"]
     if run.returncode:
-        return [f"exit code {run.returncode}: {run.stderr[-200:]}"]
+        # What went wrong comes after the reasons for each `unknown`, and before a list of addresses.
+        lines = [line for line in run.stderr.splitlines() if not line.startswith(b"eremos: ")]
+        return [f"exit code {run.returncode}: {b' '.join(lines)[:200]}"]
     lines = run.stdout.decode(errors="replace").split("\n")
     return [line for line in lines if line.strip()] or [f"no output: {run.stderr[:200]}"]
 

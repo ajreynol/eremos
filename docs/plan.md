@@ -942,11 +942,32 @@ taking the default does not end for `(forall ((i Int)) (= (select a i) 3))`.
 
 **Arrays of a given model.** To find out whether a quantifier holds in a model, the search has to
 know the elements of the arrays there. Two more axioms say what an array has at an index of the
-list, and at all others.
+list, and at all others. This showed three things that such a search needs:
 
-**What is missing:** constant arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term,
-and an order for indices that are arrays or datatypes, without which such an array has at most one
-element that differs.
+- **Arrays that are equal in the cell can have different values in the model.** Then the search asks
+  for their elements at an index where the values differ. If the elements are arrays too, it goes on
+  inside them.
+- **An instance for an array needs a term.** `∀ v, a ≠ store(b, i, v)` is refuted by the element of `a`
+  at `i`, so an array that is written somewhere is [looked for](../Eremos/Cover/Project.lean) there.
+  Otherwise the term is some array of the sort, with the elements written into it that the
+  counterexample reads.
+- **An index that has to differ from another** is only a term of the search, so no assertion says that
+  the two values are different. The search splits until they are.
+
+Program verifiers for heaps write many such problems, with an array for each object. Of 3,000
+development files from all logics, 75 are in ABV, ALIA and ANIA, and of these it solves 56 instead of
+28 in 8 seconds.
+
+**An instance can need two terms at once.** For `select(select(store(a, i, w), v[j]), u[j]) = c`, the
+values `v[j] = i` and `u[j] = k` refute the model, where `w` has another element at `k`, but each of them
+alone does not. Then the search counts the values of `v[j]` instead. To replace one element at a time by
+the value of a term, if that still gives a counterexample, does not help: of 450 files it gains 2 and
+loses 5.
+
+**What is missing:** constant arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term;
+an order for indices that are arrays or datatypes, without which such an array has at most one
+element that differs; and the default of a datatype, without which a model has no arrays from a finite
+sort to a datatype.
 
 ### Milestone 5: strings
 
@@ -1083,8 +1104,15 @@ within these times, also before milestone 6:
 | cvc5 | 552 | 599 | 622 | 632 |
 | cvc5, portfolio | 561 | 621 | 650 | 674 |
 
-So Eremos gains little from time, and less time for each conflict has not changed that much. **The next
-step is more than one way to search:** one strategy runs for the whole time, and never a different one.
+So Eremos gains little from time, and less time for each conflict has not changed that much. One strategy
+runs for the whole time, and never a different one.
+
+**Other settings of the same search are not the answer.** Of 3,000 development files, 551 are not solved in
+8 seconds. Twelve variations were tried on these for 5 seconds each: true as the first value of a term,
+the last disjunct first, other restarts, decay, backjumping and numbers of instances. The best two solve
+14 and 11 of the 551, and as defaults they lose as many files as they gain. Taking turns within 8 seconds
+gives between 2,441 and 2,452 files, and one strategy alone 2,449. So a second way to search has to
+differ in what it can prove, not in the order of its splits.
 
 ## Known hazards
 

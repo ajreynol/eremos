@@ -899,6 +899,23 @@ def _root_.Eremos.Symbol.element (s n : Nat) : Symbol := ⟨s!"@value_{s}_{n}", 
 Another value can have the same name, so the model says whether this is the one. -/
 def _root_.Eremos.Symbol.array (v : Val) : Symbol := ⟨s!"@array_{hash v}", [], v.srt⟩
 
+/-- An index at which two arrays have different elements. -/
+def differsAt (x y : Val) : Option Val :=
+  let indices := (x.entries ++ y.entries).map (·.1)
+  match indices.find? fun i => x.read i != y.read i with
+  | some i => some i
+  | none =>
+    if x.base == y.base then none
+    else
+      -- They differ everywhere else, so one of these values is such an index.
+      let value (n : Nat) : Option Val := match x.srt with
+        | .array .int _ => some (.int n)
+        | .array .real _ => some (.real n)
+        | .array (.word w) _ => if n == 0 || n.log2 < w then some (.word w n) else none
+        | .array (.declared s) _ => some (.element s n)
+        | _ => none
+      (List.range (indices.length + 1)).findSome? fun n => (value n).filter (!indices.contains ·)
+
 /-- A ground node that has a value, if there can be one. -/
 partial def nodeOf (v : Val) : GraphM (Option Nat) := do
   match v with
@@ -923,6 +940,15 @@ partial def nodeOf (v : Val) : GraphM (Option Nat) := do
     if (g.model.bind (·.tables[f]?)).any (·.default == v) then
       some <$> add ⟨.const f.name f.result, []⟩
     else return none
+
+/-- Read some arrays at an index. This matters because of the node `because`. -/
+def addEntry (because : Nat) (arrays : List Nat) (index : Val) : GraphM Unit := do
+  let some j ← nodeOf index | return
+  for a in arrays do
+    let n ← add ⟨.read, [a, j]⟩
+    unless (← get).asked.contains (because, n) do
+      want because n
+      modify fun g => { g with asked := g.asked.insert (because, n) }
 
 /-- Say which value a term has. For a declared sort and for arrays, that is said by an equation with
 the first term with the value, and by one node that says that all of these are different. -/
@@ -969,10 +995,12 @@ def addRows (i : Nat) (f : Symbol) (args : List Nat) : GraphM Unit := do
     let test :: more := tests | return
     let r ← more.foldlM (fun r t => add ⟨.and, [t, r]⟩) test
     let some y ← nodeOf v | return
+    tellValue y
     let e ← add ⟨.eq, [i, y]⟩
     modify fun g => { g with pending := g.pending.push (.row e r key) }
     rows := (r, key) :: rows
   let some y ← nodeOf t.default | return
+  tellValue y
   let e ← add ⟨.eq, [i, y]⟩
   modify fun g => { g with
     pending := g.pending.push (.default e rows), tests := g.tests.insert i (rows.map (·.1)) }
@@ -990,10 +1018,12 @@ def addEntries (i a j : Nat) : GraphM Unit := do
     let r ← add ⟨.eq, [j, x]⟩
     if isNew then addComparisons j x
     let some y ← nodeOf v | return
+    tellValue y
     let e ← add ⟨.eq, [i, y]⟩
     modify fun g => { g with pending := g.pending.push (.entry e r index) }
     rows := (r, index) :: rows
   let some y ← nodeOf base | return
+  tellValue y
   let e ← add ⟨.eq, [i, y]⟩
   modify fun g => { g with
     pending := g.pending.push (.elsewhere e rows), tests := g.tests.insert i (rows.map (·.1)) }

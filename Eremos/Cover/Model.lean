@@ -538,6 +538,14 @@ partial def arraysIn : Val → List Val
   | .built _ _ us => us.flatMap arraysIn
   | _ => []
 
+/-- For each declared sort with values in this one, a number that is greater than theirs. -/
+partial def sizesIn (sizes : Std.HashMap Nat Nat) : Val → Std.HashMap Nat Nat
+  | .element s n => if sizes.getD s 0 > n then sizes else sizes.insert s (n + 1)
+  | .array _ e => sizesIn sizes e
+  | .updated i e r => sizesIn (sizesIn (sizesIn sizes i) e) r
+  | .built _ _ us => us.foldl sizesIn sizes
+  | _ => sizes
+
 /-- The model, with a table for each symbol that the graph has. With `finite`, the declared sorts
 only have the values that some term has, and each array that a term has as its value gets a name. -/
 def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.run do
@@ -558,17 +566,19 @@ def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.r
     supply := supply.addSort f.result
     if let some v := supply.firstOf f.result then tables := tables.insert f { default := v }
   if !finite then return { tables }
-  let mut sizes := {}
+  let mut sizes : Std.HashMap Nat Nat := {}
   for s in g.sorts do
     if let some (.declared s) := s then
-      if sizes.contains s then continue
-      let n := max 1 (b.count.getD (.declared s) 0)
-      sizes := sizes.insert s n
-      for j in [0:n] do tables := tables.insert (Symbol.element s j) { default := .element s j }
+      if !sizes.contains s then sizes := sizes.insert s (max 1 (b.count.getD (.declared s) 0))
   for i in g.ground do
     if g.sorts[i]! matches some (.array ..) then
       for v in (valueOrAny b supply g i).elim [] arraysIn do
         tables := tables.insertIfNew (Symbol.array v) { default := v }
+  -- Some sorts are only those of fields and elements.
+  for (_, t) in tables do
+    sizes := t.rows.fold (fun sizes _ v => sizesIn sizes v) (sizesIn sizes t.default)
+  for (s, n) in sizes do
+    for j in [0:n] do tables := tables.insert (Symbol.element s j) { default := .element s j }
   return { tables, sizes }
 
 /-- The graph as one about a model, in which nothing is known of its quantifiers. `values` has the

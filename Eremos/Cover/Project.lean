@@ -16,6 +16,9 @@ many like it. So the terms for the variables should say where the values come fr
 * **A real number** is the closest bound too, if it may be equal to it. Otherwise it is the middle
   between the closest bounds, or `1` away from the only one. This is quantifier elimination as in
   Ferrante and Rackoff's method, again only for one case.
+* **An array** is an element of another array if the body writes it there and the result has to be
+  equal to a term. Otherwise it is any array with the elements changed that the counterexample looks
+  at.
 * **Any other value** is that of some term that has it, or of one whose value also makes the body
   false, or a literal.
 
@@ -342,6 +345,74 @@ def improve (c : Counter) (q : Nat) (vars : List (Nat × Option Val)) (relevant 
     if chosen.size == before || chosen.size == vars.length then break
   return chosen
 
+/-- An element that has to be the array `v`, because of an equation between a term and what the array
+was written into: the array and the index. -/
+def written (c : Counter) (v : Nat) (value : Val) : Option (Nat × Nat) :=
+  let g := c.graph
+  let isTerm (t : Nat) : Bool := t < c.size && c.isKnown t
+  let rec reaches (w : Nat) : Nat → Nat → Bool
+    | 0, _ => false
+    | n + 1, t => t == w || match g.nodes[t]! with
+      | ⟨.write, a :: _⟩ => reaches w n a
+      | _ => false
+  g.uses.writes.findSome? fun w => match g.nodes[w]! with
+    | ⟨.write, [_, i, e]⟩ =>
+      if e != v || !isTerm i then none
+      else c.marks.findSome? fun q =>
+        if !c.doms[q]!.itv.isTrue then none
+        else match g.nodes[q]! with
+          | ⟨.eq, [x, y]⟩ => [(x, y), (y, x)].findSome? fun (x, y) => do
+            if !isTerm y || !(g.sorts[y]! matches some (.array ..)) then none
+            if !reaches w maxPieces x then none
+            let element ← (← g.value y).read (← g.value i)
+            if element == value then some (y, i) else none
+          | _ => none
+    | _ => none
+
+/-- A term for an array `v` with this value. -/
+partial def arrayTerm (c : Counter) (v : Nat) (value : Val) : GraphM (Option Nat) := do
+  let g := c.graph
+  if let some (a, i) := c.written v value then return some (← Graph.add ⟨.read, [a, i]⟩)
+  -- The indices that the counterexample looks at, each with the node that has the element.
+  let looks := c.marks.toList.filterMap fun r => match g.nodes[r]! with
+    | ⟨.read, [a, i]⟩ =>
+      if c.values[a]! == some value || g.value a == some value then
+        (c.values[i]! <|> g.value i).map fun x => (x, i, r)
+      else none
+    | _ => none
+  -- The array to start with has the same elements elsewhere, if there is one.
+  let differences (x : Val) : List Val :=
+    let indices := looks.map (·.1) ++
+      if x.base == value.base then (x.entries ++ value.entries).map (·.1) else []
+    (indices.filter fun i => x.read i != value.read i).eraseDups
+  let arrays := g.ground.toList.filterMap fun t =>
+    if t < c.size && g.sorts[t]! == some value.srt then
+      (g.value t).map fun x => (t, if x.base == value.base then 0 else 1, differences x)
+    else none
+  let better (a b : Nat × Nat × List Val) : Bool :=
+    a.2.1 < b.2.1 || a.2.1 == b.2.1 && a.2.2.length < b.2.2.length
+  let best := arrays.foldl (init := none) fun best a => if best.all (better a) then some a else best
+  let (start, _, indices) ← match best with
+    | some b => pure b
+    | none => pure (← Graph.anyOf value.srt, 1, (looks.map (·.1)).eraseDups)
+  if indices.length > maxPieces then return none
+  let mut term := start
+  for i in indices do
+    let some x := value.read i | return none
+    let look := looks.find? (·.1 == i)
+    let index ← match look with
+      | some (_, j, _) => if j < c.size then pure (some j) else Graph.nodeOf i
+      | none => Graph.nodeOf i
+    let element ← match look.bind fun (_, _, r) => c.anyWith r x, x with
+      | some t, _ => pure (some t)
+      | none, .array .. | none, .updated .. => match look with
+        | some (_, _, r) => c.arrayTerm r x
+        | none => Graph.nodeOf x
+      | none, _ => Graph.nodeOf x
+    let (some index, some element) := (index, element) | return none
+    term ← Graph.add ⟨.write, [term, index, element]⟩
+  return some term
+
 end Counter
 
 /-- Terms for the variables `vars` of a quantifier, given a counterexample: those that say where
@@ -382,8 +453,11 @@ def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.H
           match c.argument v <|> (if search then c.anyWith v value else none) with
           | some t => pure t
           | none =>
-            let some t ← Graph.nodeOf value | return none
-            pure t
+            let isArray := value matches .array .. | .updated ..
+            if let some t ← (if isArray then c.arrayTerm v value else pure none) then pure t
+            else
+              let some t ← Graph.nodeOf value | return none
+              pure t
         | none =>
           -- The value does not matter here, but a function can have others elsewhere.
           let some s := sorts[v]! | return none
