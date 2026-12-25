@@ -182,6 +182,62 @@ class Generator:
 
         return rng.choice([selected, selected, misapplied, tested, equal, rebuilt, covered, exclusive])()
 
+    def nested(self):
+        """A question about values that contain each other, where some would contain themselves."""
+        rng = self.rng
+        recursive = [s for s in self.datatypes
+                     if any(t in self.datatypes for _, fields in self.datatypes[s] for _, t in fields)]
+        if not recursive:
+            return []
+        names = {}
+        for i in range(rng.randint(2, 5)):
+            names.setdefault(rng.choice(recursive), []).append(f"part{i}")
+        lines = ["(push 1)"] + [f"(declare-const {x} {s})" for s in names for x in names[s]]
+        for sort in names:
+            for x in names[sort]:
+                if rng.random() < 0.15:
+                    continue
+                name, fields = rng.choice([(c, f) for c, f in self.datatypes[sort]
+                                           if f or rng.random() < 0.3] or self.datatypes[sort])
+                args = [rng.choice(names[t]) if t in names and rng.random() < 0.8 else self.value(t, 1)
+                        for _, t in fields]
+                parts = [f"(= {x} {self.build(name, args)})"]
+                if rng.random() < 0.5:
+                    parts = [f"((_ is {self.use(name)}) {x})"]
+                    parts += [f"(= ({f} {x}) {a})" for (f, _), a in zip(fields, args) if rng.random() < 0.8]
+                    if rng.random() < 0.1:
+                        parts.pop(0)
+                fact = f"(and true {' '.join(parts)})"
+                if rng.random() < 0.2:
+                    fact = f"(or {fact} (= {x} {rng.choice(names[sort] + [self.value(sort, 1)])}))"
+                lines.append(f"(assert {fact})")
+        for sort in names:
+            if len(names[sort]) > 1 and rng.random() < 0.3:
+                a, b = rng.sample(names[sort], 2)
+                lines.append(f"(assert ({rng.choice(['=', 'distinct'])} {a} {b}))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
+    def equations(self):
+        """A question about equations between a few constants, some of them arguments themselves."""
+        rng = self.rng
+        sort = rng.choice(self.declared + ["Int", "Bool"])
+        names = [f"point{i}" for i in range(rng.randint(3, 6))]
+        lines = ["(push 1)"] + [f"(declare-const {x} {sort})" for x in names]
+        lines += [f"(declare-fun move ({sort}) {sort})", f"(declare-fun mark (Bool) {sort})"]
+
+        def point():
+            x = rng.choice(names)
+            return rng.choice([x, x, x, f"(move {x})", f"(mark (= {rng.choice(names)} {x}))"])
+
+        def equation():
+            a, b = point(), point()
+            return rng.choice([f"(= {a} {b})", f"(= {a} {b})", f"(= {b} {a})", f"(not (= {a} {b}))",
+                               f"(= (= {a} {b}) (= {point()} {point()}))"])
+
+        for _ in range(rng.randint(2, 3 * len(names))):
+            lines.append(f"(assert (or {' '.join(equation() for _ in range(rng.randint(1, 3)))} false))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def elements(self):
         """A formula about arrays that is often valid, or the opposite of a valid one."""
         rng = self.rng
@@ -639,6 +695,55 @@ class Generator:
         atoms = [identity() if rng.random() < 0.3 else atom() for _ in range(rng.randint(1, 3))]
         return atoms[0] if len(atoms) == 1 else f"(and {' '.join(atoms)})"
 
+    def pieces(self):
+        """A formula about words that are put together from pieces by `bvor`, `bvxor` or `bvadd`."""
+        rng = self.rng
+        width = rng.choice([6, 8, 12, 16])
+        lines = ["(push 1)"] + [f"(declare-const {x} (_ BitVec {width}))" for x in ("w0", "w1", "w2")]
+
+        def piece(low, high):
+            """The bits from `low` to `high` of a word, most often at their place."""
+            x, size = rng.choice(["w0", "w1", "w2"]), high - low + 1
+            mask = f"(_ bv{(2 ** size - 1) << low} {width})"
+            short = f"((_ extract {high} {low}) {x})"
+            # Sometimes too far, so that bits are lost, or the pieces have bits in common.
+            place = low if rng.random() < 0.8 else rng.randrange(width)
+            return rng.choice([
+                lambda: f"(bvand {x} {mask})",
+                lambda: f"(bvshl (bvlshr {x} (_ bv{low} {width})) (_ bv{low} {width}))",
+                lambda: f"(bvshl ((_ zero_extend {width - size}) {short}) (_ bv{place} {width}))",
+                lambda: f"(bvshl (bvand {x} (_ bv{2 ** size - 1} {width})) (_ bv{place} {width}))",
+                lambda: f"(bvmul ((_ zero_extend {width - size}) {short}) (_ bv{2 ** low} {width}))",
+                lambda: f"(_ bv{rng.randrange(2 ** size) << low} {width})",
+            ])()
+
+        def word():
+            cuts = sorted(rng.sample(range(1, width), rng.randint(1, 3)))
+            ends = list(zip([0] + cuts, cuts + [width]))
+            if rng.random() < 0.4:
+                k = rng.randrange(1, len(ends))
+                ends[k] = (max(0, ends[k][0] - 1), ends[k][1])
+            parts = [piece(low, high - 1) for low, high in ends if rng.random() < 0.9] or ["w0"]
+            rng.shuffle(parts)
+            whole = parts[0]
+            for part in parts[1:]:
+                whole = f"({rng.choice(['bvor', 'bvor', 'bvxor', 'bvadd'])} {whole} {part})"
+            return whole
+
+        for _ in range(rng.randint(1, 3)):
+            other = rng.choice(["w0", "w1", word(), f"(bvadd w0 (_ bv{rng.randrange(2 ** width)} {width}))"])
+            op = rng.choice(["=", "=", "distinct", "bvult", "bvule", "bvsle"])
+            lines.append(f"(assert ({op} {word()} {other}))")
+        if rng.random() < 0.4:
+            # The same pieces, but added.
+            whole = word()
+            other = whole.replace("(bvor", "(bvadd").replace("(bvxor", "(bvadd")
+            lines[4:] = [f"(assert (distinct {whole} {other}))"]
+        for x in ("w0", "w1", "w2"):
+            if rng.random() < 0.4:
+                lines.append(f"(assert (bvule (_ bv{rng.randrange(2 ** width)} {width}) {x}))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def script(self):
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
@@ -702,6 +807,12 @@ class Generator:
                 self.lines += ["(push 1)", f"(assert {t})", "(check-sat)", "(pop 1)"]
         for _ in range(4 if self.datatypes else 0):
             self.lines += self.renamed()
+        for _ in range(10 if self.datatypes else 0):
+            self.lines += self.nested()
+        for _ in range(6):
+            self.lines += self.equations()
+        for _ in range(6 if self.words() else 0):
+            self.lines += self.pieces()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
         for _ in range(10 if "Real" in self.sorts else 0):

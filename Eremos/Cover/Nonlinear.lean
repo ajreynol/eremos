@@ -52,7 +52,7 @@ def squareBits : List Nat := [4, 10, 16]
 def isSpare (s : Bounds) (a : Arithmetic) (i : Nat) : Bool :=
   a.spare.contains i &&
     let v := a.varOf.getD i 0
-    s.simplex.rowOf[v]!.isNone && s.simplex.cols[v]!.isEmpty
+    s.simplex.rowOf[v]!.isNone && s.simplex.uses v == 0
 
 /-- What is wrong about products in the solution of the simplex: the product, its factors, and how
 much too large it is, those that are most wrong first. -/
@@ -64,7 +64,8 @@ def wrongPowers (s : Bounds) (a : Arithmetic) : Array (Nat × Nat × Nat × Rat)
     if !spare.isEmpty && (spare.contains m || spare.contains u || spare.contains w) then none else
     let (z, xy) := (value m, value u * value w)
     if z == xy then none else some ((m, u, w, z - xy), (z - xy).abs / (1 + z.abs + xy.abs))
-  (wrong.qsort fun x y => x.2 > y.2).map (·.1)
+  -- Many of these can be equal, for which `Array.qsort` takes quadratic time.
+  (wrong.toList.mergeSort fun x y => x.2 ≥ y.2).toArray.map (·.1)
 
 /-- Add inequalities about products that the solution of the simplex violates. Returns whether there
 were any. -/

@@ -288,7 +288,7 @@ theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b :
             rw [List.map_cons, List.map_cons, hc.same hargs.1, ih bs hlen hargs.2]
       · simp at h
     · simp at h
-  | product x y =>
+  | swapped x y =>
     simp only [Link.pair] at h
     split at h
     · next x y z w hm hn =>
@@ -301,6 +301,17 @@ theorem Link.pair_sound {c : Parents} (hc : c.Sound (p.den M)) {l : Link} {a b :
         have h1 := hmn.1.symm.trans ((hc.same hall.1).trans hmn'.2)
         have h2 := hmn.2.symm.trans ((hc.same hall.2).trans hmn'.1)
         rw [ha, hb, SmtValue.Numeral.inj h1, SmtValue.Numeral.inj h2, mul_comm]
+      · simp at h
+    · next x y z w hm hn =>
+      split at h
+      · next hall =>
+        cases h
+        obtain ⟨m, n, c, hmn, ha, hc'⟩ := spec_eq (spec_node hp hM hm)
+        obtain ⟨m', n', c', hmn', hb, hc''⟩ := spec_eq (spec_node hp hM hn)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hmn hmn'
+        have h1 := hmn.1.symm.trans ((hc.same hall.1).trans hmn'.2)
+        have h2 := hmn.2.symm.trans ((hc.same hall.2).trans hmn'.1)
+        rw [ha, hb, SmtValue.Boolean.injEq, Bool.eq_iff_iff, hc', hc'', h1, h2, eq_comm]
       · simp at h
     · simp at h
   | field i k =>
@@ -356,6 +367,31 @@ theorem links_sound (ls : List Link) : (links p p.sorts get ls).Sound (p.den M) 
       · next h => exact hc.merge (Link.pair_sound hp hM hv hc h)
       · exact hc
   exact key {} fun a b h => by simp at h
+
+omit hv in
+/-- If each term is built from the next one, then the last contains a value that is smaller than
+that of the first one. -/
+theorem Parents.descends_sound {c : Parents} (hc : c.Sound (p.den M)) {first : Nat} :
+    ∀ {ts : List (Nat × Nat)} {k j : Nat}, c.descends p first ((k, j) :: ts) = true →
+      sizeOf (p.den M first) < sizeOf (p.den M k)
+  | ts, k, j, h => by
+    rw [Parents.descends] at h
+    split at h
+    · next d n args hk =>
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Option.any_eq_true] at h
+      obtain ⟨⟨a, ha, hsame⟩, hrest⟩ := h
+      obtain ⟨hbuilt, -⟩ := spec_construct (spec_node hp hM hk)
+      have hlt : sizeOf (p.den M a) < sizeOf (p.den M k) := by
+        rw [hbuilt]
+        exact d.sizeOf_lt_built (List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩)
+      rw [hc.same hsame] at hlt
+      cases ts with
+      | nil => exact hlt
+      | cons t ts =>
+        obtain ⟨l, i⟩ := t
+        simp only [List.isEmpty_cons, Bool.false_eq_true, false_or] at hrest
+        exact (Parents.descends_sound hc hrest).trans hlt
+    · simp at h
 
 theorem Goal.implied_sound (ls : List Link) (g : Goal) :
     ∀ z ∈ g.implied p get (links p p.sorts get ls), p.den M z.1 ∈ z.2 := by
@@ -423,6 +459,14 @@ theorem Goal.implied_sound (ls : List Link) (g : Goal) :
           simp at hone
         · simp
       · simp
+    · simp
+  | cycle terms =>
+    simp only [Goal.implied]
+    split
+    · next h =>
+      cases terms with
+      | nil => simp [Parents.descends] at h
+      | cons t ts => exact absurd (Parents.descends_sound hp hM hc h) (lt_irrefl _)
     · simp
 
 end Eremos

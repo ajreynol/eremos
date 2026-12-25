@@ -163,6 +163,21 @@ def structural (rest : String) : String :=
 #guard outputs "(declare-fun is-c (Int) Bool) (declare-datatype D ((c) (d)))
   (assert (not (= (is-c 1) (is-c (+ 0 1))))) (check-sat)" ["unsat"]
 
+-- No value contains itself, also through values of other datatypes.
+#guard outputs (structural "(assert (= l (cons a l)))") ["unsat"]
+#guard outputs (structural "(assert (= l (cons a m))) (assert (= m (cons b l)))") ["unsat"]
+#guard outputs (structural "(assert (= a (node 1 (cons b (cons a l)))))") ["unsat"]
+#guard outputs (structural "(assert ((_ is cons) l)) (assert ((_ is cons) m)) (assert (= (tail l) m))
+  (assert (= (tail m) l))") ["unsat"]
+#guard outputs (structural "(assert ((_ is cons) l)) (assert (= (head l) a)) (assert ((_ is node) a))
+  (assert (= (kids a) l))") ["unsat"]
+-- A selector of another constructor can give anything, also the value itself.
+#guard outputs (structural "(assert (= l nil)) (assert (= (tail l) l))") ["sat"]
+#guard outputs (structural "(assert (= (tail l) m)) (assert (= (tail m) l))") ["sat"]
+#guard outputs (structural "(assert (= l (cons a m))) (assert (= m (cons a l)))") ["unsat"]
+#guard outputs (structural "(assert (= l (cons a (cons b m)))) (assert (distinct a b leaf))
+  (assert (distinct l m nil))") ["sat"]
+
 /-! ## Division -/
 
 /-- What the solver answers in few steps to a script about integers. -/
@@ -479,6 +494,31 @@ def shifts (formula : String) : String :=
 -- Three equations together, modulo `2 ^ 64`.
 #guard outputs (shifts "(and (= y (bvsub n one)) (= j (bvadd s one)) (= s (bvor x y))
   (distinct (bvadd x (bvsub n (bvand x y))) j))") ["unsat"]
+
+/-! ## Words put together from pieces -/
+
+/-- A script about two bytes in a word. -/
+def pieces (formula : String) : String :=
+  "(define-sort W () (_ BitVec 64)) (declare-const x W) (declare-const y W)
+  (declare-const a (_ BitVec 8)) (declare-const b (_ BitVec 8))
+  (define-fun wide ((a (_ BitVec 8))) W ((_ zero_extend 56) a))
+  (define-fun high ((a (_ BitVec 8))) W (bvshl (wide a) (_ bv8 64)))
+  (define-fun two ((a (_ BitVec 8)) (b (_ BitVec 8))) W (bvor (high a) (wide b)))
+  (assert " ++ formula ++ ") (check-sat)"
+
+#guard outputs (pieces "(distinct (two a b) (bvadd (high a) (wide b)))") ["unsat"]
+#guard outputs (pieces "(distinct (bvxor (wide b) (high a)) (two a b))") ["unsat"]
+#guard outputs (pieces "(distinct (two a b) ((_ zero_extend 48) (concat a b)))") ["unsat"]
+#guard outputs (pieces "(and (= (two a b) (two b a)) (distinct a b))") ["unsat"]
+#guard outputs (pieces "(and (= (two a b) x) (= (two b a) y) (bvult x y) (bvult b a))") ["unsat"]
+#guard outputs (pieces "(and (= (two a b) x) (bvugt x (_ bv65535 64)))") ["unsat"]
+#guard outputs (pieces "(= (two a b) (_ bv65535 64))") ["sat"]
+-- Pieces that have a bit in common, and a shift that loses bits.
+#guard outputs (pieces "(distinct (bvor x (wide b)) (bvadd x (wide b)))") ["sat"]
+#guard outputs (pieces "(distinct (bvor (bvand x (_ bv15 64)) (bvand y (_ bv8 64)))
+  (bvadd (bvand x (_ bv15 64)) (bvand y (_ bv8 64))))") ["sat"]
+#guard outputs (pieces "(distinct (bvlshr (bvshl x (_ bv8 64)) (_ bv8 64)) x)") ["sat"]
+#guard outputs (pieces "(distinct (bvshl x (_ bv18446744073709551615 64)) (_ bv0 64))") ["unsat"]
 
 /-! ## Masks as division -/
 

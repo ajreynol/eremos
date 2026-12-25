@@ -1,4 +1,6 @@
 import Std.Data.HashMap
+import Std.Data.HashSet
+import Eremos.Rational
 import Eremos.Span
 
 /-!
@@ -29,12 +31,6 @@ deriving Inhabited, Repr
 are used. -/
 @[inline] def noVariable : Nat := 4294967295
 
-/-- Take `x` out of an array, where the order does not matter. -/
-def removeFrom (a : Array Nat) (x : Nat) : Array Nat :=
-  match a.idxOf? x with
-  | some i => (a.swapIfInBounds i (a.size - 1)).pop
-  | none => a
-
 namespace Row
 
 /-- The position of a variable. -/
@@ -52,7 +48,7 @@ def normalize (r : Row) : Row := Id.run do
   let mut g := r.den.natAbs
   for c in r.coeffs do
     if g == 1 then return r
-    g := g.gcd c.natAbs
+    g := Rational.gcd g c.natAbs
   if g ≤ 1 then return r
   return { r with den := r.den / g, coeffs := r.coeffs.map (· / (g : Int)) }
 
@@ -60,7 +56,7 @@ def normalize (r : Row) : Row := Id.run do
 returns the variables that are new in the row, and those that are gone. -/
 def substitute (r : Row) (c : Int) (d : Row) : Row × Array Nat × Array Nat := Id.run do
   let x := d.basic
-  let g : Int := c.natAbs.gcd d.den.natAbs
+  let g : Int := Rational.gcd c.natAbs d.den.natAbs
   let m := d.den / g
   let k := c / g
   let mut vars := Array.mkEmpty (r.vars.size + d.vars.size)
@@ -98,8 +94,11 @@ structure Simplex where
   rows : Array Row := #[]
   /-- The row in which each variable is basic, if any. -/
   rowOf : Array (Option Nat) := #[]
-  /-- The rows that mention each variable that is not basic, without repetition. -/
+  /-- The rows that mention each variable that is not basic. A column can be long, so rows that no
+  longer mention the variable stay for a while, and then can be there twice. -/
   cols : Array (Array Nat) := #[]
+  /-- How many rows too many each column has. -/
+  stale : Array Nat := #[]
   value : Array Rat := #[]
   /-- How many times `ε` to add to each value. -/
   shift : Array Rat := #[]
@@ -120,7 +119,8 @@ namespace Simplex
 
 def addVar (s : Simplex) (isReal : Bool := false) : Nat × Simplex :=
   (s.rowOf.size, { s with
-    rowOf := s.rowOf.push none, cols := s.cols.push #[], value := s.value.push 0
+    rowOf := s.rowOf.push none, cols := s.cols.push #[], stale := s.stale.push 0
+    value := s.value.push 0
     shift := s.shift.push 0, isReal := s.isReal.push isReal
     lo := s.lo.push none, hi := s.hi.push none })
 
@@ -138,7 +138,8 @@ def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run 
         row := (row.substitute row.coeffs[k]! s.rows[d]!).1
         s := { s with work := s.work + 1 }
   for u in row.vars do s := { s with cols := s.cols.modify u (·.push r) }
-  let sum (values : Array Rat) : Rat := terms.foldl (fun x (u, c) => x + (c : Rat) * values[u]!) 0
+  let sum (values : Array Rat) : Rat :=
+    terms.foldl (fun x (u, c) => Rational.add x (Rational.mul c values[u]!)) 0
   let (value, shift) := (sum s.value, if s.strict then sum s.shift else 0)
   return (v, { s with
     rows := s.rows.push row, rowOf := s.rowOf.set! v (some r), value := s.value.set! v value
@@ -170,21 +171,37 @@ def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run 
     else b.value < x || (s.strict && x == b.value && shiftOf b < s.shift[v]!)
   | none => true
 
+/-- The number of rows that mention a variable that is not basic. -/
+@[inline] def uses (s : Simplex) (v : Nat) : Nat := s.cols[v]!.size - s.stale[v]!
+
+/-- Take the rows out of a column that are too many. -/
+def clean (s : Simplex) (v : Nat) : Simplex :=
+  if s.stale[v]! == 0 then s
+  else
+    let (_, col) := s.cols[v]!.foldl (init := (({} : Std.HashSet Nat), #[])) fun (seen, col) i =>
+      if seen.contains i || (s.rows[i]!.find v).isNone then (seen, col)
+      else (seen.insert i, col.push i)
+    { s with cols := s.cols.set! v col, stale := s.stale.set! v 0 }
+
 /-- Move a variable that is not basic to a bound, and those that depend on it with it. -/
 def moveTo (s : Simplex) (v : Nat) (b : Limit) (lower : Bool) : Simplex := Id.run do
   let e := if lower then shiftOf b else -shiftOf b
   let delta := b.value - s.value[v]!
   let deltaShift := if s.strict then e - s.shift[v]! else 0
   if delta == 0 && deltaShift == 0 then return s
-  let mut s := { s with value := s.value.set! v b.value }
+  let mut s := { s.clean v with value := s.value.set! v b.value }
   if deltaShift != 0 then s := { s with shift := s.shift.set! v e }
   for r in s.cols[v]! do
     let row := s.rows[r]!
     if let some k := row.find v then
-      let c := (row.coeffs[k]! : Rat) / row.den
+      let c := Rational.ratio row.coeffs[k]! row.den
       s := { s with work := s.work + 1 }
-      if delta != 0 then s := { s with value := s.value.modify row.basic (· + c * delta) }
-      if deltaShift != 0 then s := { s with shift := s.shift.modify row.basic (· + c * deltaShift) }
+      if delta != 0 then
+        let change := Rational.mul c delta
+        s := { s with value := s.value.modify row.basic (Rational.add · change) }
+      if deltaShift != 0 then
+        let change := Rational.mul c deltaShift
+        s := { s with shift := s.shift.modify row.basic (Rational.add · change) }
       if s.outOfBounds row.basic then s := { s with suspects := s.suspects.push row.basic }
   return s
 
@@ -217,6 +234,7 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
     rows := s.rows.set! r new
     rowOf := (s.rowOf.set! x (some r)).set! old none
     cols := (s.cols.set! x #[]).set! old #[r]
+    stale := (s.stale.set! x 0).set! old 0
     work := s.work + 1 + new.den.natAbs.log2 / 64 }
   for i in col do
     if i != r then
@@ -227,9 +245,13 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
         let mut cols := s.cols
         s := { s with cols := #[] }
         for v in fresh do cols := cols.modify v (·.push i)
-        for v in gone do cols := cols.modify v (removeFrom · i)
+        let mut stale := s.stale
+        s := { s with stale := #[] }
+        for v in gone do stale := stale.modify v (· + 1)
         let work := s.work + 1 + other.den.natAbs.log2 / 64
-        s := { s with rows := s.rows.set! i other, cols, work }
+        s := { s with rows := s.rows.set! i other, cols, stale, work }
+        for v in gone do
+          if s.cols[v]!.size < 2 * s.stale[v]! then s := s.clean v
   return s
 
 inductive Outcome where
@@ -256,7 +278,7 @@ partial def solve (s : Simplex) (fuel : Nat) (count : Nat := 0) : Outcome × Sim
     let u := row.vars[k]!
     let up := (0 < row.coeffs[k]!) == lower
     if s.canMove u up then
-      let size := if count < 200 then s.cols[u]!.size else 0
+      let size := if count < 200 then s.uses u else 0
       if entering.all fun (_, n) => size < n then entering := some (u, size)
   let some (x, _) := entering | return (.infeasible r lower, s)
   let some target := (if lower then s.lo[v]! else s.hi[v]!) | return (.limit, s)
@@ -292,7 +314,7 @@ def settle (s : Simplex) : Simplex := Id.run do
   let x := s.value[v]!
   if s.strict then
     let e := s.shift[v]!
-    if e == 0 then x else x + e * s.epsilon
+    if e == 0 then x else Rational.add x (Rational.mul e s.epsilon)
   else x
 
 end Simplex

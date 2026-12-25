@@ -342,7 +342,10 @@ use bit-vectors. Nearly all are `unsat`, so a missing model costs nothing here. 
 of equal terms and says why they are equal, as a list of [links](../Eremos/Equality.lean)
 that the checker follows. Congruence is proven once, for every operator without a binder.
 Terms of a class share their domains, and a link can be the source of an inequality, so that
-`a = b` refutes `f a < f b`.
+`a = b` refutes `f a < f b`. Equations are terms of the closure too. If `a = b` is true, then
+`a = c` and `c = b` are equal, so whether one holds says the same of the other. Without that, the
+search has to find out for each class again which terms it can join. In the quasigroups of
+SMT-LIB that is nearly all of the work: of 22 files that were not solved in 10 seconds, 13 are.
 
 Of 40 random files for each logic, in 2.5 seconds:
 
@@ -392,6 +395,9 @@ that no term builds yet:
   [axiom](../Eremos/Cover/Axioms.lean) says that this is the term, or that another
   constructor builds it.
 - **A selector of another constructor** is an unknown function, as in Logos.
+- **No value contains itself.** If the links lead from a term through arguments of constructors
+  back to the same class, the cell is empty. That is one more [goal](../Eremos/Equality.lean) for
+  the closure, and its proof is that values get smaller from each term to the next.
 
 Of random files from SMT-LIB, with and without a known answer, in 3 seconds:
 
@@ -659,6 +665,15 @@ before. In 5,500 random formulas with masks, shifts and extraction, Eremos and c
 each other. But of the last 4,000, half of which also have a function, 46 have a model that only cvc5
 finds in 5 seconds. For 42 of them this was so before.
 
+**Words put together from pieces (done).** A shift, a mask and `bvor` are how a program puts bytes
+together, and `bvadd` or `concat` do the same. If two words can never have a one at the same
+position, then `x | y` and `x ^ y` are `x + y`, and nothing is carried. For each word there is a
+[mask](../Eremos/Linear.lean) of the positions that can have a one, which only depends on the
+operators below it. With it, unions, sums and shifts that lose nothing are exact linear
+expressions, so the ways to put a word together are equal without looking at a bit. Of 100 random
+files from `dwp_formulas`, a family of SMT-LIB with many such words, 91 are solved in 5 seconds
+instead of 81, and 88 by cvc5.
+
 **The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
 seconds and with 14 at a time:
 
@@ -683,7 +698,6 @@ refute, Eremos takes 26 seconds and cvc5 107.
 1. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
    nothing is carried. A carry at a position would say more.
 2. **A build that checks its own cells.** The two checks above are not part of the repository yet.
-3. **Values of datatypes that contain themselves.** No value does, and nothing says so yet.
 
 ### Models with functions, declared sorts and datatypes
 

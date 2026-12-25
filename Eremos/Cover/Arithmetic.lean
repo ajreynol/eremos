@@ -582,7 +582,7 @@ def valueOf (s : Bounds) (a : Arithmetic) (x : Linear) : Rat :=
   match x with
   | { terms := [(t, 1)], const := 0 } => s.simplex.valueAt (a.varOf.getD t 0)
   | _ => x.terms.foldl (init := x.const) fun sum (t, c) =>
-    sum + (c : Rat) * s.simplex.valueAt (a.varOf.getD t 0)
+    Rational.add sum (Rational.mul c (s.simplex.valueAt (a.varOf.getD t 0)))
 
 /-- The same for an expression with a denominator. -/
 def realValueOf (s : Bounds) (a : Arithmetic) (x : Quotient) : Rat := s.valueOf a x.sum / x.den
@@ -779,7 +779,7 @@ def cutRows (s : Bounds) (a : Arithmetic) (p : Problem) (sorts : Array (Option S
   let rows := (Array.range t.rows.size).filter fun r =>
     let row := t.rows[r]!
     t.value[row.basic]!.den != 1 && !t.isReal[row.basic]! && !row.vars.any (t.isReal[·]!)
-  let rows := rows.qsort fun i j => t.rows[i]!.vars.size < t.rows[j]!.vars.size
+  let rows := rows.toList.mergeSort fun i j => t.rows[i]!.vars.size ≤ t.rows[j]!.vars.size
   for r in rows do
     if added ≥ maxRowCuts then break
     let row := t.rows[r]!

@@ -180,6 +180,8 @@ structure Graph where
   linears : Array Linear := #[]
   quotients : Array Quotient := #[]
   sums : Array Linear := #[]
+  /-- The bits that a bit-vector can have, if that is known (`Node.mask`). -/
+  masks : Array (Option Nat) := #[]
   polynomials : Array Polynomial := #[]
   free : Array (List (Nat × Srt)) := #[]
   /-- The nodes without variables, in order. In a large problem, most nodes have some, so
@@ -335,7 +337,9 @@ def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
 
 def push (g : Graph) (n : Node) : Graph :=
   let i := g.nodes.size
-  let linear := n.linear (fun a => g.linears.getD a (.term a)) i
+  let literal (a : Nat) : Option Nat := Node.word? g.nodes[a]?
+  let mask := n.mask literal (g.masks.getD · none)
+  let linear := n.linear literal (g.masks.getD · none) (fun a => g.linears.getD a (.term a)) i
   let sum := n.sum (fun a => if a == i then linear else g.linears.getD a (.term a))
     (fun a => g.sums.getD a (.term a)) i
   let quotient := n.quotient g.sorts (fun a => g.linears.getD a (.term a))
@@ -353,6 +357,7 @@ def push (g : Graph) (n : Node) : Graph :=
   let ground := if free.isEmpty then g.ground.push i else g.ground
   let g := { g with
     nodes := g.nodes.push n, sorts := g.sorts.push srt, linears := g.linears.push linear
+    masks := g.masks.push mask
     quotients := g.quotients.push quotient, sums := g.sums.push sum, polynomials := g.polynomials.push polynomial
     free := g.free.push free, ground, greatest, head := g.head.push head
     generation := g.generation.push g.current
@@ -715,15 +720,18 @@ def tellValue (a : Nat) : GraphM Unit := do
 
 /-- Add what the model says about the application `i` of a function to these arguments. -/
 def addRows (i : Nat) (f : Symbol) (args : List Nat) : GraphM Unit := do
-  let g ← get
-  let some t := g.model.bind (·.tables[f]?) | return
-  let known : Known := { model := {}, values := g.values }
+  let some t := (← get).model.bind (·.tables[f]?) | return
+  -- The rows that can apply, with what is not known of the arguments. This does not use the graph
+  -- later, which would keep its arrays shared while nodes are added.
+  let possible (values : Array (Option Val)) : List (List (Nat × Val) × List Val × Val) :=
+    t.rows.toList.filterMap fun (key, v) =>
+      if key.length != args.length || v == t.default ||
+        (args.zip key).any fun (a, u) => (values[a]!).any (· != u) then none
+      else some (({ model := {}, values } : Known).open_ args key, key, v)
   let mut rows := []
-  for (key, v) in t.rows.toList do
-    if key.length != args.length || v == t.default then continue
-    if (args.zip key).any fun (a, u) => (g.values[a]!).any (· != u) then continue
+  for (unknown, key, v) in possible (← get).values do
     let mut tests := []
-    for (a, u) in known.open_ args key do
+    for (a, u) in unknown do
       let some y ← nodeOf u | return
       let isNew := !(← get).index.contains ⟨.eq, [a, y]⟩
       tests := (← add ⟨.eq, [a, y]⟩) :: tests
@@ -792,21 +800,23 @@ def addTerms (start : Nat) : GraphM Unit := do
   let used := g.nodes.foldl (start := start) (init := Array.replicate stop false) fun used n =>
     if isSum n.op then used else n.args.foldl (·.set! · true) used
   for i in [start:stop] do
-    let g ← get
-    if g.isOpen i || (g.value i).isSome then continue
-    if g.model.isSome then
-      for a in g.nodes[i]!.args do tellValue a
+    -- Do not keep the graph in a variable while nodes are added, since all of its arrays would be
+    -- copied.
+    if (← get).isOpen i || ((← get).value i).isSome then continue
+    let n := (← get).nodes[i]!
+    if (← get).model.isSome then
+      for a in n.args do tellValue a
       addChoices i
-    unless g.synthetic.contains i do
-      if let some f := fieldOf g.sums g.nodes[i]! then addField i f
-    match g.nodes[i]! with
+    unless (← get).synthetic.contains i do
+      if let some f := fieldOf (← get).sums n then addField i f
+    match n with
     | ⟨.eq, [a, b]⟩ => addComparisons a b
     | ⟨.apply f ps s, args⟩ => addRows i ⟨f, ps, s⟩ args
     | ⟨.read, [a, j]⟩ => addEntries i a j
     | ⟨.wordBinary .and w, [a, b]⟩ | ⟨.wordBinary .or w, [a, b]⟩ | ⟨.wordBinary .xor w, [a, b]⟩ =>
-      if let some n := g.index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? then
+      if let some n := (← get).index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? then
         for op in [WordBinary.or, .xor] do
-          if let some r := g.index[(⟨.wordBinary op w, [a, b]⟩ : Node)]? then
+          if let some r := (← get).index[(⟨.wordBinary op w, [a, b]⟩ : Node)]? then
             let rest ← if op == .or then pure n else add ⟨.wordBinary .add w, [n, n]⟩
             let sum ← add ⟨.wordBinary .add w, [a, b]⟩
             let _ ← add ⟨.eq, [← add ⟨.wordBinary .add w, [r, rest]⟩, sum]⟩
@@ -819,9 +829,9 @@ def addTerms (start : Nat) : GraphM Unit := do
       relatePower m
       let _ ← add ⟨.eq, [a, m]⟩
     | ⟨op, _⟩ =>
-      if let some (.word w) := g.sorts[i]! then
-        let x := g.sums[i]!
-        if isSum op && used[i]! && x != .term i && x != g.linears[i]! then
+      if let some (.word w) := (← get).sorts[i]! then
+        let x := (← get).sums[i]!
+        if isSum op && used[i]! && x != .term i && x != (← get).linears[i]! then
           let m ← addMod (2 ^ w : Nat) (← addLinear x)
           let _ ← add ⟨.eq, [← add ⟨.wordToInt, [i]⟩, m]⟩
   completePowers
@@ -874,14 +884,14 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
     bits := g.bits.insert n { b with term := u, position := j }
     pending := g.pending.push (.position (.bit n axiomParts)) }
   let less (a b : Nat) : GraphM Nat := add ⟨.wordLt, [a, b]⟩
-  let g ← get
-  if let some c := g.index[(⟨.wordUnary .lowest w, [u]⟩ : Node)]? then
+  -- As in `addTerms`, do not keep the graph in a variable.
+  let sum := (← get).sums[u]!
+  if let some c := (← get).index[(⟨.wordUnary .lowest w, [u]⟩ : Node)]? then
     let lt ← less j c
     modify fun g => { g with pending := g.pending.push (.position (.below n c lt)) }
-  if let some c := g.index[(⟨.wordUnary .highest w, [u]⟩ : Node)]? then
+  if let some c := (← get).index[(⟨.wordUnary .highest w, [u]⟩ : Node)]? then
     let lt ← less c j
     modify fun g => { g with pending := g.pending.push (.position (.above n c lt)) }
-  let sum := g.sums[u]!
   let both (a b : Nat) : GraphM Unit := do
     let parts := [← bitOf w a j, ← bitOf w b j]
     say parts { term := u, position := j, parts }
@@ -909,7 +919,7 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
   let sumOf (a b : Nat) : GraphM Unit := do
     let and (x y : Nat) : GraphM Nat := add ⟨.wordBinary .and w, [x, y]⟩
     let not (x : Nat) : GraphM Nat := add ⟨.wordUnary .not w, [x]⟩
-    let (overlap, value) ← match g.nodes[b]! with
+    let (overlap, value) ← match (← get).nodes[b]! with
       | ⟨.wordUnary .neg _, [c]⟩ => pure (← and c (← not a), ← and a (← not c))
       | _ => pure (← and a b, ← add ⟨.wordBinary .or w, [a, b]⟩)
     let test ← add ⟨.eq, [overlap, ← add ⟨.word w 0, []⟩]⟩
@@ -921,8 +931,8 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
       pending := (g.pending.push (.position (.agree n m e))).push (.node u)
       bits := g.bits.insert n
         { term := u, position := j, tests := [test], parts := [m], guard := some (test, true) } }
-  if g.linears[u]!.terms.isEmpty then say [] { term := u, position := j }
-  else match g.nodes[u]! with
+  if (← get).linears[u]!.terms.isEmpty then say [] { term := u, position := j }
+  else match (← get).nodes[u]! with
     | ⟨.wordBinary .and _, [a, b]⟩ | ⟨.wordBinary .or _, [a, b]⟩
     | ⟨.wordBinary .xor _, [a, b]⟩ => both a b
     | ⟨.ite, [c, a, b]⟩ =>
@@ -935,14 +945,14 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
       say [x, lt]
         { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, false) }
     | ⟨.wordBinary .urem _, [a, m]⟩ =>
-      if let some k := g.powerOf w m then
+      if let some k := (← get).powerOf w m then
         let o ← add ⟨.word w k, []⟩
         let x ← bitOf w a j
         let lt ← less j o
         say [x, lt, o]
           { term := u, position := j, tests := [lt], parts := [x], guard := some (lt, true) }
     | ⟨.wordBinary .udiv _, [a, m]⟩ =>
-      if let some k := g.powerOf w m then
+      if let some k := (← get).powerOf w m then
         let o ← add ⟨.word w k, []⟩
         let d ← shift w j o true
         let x ← bitOf w a d
@@ -952,7 +962,7 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
     | ⟨.wordUnary .not _, [a]⟩ => inverted a
     | ⟨.wordUnary .neg _, [a]⟩ => below a
     | ⟨.wordBinary .shl _, [a, o]⟩ =>
-      let amount := g.linears[o]!
+      let amount := (← get).linears[o]!
       if amount.terms.isEmpty then
         if amount.const < w then scaled a amount.const.toNat
       else
@@ -963,22 +973,22 @@ partial def bitOf (w u j : Nat) : GraphM Nat := do
     | ⟨op, args⟩ =>
       -- What the sum says that it is, or a sum or product with a constant.
       let withConstant (a b : Nat) : GraphM Unit := do
-        let y := g.sums[b]!
+        let y := (← get).sums[b]!
         if op matches .wordBinary .add _ then
           if (y.sub { const := -1 }).wrap w == {} then below a
         else if op matches .wordBinary .mul _ then
           if let some k := exponent? (y.const % (2 ^ w : Nat)) then scaled a k
       match sum with
       | ⟨c, [(t, k)]⟩ =>
-        if t == u || g.sorts[t]! != some (.word w) then pure ()
+        if t == u || (← get).sorts[t]! != some (.word w) then pure ()
         else if c == -1 && k == -1 then inverted t
         else if (c == -1 && k == 1) || (c == 0 && k == -1) then below t
         else if c == 0 then
           if let some e := exponent? (k % (2 ^ w : Nat)) then scaled t e
       | _ =>
         if let [a, b] := args then
-          if g.sums[b]!.terms.isEmpty then withConstant a b
-          else if g.sums[a]!.terms.isEmpty then withConstant b a
+          if (← get).sums[b]!.terms.isEmpty then withConstant a b
+          else if (← get).sums[a]!.terms.isEmpty then withConstant b a
       if op matches .wordBinary .add _ then
         if ((← get).bits[n]?).all (·.parts.isEmpty) then
           if let [a, b] := args then sumOf a b

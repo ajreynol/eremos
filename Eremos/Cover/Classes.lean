@@ -45,6 +45,13 @@ def Equations.extend (q : Equations) (g : Graph) : Equations × Array Nat :=
       numbers := q.numbers ++ new.filter (g.sorts[·]! matches some .int | some .real | some (.word _))
       joined := g.joined.size }, new)
 
+/-- Whether a node is an equation between members. As a function of its sides, it has the same
+value for equal ones: if `a = b` and `b ≠ c`, then `a ≠ c`. -/
+def Equations.compares (q : Equations) (g : Graph) (i : Nat) : Bool :=
+  match g.nodes[i]! with
+  | ⟨.eq, [a, _]⟩ => q.member[a]!
+  | _ => false
+
 /-- How to undo a change. -/
 inductive Undo where
   /-- The class of `small` was merged into another one, by an edge between `a` and `b`.
@@ -180,7 +187,7 @@ where
       if let some (_, l) := c.edge[t]! then
         match l with
         | .congruence x y => for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args do s := go x y s
-        | .product x y =>
+        | .swapped x y =>
           for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args.reverse do s := go x y s
         | .field i k => s := go (g.nodes[i]!.args.headD 0) k s
         | .argument x y _ => s := go x y s
@@ -191,14 +198,16 @@ where
 /-- The link between applications of one function to equal arguments. -/
 def congruence (g : Graph) (c : Classes) (i j : Nat) : Link :=
   let same := (g.nodes[i]!.args.zip g.nodes[j]!.args).all fun (x, y) => c.root[x]! == c.root[y]!
-  if same then .congruence i j else .product i j
+  if same then .congruence i j else .swapped i j
 
 /-- Look up an application, or add it. `at` is the length of the search's trail. -/
 def enter (g : Graph) (i «at» : Nat) (c : Classes) : Nat × Classes :=
   let n := g.nodes[i]!
   let args := n.args.map (c.root[·]!)
-  -- The order of the factors of a product does not matter.
-  let key := (g.head[i]!, if n.op matches .mul then args.mergeSort else args)
+  -- The order of the factors of a product does not matter, nor that of the sides of an equation.
+  let key := (g.head[i]!, match n.op, args with
+    | .mul, [a, b] | .eq, [a, b] => if a ≤ b then args else [b, a]
+    | _, _ => args)
   let c := { c with work := c.work + 1 }
   match c.applications[key]? with
   | some j => (j, c)
@@ -293,8 +302,15 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
       for t in moved do
         for e in q.equations[t]! do
           if let ⟨.eq, [x, y]⟩ := g.nodes[e]! then
-            if c.root[x]! == c.root[y]! && !(doms.getD e .any).itv.isTrue then
-              c := { c with found := c.found.push (.equation e, e) }
+            if c.root[x]! == c.root[y]! then
+              if !(doms.getD e .any).itv.isTrue then
+                c := { c with found := c.found.push (.equation e, e) }
+            else
+              -- It says the same as another one between these classes.
+              let (other, c') := c.enter g e «at»
+              c := c'
+              if other != e && c.root[other]! != c.root[e]! then
+                rest := (e, other, c.congruence g e other) :: rest
         for i in q.users[t]! do
           let (other, c') := c.enter g i «at»
           c := c'
@@ -326,7 +342,7 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
       if !q.member[i]! then continue
       if let ⟨.ite, [_, a, b]⟩ := g.nodes[i]! then
         new := (i, if d.itv.isTrue then a else b, .branch i) :: new
-  if q.member[t]! then
+  if q.member[t]! || q.compares g t then
     let r := c.root[t]!
     match d.single?, g.sorts[t]! with
     | some n, some s =>
@@ -358,7 +374,7 @@ def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c 
     if q.member[a]! && !doms[i]!.itv.isFalse then
       if let some (d, j, k) := c.apart doms c.root[a]! c.root[b]! then
         c := { c with found := c.found.push (.apart i d j k, i) }
-  if g.nodes[i]!.op.isFunction || g.isProduct i then
+  if g.nodes[i]!.op.isFunction || g.isProduct i || q.compares g i then
     let (other, c') := c.enter g i «at»
     c := c'
     if other != i then c := c.merge g q doms «at» [(i, other, c.congruence g i other)]

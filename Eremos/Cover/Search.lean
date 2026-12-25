@@ -422,7 +422,7 @@ def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (N
     | .equation i => [(i, .bool true)]
     | .branch i => value (p.nodes[i]!.args.headD 0)
     | .value a b => value a ++ value b
-    | .congruence .. | .product .. | .field .. | .argument .. => []
+    | .congruence .. | .swapped .. | .field .. | .argument .. => []
 
 /-- Facts that suffice for links and their goal to restrict `t` to `target` before entry
 `e`. -/
@@ -433,6 +433,7 @@ def explainEqual (p : Problem) (links : List Link) (goal : Goal) (t : Nat) (targ
   | .equation i => if target.isEmpty then [(i, .bool false)] else []
   | .clash d _ _ => if target.isEmpty then [(d, .bool true)] else []
   | .apart i d _ _ => (d, .bool true) :: if target.isEmpty then [(i, .bool true)] else []
+  | .cycle _ => []
   | .same a b =>
     let u := if t == a then b else a
     let facts := (before s u e).1.facts.map ((u, ·)) ++ (before s t e).1.facts.map ((t, ·))
@@ -497,6 +498,9 @@ def reasonFor (goal : Goal) : SearchM Reason := do
     | .equation e => (args e).zip (args e).tail
     | .clash d i j => [((args d)[i]!, (args d)[j]!)]
     | .apart e d i j => (args e).zip [(args d)[i]!, (args d)[j]!]
+    | .cycle terms =>
+      let next := terms.tail ++ terms.take 1
+      terms.zipWith (fun (k, j) (l, _) => ((args k)[j]!, l)) next
   return .equal ((← get).classes.explain ctx.graph pairs) goal
 
 /-- The lowest level at which what a reason needs holds, or a higher one. It restricts the term
@@ -516,11 +520,12 @@ def basisOf (ctx : Context) (s : Search) (t : Nat) (reason : Reason) : Nat :=
       | .equation e => last start e
       | .clash d _ _ => last start d
       | .apart e d _ _ => last (last start e) d
+      | .cycle _ => start
     links.foldl (init := start) fun n => fun
       | .equation e => last n e
       | .branch i => last n (ctx.graph.nodes[i]!.args.headD 0)
       | .value a b => last (last n a) b
-      | .congruence .. | .product .. | .field .. | .argument .. => n
+      | .congruence .. | .swapped .. | .field .. | .argument .. => n
 
 /-- The most bits in an end of an interval that is not one number. Products of ends would have more
 and more: from `x = x * x` and `x ≥ 2` follows `x ≥ 4`, `x ≥ 16`, and so on. -/
@@ -715,6 +720,7 @@ def checkClasses : SearchM Bool := do
       | .same a b => s.doms[if t == a then b else a]!
       | .equation _ => .bool true
       | .clash .. | .apart .. => .bool false
+      | .cycle _ => .empty
     let old := s.doms[t]!
     if old.meet d == old then continue
     if s.levels.isEmpty then
@@ -724,6 +730,50 @@ def checkClasses : SearchM Bool := do
         restricted := true
     else if ← assign t d none goal then restricted := true
   return restricted
+
+/-- Terms that would contain themselves: each is built by a constructor, and its argument with the
+index that is given is in the class of the next one. -/
+def circle (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
+  let g := ctx.graph
+  let c := s.classes
+  -- The classes that are done, and those that contain the one that is looked at.
+  let mut done : Std.HashSet Nat := {}
+  let mut above : Std.HashSet Nat := {}
+  for (start, _) in g.uses.datatypes do
+    let r := c.root[start]!
+    if done.contains r then continue
+    let some k := c.built[r]! | continue
+    -- Terms with the index of the argument that comes next, and their classes.
+    let mut stack := [(k, 0, r)]
+    above := above.insert r
+    while !stack.isEmpty do
+      let (k, j, r) := stack.headD default
+      stack := stack.tail
+      let some a := g.nodes[k]!.args[j]? |
+        done := done.insert r
+        above := above.erase r
+        continue
+      let q := c.root[a]!
+      stack := (k, j + 1, r) :: stack
+      if above.contains q then
+        let inner := stack.takeWhile (·.2.2 != q) ++ (stack.find? (·.2.2 == q)).toList
+        return inner.reverse.map fun (k, j, _) => (k, j - 1)
+      if done.contains q then continue
+      if let some l := c.built[q]! then
+        above := above.insert q
+        stack := (l, 0, q) :: stack
+  return []
+
+/-- Look for terms that would contain themselves. -/
+def checkCircles : SearchM Unit := do
+  let ctx ← read
+  let terms := ctx.graph.uses.datatypes
+  if terms.isEmpty then return
+  let found := circle ctx (← get)
+  modify fun s => { s with work := s.work + terms.size }
+  if let (k, _) :: _ := found then
+    let reason ← reasonFor (.cycle found)
+    if ← assign k .empty (some reason) then record reason
 
 /-- Apply every rule and cover, and look for equal terms, until nothing changes or there is a
 conflict. What is known of terms that are new comes first, so that no rule has to guess it. -/
@@ -2001,7 +2051,11 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
       match ctx.graph.nodes[i]! with
       | ⟨.select _ c _, [x]⟩ | ⟨.test _ c, [x]⟩ => match s.doms[x]! with
         | .oneOf n set =>
-          if set != 2 ^ set.log2 && set.testBit c then some (.inl (x, .oneOf n (2 ^ c))) else none
+          if set != 2 ^ set.log2 then
+            if set.testBit c then some (.inl (x, .oneOf n (2 ^ c))) else none
+          else if set == 2 ^ c && s.classes.built[s.classes.root[x]!]!.isNone then
+            some (.inr (.unfold x c))
+          else none
         | _ => none
       | _ =>
         let arrays := (differing ctx s i).findSome? fun (x, y) =>
@@ -2085,7 +2139,8 @@ def positions (ctx : Context) (s : Search) : Option (Nat × Dom) × List Request
       ((g.nodes[i]!.args[1]?).all fun o => s.doms[o]!.point?.isNone)
   if shifts.isEmpty && g.bits.size > maxPlainBits then return (none, [])
   let isWord (t : Nat) : Bool := g.sorts[t]! matches some (.word _)
-  let bitwise (t : Nat) : Bool := g.nodes[t]!.op matches
+  -- What only puts different bits together is a sum instead.
+  let bitwise (t : Nat) : Bool := g.linears[t]! == .term t && g.nodes[t]!.op matches
     .wordBinary .and _ | .wordBinary .or _ | .wordBinary .xor _
   -- Positions to start from.
   let mut requests : List Request := []
@@ -2292,6 +2347,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     let a := ctx.arithmetic
     -- Every Boolean that matters has a value.
     checkCuts
+    if (← get).conflict.isNone then checkCircles
     if let some conflict := (← get).conflict then
       if ← learn conflict then return .done .unsat
       return ← loop limit restarts nextRestart
@@ -2306,6 +2362,12 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       guess t d
       return ← loop limit restarts nextRestart
     unless ctx.grows do
+      -- The candidate has the values of the simplex if those are integers. To see that they make
+      -- terms equal that have to differ, it is not needed.
+      if ctx.linear && (fractional a s).isNone then
+        if let some t := separate ctx s then
+          guess t (.bool s.phase[t]!)
+          return ← loop limit restarts nextRestart
       for suggest in if ctx.linear then [true] else [true, false] do
         let m := candidate ctx.problem a s suggest
         modify fun s => { s with work := s.work + ctx.problem.nodes.size }

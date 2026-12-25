@@ -22,8 +22,9 @@ inductive Link where
   | value (a b : Nat)
   /-- The same operator is applied to arguments that are equal by earlier links. -/
   | congruence (a b : Nat)
-  /-- Two products of integers whose factors are equal by earlier links, in the other order. -/
-  | product (a b : Nat)
+  /-- Two equations, or products of integers, whose arguments are equal by earlier links in the
+  other order. -/
+  | swapped (a b : Nat)
   /-- The selector `i` is applied to a term that equals `k`, an application of its
   constructor. So it equals an argument of that. -/
   | field (i k : Nat)
@@ -42,6 +43,9 @@ inductive Goal where
   /-- The sides of the equation `e` equal the arguments `i` and `j` of the `distinct` with index
   `d`, which is true. So the equation is false. -/
   | apart (e d i j : Nat)
+  /-- Each of these terms is built by a constructor, and its argument with this index equals the
+  next one. That of the last equals the first. No value contains itself, so the cell is empty. -/
+  | cycle (terms : List (Nat × Nat))
 deriving Repr, Inhabited, DecidableEq
 
 /-- Classes of equal terms. A term that has a parent equals it. -/
@@ -84,8 +88,8 @@ def Link.pair (p : Problem) (sorts : Array (Option Srt)) (get : Nat → Dom) (c 
       if m.op = n.op ∧ m.op.binds = none ∧ m.args.length = n.args.length ∧
         (m.args.zip n.args).all fun (x, y) => c.same x y then some (a, b) else none
     | _, _ => none
-  | .product a b => match p.nodes[a]?, p.nodes[b]? with
-    | some ⟨.mul, [x, y]⟩, some ⟨.mul, [z, w]⟩ =>
+  | .swapped a b => match p.nodes[a]?, p.nodes[b]? with
+    | some ⟨.mul, [x, y]⟩, some ⟨.mul, [z, w]⟩ | some ⟨.eq, [x, y]⟩, some ⟨.eq, [z, w]⟩ =>
       if c.same x w ∧ c.same y z then some (a, b) else none
     | _, _ => none
   | .field i k => match p.nodes[i]?, p.nodes[k]? with
@@ -104,6 +108,17 @@ def links (p : Problem) (sorts : Array (Option Srt)) (get : Nat → Dom) (ls : L
     | some (a, b) => c.merge a b
     | none => c
 
+/-- Whether each term is built by a constructor from the next one, and the last from `first`. The
+number with each term is the index of the argument. -/
+def Parents.descends (c : Parents) (p : Problem) (first : Nat) : List (Nat × Nat) → Bool
+  | [] => false
+  | (k, j) :: rest =>
+    match p.nodes[k]? with
+    | some ⟨.construct .., args⟩ =>
+      (args[j]?).any (c.same · ((rest.head?.map (·.1)).getD first)) &&
+        (rest.isEmpty || c.descends p first rest)
+    | _ => false
+
 /-- What a goal implies about a cell, if it follows. -/
 def Goal.implied (p : Problem) (get : Nat → Dom) (c : Parents) : Goal → List (Nat × Dom)
   | .same a b => if c.same a b then [(a, get b), (b, get a)] else []
@@ -121,5 +136,8 @@ def Goal.implied (p : Problem) (get : Nat → Dom) (c : Parents) : Goal → List
         if i ≠ j ∧ (get d).itv.isTrue ∧ c.same a x ∧ c.same b y then [(e, .bool false)] else []
       | _, _ => []
     | _, _ => []
+  | .cycle terms =>
+    let first := (terms.head?.map (·.1)).getD 0
+    if c.descends p first terms then [(first, .empty)] else []
 
 end Eremos

@@ -130,6 +130,18 @@ variable (d : Datatype) {c c' : Nat} {us vs : List SmtValue} {ss : List Srt}
 def built (c : Nat) (us : List SmtValue) : SmtValue :=
   us.foldl .Apply (.DtCons (native_string_lit d.name) d.block.toSmt c)
 
+/-- A value is larger than what it is built from. -/
+theorem sizeOf_lt_built {u : SmtValue} (hu : u ∈ us) : sizeOf u < sizeOf (d.built c us) := by
+  unfold built
+  generalize SmtValue.DtCons _ _ _ = f
+  induction us using List.reverseRecOn with
+  | nil => simp at hu
+  | append_singleton us v ih =>
+    simp only [List.foldl_append, List.foldl_cons, List.foldl_nil, SmtValue.Apply.sizeOf_spec]
+    rcases List.mem_append.1 hu with h | h
+    · have := ih h; omega
+    · rw [List.mem_singleton.1 h]; omega
+
 theorem typeof_built (h : d.fields c = some ss) (hus : Typed us ss) :
     __smtx_typeof_value (d.built c us) = (Srt.datatype d).toSmt :=
   typeof_foldl_apply (d.typeof_constructor h) hus

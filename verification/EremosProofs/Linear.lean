@@ -228,13 +228,266 @@ theorem spec_remainder {us : List SmtValue} {w : SmtValue} (h : Op.Spec .remaind
     ∃ x y z : Int, us = [.Numeral x, .Numeral y] ∧ w = .Numeral z ∧ (y ≠ 0 → z = x % y) := by
   cases h with | remainder h => exact ⟨_, _, _, rfl, rfl, h⟩
 
-theorem linear_node_sound {get : Nat → Linear} (hget : ∀ a, (get a).eval (numOf v) = numOf v a)
+/-! ### Bits that a bit-vector can have -/
+
+/-- If the term is a bit-vector, then it has no other bits than `m`. -/
+def Within (v : Nat → SmtValue) (i m : Nat) : Prop :=
+  ∀ w n : Nat, v i = wordValue w n → n < 2 ^ w → ∀ k, n.testBit k = true → m.testBit k = true
+
+theorem within_of {i w n m : Nat} (hi : v i = wordValue w n)
+    (h : ∀ k, n.testBit k = true → m.testBit k = true) : Within v i m := by
+  intro w' n' hi' _
+  obtain ⟨rfl, rfl⟩ := wordValue_inj (hi.symm.trans hi')
+  exact h
+
+theorem le_of_testBit {n m : Nat} (h : ∀ k, n.testBit k = true → m.testBit k = true) : n ≤ m := by
+  have : n &&& m = n := Nat.eq_of_testBit_eq fun k => by
+    rw [Nat.testBit_and]
+    cases hk : n.testBit k with
+    | false => simp
+    | true => simp [h k hk]
+  exact this ▸ Nat.and_le_right
+
+/-- Without a bit in common, numbers have the same sum as union. -/
+theorem or_eq_add {x y : Nat} (h : x &&& y = 0) : x ||| y = x + y := by
+  obtain ⟨w, hx, hy⟩ : ∃ w, x < 2 ^ w ∧ y < 2 ^ w :=
+    ⟨x + y, Nat.lt_of_le_of_lt (Nat.le_add_right x y) Nat.lt_two_pow_self,
+      Nat.lt_of_le_of_lt (Nat.le_add_left y x) Nat.lt_two_pow_self⟩
+  have hw : 2 ^ (w + 1) = 2 * 2 ^ w := by rw [Nat.pow_succ]; omega
+  have key := BitVec.add_eq_or_of_and_eq_zero (BitVec.ofNat (w + 1) x) (BitVec.ofNat (w + 1) y) (by
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.zero_mod]
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), h])
+  have := congrArg BitVec.toNat key
+  simp only [BitVec.toNat_add, BitVec.toNat_or, BitVec.toNat_ofNat] at this
+  rw [Nat.mod_eq_of_lt (a := x) (by omega), Nat.mod_eq_of_lt (a := y) (by omega),
+    Nat.mod_eq_of_lt (by omega)] at this
+  exact this.symm
+
+theorem and_eq_zero_of_masks {x y m n : Nat} (hx : ∀ k, x.testBit k = true → m.testBit k = true)
+    (hy : ∀ k, y.testBit k = true → n.testBit k = true) (h : m &&& n = 0) : x &&& y = 0 := by
+  apply Nat.eq_of_testBit_eq
+  intro k
+  have := congrArg (Nat.testBit · k) h
+  simp only [Nat.testBit_and, Nat.zero_testBit, Bool.and_eq_false_iff] at this ⊢
+  rcases this with h | h
+  · left; cases hk : x.testBit k with
+    | false => rfl
+    | true => rw [hx k hk] at h; exact h
+  · right; cases hk : y.testBit k with
+    | false => rfl
+    | true => rw [hy k hk] at h; exact h
+
+theorem mask_node_sound {literal mask : Nat → Option Nat}
+    (hliteral : ∀ a k, literal a = some k → ∃ w, k < 2 ^ w ∧ v a = wordValue w k)
+    (hmask : ∀ a m, mask a = some m → Within v a m)
+    {i : Nat} {n : Node} (h : n.op.Spec (n.args.map v) (v i)) {m : Nat}
+    (hm : n.mask literal mask = some m) : Within v i m := by
+  obtain ⟨op, args⟩ := n
+  unfold Node.mask at hm
+  dsimp only at h hm
+  generalize hus : args.map v = us at h
+  generalize hr : v i = r at h
+  split at hm
+  · cases hm
+    exact within_of (hr.trans (spec_word h).1) fun _ hk => hk
+  · obtain ⟨w, x, hx, _, rfl, rfl⟩ := spec_zeroExtend h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    exact within_of hr (hmask _ _ hm _ _ hus hx)
+  · next w a b =>
+    obtain ⟨u, x, y, hx, hy, -, rfl, rfl⟩ := spec_concat h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    obtain ⟨m, ha, rfl⟩ := Option.map_eq_some_iff.1 hm
+    refine within_of hr fun k hk => ?_
+    rw [Nat.mul_comm, Nat.testBit_two_pow_mul_add _ hy] at hk
+    rw [Nat.testBit_or, Nat.testBit_shiftLeft, Bool.or_eq_true]
+    split at hk
+    · right
+      cases hb : mask b with
+      | none => simpa [Nat.testBit_two_pow_sub_one]
+      | some n => exact hmask _ _ hb _ _ hus.2 hy _ hk
+    · left
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      exact ⟨by omega, hmask _ _ ha _ _ hus.1 hx _ hk⟩
+  · next w a b =>
+    cases h with | @wordBinary _ _ x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    rw [WordBinary.apply, Nat.mod_eq_of_lt (Nat.and_lt_two_pow _ hy)] at hr
+    refine within_of hr fun k hk => ?_
+    rw [Nat.testBit_and, Bool.and_eq_true] at hk
+    split at hm
+    · next ha hb =>
+      cases hm
+      rw [Nat.testBit_and, hmask _ _ ha _ _ hus.1 hx _ hk.1, hmask _ _ hb _ _ hus.2 hy _ hk.2]
+      rfl
+    · next ha hb => cases hm; exact hmask _ _ ha _ _ hus.1 hx _ hk.1
+    · next ha hb => cases hm; exact hmask _ _ hb _ _ hus.2 hy _ hk.2
+    · cases hm
+  · next w a b =>
+    cases h with | @wordBinary _ _ x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    rw [WordBinary.apply, Nat.mod_eq_of_lt (Nat.or_lt_two_pow hx hy)] at hr
+    split at hm
+    · next ha hb =>
+      cases hm
+      refine within_of hr fun k hk => ?_
+      rw [Nat.testBit_or, Bool.or_eq_true] at hk ⊢
+      exact hk.imp (hmask _ _ ha _ _ hus.1 hx _) (hmask _ _ hb _ _ hus.2 hy _)
+    · cases hm
+  · next w a b =>
+    obtain ⟨x, y, hx, hy, -, rfl, rfl⟩ := spec_xor h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    split at hm
+    · next ha hb =>
+      cases hm
+      refine within_of hr fun k hk => ?_
+      rw [Nat.testBit_xor] at hk
+      rw [Nat.testBit_or, Bool.or_eq_true]
+      cases hxk : x.testBit k with
+      | true => exact .inl (hmask _ _ ha _ _ hus.1 hx _ hxk)
+      | false => exact .inr (hmask _ _ hb _ _ hus.2 hy _ (by simpa [hxk] using hk))
+    · cases hm
+  · next c a b =>
+    obtain ⟨c, x, y, rfl, rfl⟩ := spec_ite h
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    split at hm
+    · next ha hb =>
+      cases hm
+      intro w n hn hlt k hk
+      rw [Nat.testBit_or, Bool.or_eq_true]
+      rw [hr] at hn
+      cases c with
+      | true => exact .inl (hmask _ _ ha _ _ (hus.2.1.trans hn) hlt _ hk)
+      | false => exact .inr (hmask _ _ hb _ _ (hus.2.2.trans hn) hlt _ hk)
+    · cases hm
+  · next w a b =>
+    cases h with | @wordBinary _ _ x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    split at hm
+    · next ha hb =>
+      split at hm
+      · next hlt =>
+        cases hm
+        obtain ⟨u, -, hu⟩ := hliteral _ _ hb
+        obtain ⟨-, rfl⟩ := wordValue_inj (hus.2.symm.trans hu)
+        refine within_of hr fun k hk => ?_
+        rw [WordBinary.apply, ite_eq_left hlt, ← Nat.shiftLeft_eq] at hk
+        simp only [Nat.testBit_mod_two_pow, Nat.testBit_shiftLeft, Bool.and_eq_true] at hk ⊢
+        exact ⟨hk.1, hk.2.1, hmask _ _ ha _ _ hus.1 hx _ hk.2.2⟩
+      · cases hm
+    · cases hm
+  · next w a b =>
+    cases h with | @wordBinary _ _ x y hx hy =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    split at hm
+    · next ha hb =>
+      split at hm
+      · next hlt =>
+        cases hm
+        obtain ⟨u, -, hu⟩ := hliteral _ _ hb
+        obtain ⟨-, rfl⟩ := wordValue_inj (hus.2.symm.trans hu)
+        refine within_of hr fun k hk => ?_
+        rw [WordBinary.apply, ite_eq_left hlt, ← Nat.shiftRight_eq_div_pow] at hk
+        simp only [Nat.testBit_mod_two_pow, Nat.testBit_shiftRight, Bool.and_eq_true] at hk ⊢
+        exact hmask _ _ ha _ _ hus.1 hx _ hk.2
+      · cases hm
+    · cases hm
+  · next a =>
+    cases h with | @extract w _ _ x _ _ hx =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    obtain ⟨m, ha, rfl⟩ := Option.map_eq_some_iff.1 hm
+    refine within_of hr fun k hk => ?_
+    rw [← Nat.shiftRight_eq_div_pow] at hk
+    simp only [Nat.testBit_mod_two_pow, Nat.testBit_shiftRight, Bool.and_eq_true] at hk ⊢
+    exact ⟨hk.1, hmask _ _ ha _ _ hus hx _ hk.2⟩
+  · cases hm
+
+theorem linear_node_sound {literal mask : Nat → Option Nat} {get : Nat → Linear}
+    (hliteral : ∀ a k, literal a = some k → ∃ w, k < 2 ^ w ∧ v a = wordValue w k)
+    (hmask : ∀ a m, mask a = some m → Within v a m)
+    (hget : ∀ a, (get a).eval (numOf v) = numOf v a)
     {i : Nat} {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
-    (n.linear get i).eval (numOf v) = numOf v i := by
+    (n.linear literal mask get i).eval (numOf v) = numOf v i := by
   obtain ⟨op, args⟩ := n
   unfold Node.linear
   dsimp only at h ⊢
   split
+  · next w a b =>
+    split
+    · next ha hb =>
+      split
+      · next hdisjoint =>
+        refine Linear.eval_orTerm _ ?_
+        generalize hus : [a, b].map v = us at h
+        generalize hr : v i = r at h
+        cases h with | @wordBinary _ _ x y hx hy =>
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+        have hlt := Nat.or_lt_two_pow hx hy
+        rw [WordBinary.apply, Nat.mod_eq_of_lt hlt] at hr
+        rw [Linear.eval_add, hget, hget, numOf_word hus.1 hx, numOf_word hus.2 hy,
+          numOf_word hr hlt, or_eq_add (and_eq_zero_of_masks (hmask _ _ ha _ _ hus.1 hx)
+            (hmask _ _ hb _ _ hus.2 hy) hdisjoint), Nat.cast_add]
+      · simp
+    · simp
+  · next w a b =>
+    split
+    · next ha hb =>
+      split
+      · next hdisjoint =>
+        refine Linear.eval_orTerm _ ?_
+        obtain ⟨x, y, hx, hy, hlt, hus, hr⟩ := spec_xor h
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+        have hzero := and_eq_zero_of_masks (hmask _ _ ha _ _ hus.1 hx) (hmask _ _ hb _ _ hus.2 hy)
+          hdisjoint
+        have hor : x ^^^ y = x ||| y := Nat.eq_of_testBit_eq fun k => by
+          have := congrArg (Nat.testBit · k) hzero
+          simp only [Nat.testBit_and, Nat.zero_testBit] at this
+          rw [Nat.testBit_xor, Nat.testBit_or]
+          cases h1 : x.testBit k <;> cases h2 : y.testBit k <;> simp_all
+        rw [Linear.eval_add, hget, hget, numOf_word hus.1 hx, numOf_word hus.2 hy,
+          numOf_word hr hlt, hor, or_eq_add hzero, Nat.cast_add]
+      · simp
+    · simp
+  · next w a b =>
+    split
+    · next ha hb =>
+      split
+      · next hsmall =>
+        refine Linear.eval_orTerm _ ?_
+        generalize hus : [a, b].map v = us at h
+        generalize hr : v i = r at h
+        cases h with | @wordBinary _ _ x y hx hy =>
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+        have hlt : x + y < 2 ^ w := by
+          have := le_of_testBit (hmask _ _ ha _ _ hus.1 hx)
+          have := le_of_testBit (hmask _ _ hb _ _ hus.2 hy)
+          omega
+        rw [WordBinary.apply, Nat.mod_eq_of_lt hlt] at hr
+        rw [Linear.eval_add, hget, hget, numOf_word hus.1 hx, numOf_word hus.2 hy,
+          numOf_word hr hlt, Nat.cast_add]
+      · simp
+    · simp
+  · next w a b =>
+    split
+    · next m k ha hb =>
+      split
+      · next hk =>
+        split
+        · next hsmall =>
+          generalize hus : [a, b].map v = us at h
+          generalize hr : v i = r at h
+          cases h with | @wordBinary _ _ x y hx hy =>
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+          obtain ⟨u, -, hu⟩ := hliteral _ _ hb
+          obtain ⟨-, rfl⟩ := wordValue_inj (hus.2.symm.trans hu)
+          have hlt : x * 2 ^ y < 2 ^ w := Nat.lt_of_le_of_lt
+            (Nat.mul_le_mul_right _ (le_of_testBit (hmask _ _ ha _ _ hus.1 hx))) hsmall
+          rw [WordBinary.apply, ite_eq_left hk, Nat.mod_eq_of_lt hlt] at hr
+          rw [Linear.eval_scale, hget, numOf_word hus.1 hx, numOf_word hr hlt, Nat.cast_mul,
+            mul_comm]
+        · simp
+      · simp
+    · simp
   · simp [numOf_numeral (spec_int h)]
   · obtain ⟨x, y, hargs, hi⟩ := spec_add h
     simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
@@ -405,14 +658,54 @@ variable {p : Problem}
   (hp : ∀ i (hi : i < p.nodes.size), p.nodes[i].op.Spec (p.nodes[i].args.map v) (v i))
 include hp
 
+theorem literal_sound (a k : Nat) (h : Node.word? p.nodes[a]? = some k) :
+    ∃ w, k < 2 ^ w ∧ v a = wordValue w k := by
+  unfold Node.word? at h
+  split at h
+  · next w k' ha =>
+    cases h
+    obtain ⟨hi, ha⟩ := Array.getElem?_eq_some_iff.1 ha
+    have := hp a hi
+    rw [ha] at this
+    obtain ⟨h, hlt⟩ := spec_word this
+    exact ⟨w, hlt, h⟩
+  · cases h
+
+theorem masks_sound (i m : Nat) (h : p.masks.getD i none = some m) : Within v i m := by
+  have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size),
+      (∀ i m : Nat, (Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array (Option Nat)))
+        fun i h done => done.push ((p.nodes[i]'(by omega)).mask (fun a => Node.word? p.nodes[a]?)
+          (done.getD · none))).getD i none = some m → Within v i m) ∧
+      (Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array (Option Nat)))
+        fun i h done => done.push ((p.nodes[i]'(by omega)).mask (fun a => Node.word? p.nodes[a]?)
+          (done.getD · none))).size = n := by
+    intro n
+    induction n with
+    | zero => intro _; simp
+    | succ n ih =>
+      intro hn
+      obtain ⟨hget, hsize⟩ := ih (by omega)
+      rw [Nat.fold_succ]
+      refine ⟨fun i m h => ?_, by rw [Array.size_push, hsize]⟩
+      rw [Array.getD_eq_getD_getElem?, Array.getElem?_push] at h
+      split at h
+      · next hi =>
+        rw [hsize] at hi
+        subst hi
+        exact mask_node_sound (literal_sound hp) hget (hp i (by omega)) h
+      · rw [← Array.getD_eq_getD_getElem?] at h; exact hget i m h
+  exact (key p.nodes.size le_rfl).1 i m h
+
 theorem linears_sound (i : Nat) :
     (p.linears.getD i (.term i)).eval (numOf v) = numOf v i := by
   have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size) (i : Nat),
       ((Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array Linear)) fun i h done =>
-        done.push ((p.nodes[i]'(by omega)).linear (fun a => done.getD a (.term a)) i)).getD i
+        done.push ((p.nodes[i]'(by omega)).linear (fun a => Node.word? p.nodes[a]?)
+          (p.masks.getD · none) (fun a => done.getD a (.term a)) i)).getD i
           (.term i)).eval (numOf v) = numOf v i ∧
       (Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array Linear)) fun i h done =>
-        done.push ((p.nodes[i]'(by omega)).linear (fun a => done.getD a (.term a)) i)).size = n := by
+        done.push ((p.nodes[i]'(by omega)).linear (fun a => Node.word? p.nodes[a]?)
+          (p.masks.getD · none) (fun a => done.getD a (.term a)) i)).size = n := by
     intro n
     induction n with
     | zero => intro _ i; simp
@@ -427,7 +720,7 @@ theorem linears_sound (i : Nat) :
       · next hi =>
         rw [hsize] at hi
         subst hi
-        exact linear_node_sound hget (hp i (by omega))
+        exact linear_node_sound (literal_sound hp) (masks_sound hp) hget (hp i (by omega))
       · rw [← Array.getD_eq_getD_getElem?]; exact hget i
   exact (key p.nodes.size le_rfl i).1
 

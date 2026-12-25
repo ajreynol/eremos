@@ -75,17 +75,17 @@ theorem below_opposite (h : ¬ a.Above x) : a.opposite.Below x := by
   · exact ⟨h, fun h' => by simp [opposite, hs] at h'⟩
 
 theorem below_add (ha : a.Below x) (hb : b.Below y) : (a.add b).Below (x + y) := by
-  refine ⟨by push_cast [add]; exact add_le_add ha.1 hb.1, fun h => ?_⟩
+  refine ⟨by push_cast [add, Rational.add_eq]; exact add_le_add ha.1 hb.1, fun h => ?_⟩
   simp only [add, Bool.or_eq_true] at h
-  push_cast [add]
+  push_cast [add, Rational.add_eq]
   rcases h with h | h
   · linarith [ha.2 h, hb.1]
   · linarith [ha.1, hb.2 h]
 
 theorem above_add (ha : a.Above x) (hb : b.Above y) : (a.add b).Above (x + y) := by
-  refine ⟨by push_cast [add]; exact add_le_add ha.1 hb.1, fun h => ?_⟩
+  refine ⟨by push_cast [add, Rational.add_eq]; exact add_le_add ha.1 hb.1, fun h => ?_⟩
   simp only [add, Bool.or_eq_true] at h
-  push_cast [add]
+  push_cast [add, Rational.add_eq]
   rcases h with h | h
   · linarith [ha.2 h, hb.1]
   · linarith [ha.1, hb.2 h]
@@ -94,23 +94,23 @@ variable {k : Rat}
 
 theorem below_scale (hk : 0 < k) (ha : a.Below x) : (a.scale k).Below (k * x) := by
   have hk : (0 : ℝ) < k := by exact_mod_cast hk
-  exact ⟨by push_cast [scale]; exact mul_le_mul_of_nonneg_left ha.1 hk.le,
-    fun h => by push_cast [scale]; exact mul_lt_mul_of_pos_left (ha.2 h) hk⟩
+  exact ⟨by push_cast [scale, Rational.mul_eq]; exact mul_le_mul_of_nonneg_left ha.1 hk.le,
+    fun h => by push_cast [scale, Rational.mul_eq]; exact mul_lt_mul_of_pos_left (ha.2 h) hk⟩
 
 theorem above_scale (hk : 0 < k) (ha : a.Above x) : (a.scale k).Above (k * x) := by
   have hk : (0 : ℝ) < k := by exact_mod_cast hk
-  exact ⟨by push_cast [scale]; exact mul_le_mul_of_nonneg_left ha.1 hk.le,
-    fun h => by push_cast [scale]; exact mul_lt_mul_of_pos_left (ha.2 h) hk⟩
+  exact ⟨by push_cast [scale, Rational.mul_eq]; exact mul_le_mul_of_nonneg_left ha.1 hk.le,
+    fun h => by push_cast [scale, Rational.mul_eq]; exact mul_lt_mul_of_pos_left (ha.2 h) hk⟩
 
 theorem below_scale_neg (hk : k < 0) (ha : a.Above x) : (a.scale k).Below (k * x) := by
   have hk : (k : ℝ) < 0 := by exact_mod_cast hk
-  exact ⟨by push_cast [scale]; exact mul_le_mul_of_nonpos_left ha.1 hk.le,
-    fun h => by push_cast [scale]; exact mul_lt_mul_of_neg_left (ha.2 h) hk⟩
+  exact ⟨by push_cast [scale, Rational.mul_eq]; exact mul_le_mul_of_nonpos_left ha.1 hk.le,
+    fun h => by push_cast [scale, Rational.mul_eq]; exact mul_lt_mul_of_neg_left (ha.2 h) hk⟩
 
 theorem above_scale_neg (hk : k < 0) (ha : a.Below x) : (a.scale k).Above (k * x) := by
   have hk : (k : ℝ) < 0 := by exact_mod_cast hk
-  exact ⟨by push_cast [scale]; exact mul_le_mul_of_nonpos_left ha.1 hk.le,
-    fun h => by push_cast [scale]; exact mul_lt_mul_of_neg_left (ha.2 h) hk⟩
+  exact ⟨by push_cast [scale, Rational.mul_eq]; exact mul_le_mul_of_nonpos_left ha.1 hk.le,
+    fun h => by push_cast [scale, Rational.mul_eq]; exact mul_lt_mul_of_neg_left (ha.2 h) hk⟩
 
 theorem below_point {q : Rat} : ({ value := q } : Limit).Below q := ⟨le_rfl, by simp⟩
 theorem above_point {q : Rat} : ({ value := q } : Limit).Above q := ⟨le_rfl, by simp⟩

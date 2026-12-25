@@ -161,22 +161,28 @@ To measure a change, compare two builds on SMT-LIB files:
 scripts/benchmark.py DIR --solver OLD --solver NEW
 ```
 
-To run all of SMT-LIB that is in scope, or a sample of it, use patterns for the logics:
+To run all of SMT-LIB that is in scope, or a sample of it, use patterns for the logics. Logos has
+no floating point, and Eremos has no strings:
 
 ```sh
-scripts/benchmark.py DIR --logic '*' --without '*BV*' --without '*FP*' --without 'QF_S*' \
+scripts/benchmark.py DIR --logic '*' --without '*FP*' --without 'QF_S*' \
   --count 40 --timeout 5 --reasons 20 --output scratch/results.jsonl
 ```
 
 Start the same command again to continue a run that was stopped. `--all --count 0` runs every
-file. An answer that contradicts the status in a file is listed at the end.
+file, which are about 263,000. An answer that contradicts the status in a file is listed at the
+end.
 
 For small differences, run both builds on each file in turn and compare CPU time. If one runs after
 the other, a busy or hot machine can differ by more than the change does.
 
 Lean updates an array in place only if nothing else refers to it, and otherwise copies all of it.
 That includes a structure that still has the array, and a choice such as `if b then a else a.push x`
-inside an update of that structure. Choose first, and then update.
+inside an update of that structure. Choose first, and then update. In a loop that adds nodes, a
+`let g ← get` that is used later copies the whole graph each time. Read the part that is needed.
+
+Lean's `Nat.gcd` is slow for small numbers, and each operation on `Rat` uses it. The functions of
+[`Rational`](../Eremos/Rational.lean) are equal to Lean's and up to 10 times faster.
 
 Use `--held-out` before recording a result in the [plan](plan.md), and do not tune on
 those files.

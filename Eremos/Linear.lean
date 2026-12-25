@@ -1,5 +1,6 @@
 import Eremos.Equality
 import Eremos.Problem
+import Eremos.Rational
 
 /-!
 # Linear arithmetic
@@ -47,7 +48,7 @@ def wrap (w : Nat) (x : Linear) : Linear :=
   ⟨small x.const, (x.terms.map fun (i, a) => (i, small a)).filter (·.2 ≠ 0)⟩
 
 /-- The greatest common divisor of the coefficients. -/
-def divisor (x : Linear) : Nat := x.terms.foldl (fun g (_, a) => g.gcd a.natAbs) 0
+def divisor (x : Linear) : Nat := x.terms.foldl (fun g (_, a) => Rational.gcd g a.natAbs) 0
 
 /-- If `x ≥ 0`, then dividing by a common divisor of the coefficients and rounding the
 constant down also gives something `≥ 0`, because the terms are integers. -/
@@ -67,9 +68,61 @@ def maxTerms : Nat := 1000
 def Linear.orTerm (i : Nat) (x : Linear) : Linear :=
   if x.terms.length > maxTerms then .term i else x
 
-/-- A node as an expression, given those of its arguments. -/
-def Node.linear (get : Nat → Linear) (i : Nat) (n : Node) : Linear :=
+/-- The number, if the node is a literal of a bit-vector. -/
+def Node.word? : Option Node → Option Nat
+  | some ⟨.word _ k, []⟩ => some k
+  | _ => none
+
+/-- The bits that a bit-vector can have, as a number, as far as that follows from how it is built.
+`literal` has the values of arguments that are literals, and `mask` the bits of the arguments. -/
+def Node.mask (literal mask : Nat → Option Nat) (n : Node) : Option Nat :=
   match n.op, n.args with
+  | .word _ k, [] => some k
+  | .zeroExtend _, [a] => mask a
+  | .concat w, [a, b] => (mask a).map fun m => m <<< w ||| (mask b).getD (2 ^ w - 1)
+  | .wordBinary .and _, [a, b] => match mask a, mask b with
+    | some x, some y => some (x &&& y)
+    | some x, none | none, some x => some x
+    | none, none => none
+  | .wordBinary .or _, [a, b] | .wordBinary .xor _, [a, b] | .ite, [_, a, b] =>
+    match mask a, mask b with
+    | some x, some y => some (x ||| y)
+    | _, _ => none
+  | .wordBinary .shl w, [a, b] => match mask a, literal b with
+    -- A shift can be a huge number, whose power of two must not be computed.
+    | some x, some k => if k < w then some ((x <<< k) % 2 ^ w) else none
+    | _, _ => none
+  | .wordBinary .lshr w, [a, b] => match mask a, literal b with
+    | some x, some k => if k < w then some (x >>> k) else none
+    | _, _ => none
+  | .extract h l, [a] => (mask a).map fun m => (m >>> l) % 2 ^ (h + 1 - l)
+  | _, _ => none
+
+/-- Every node with the bits that it can have. -/
+def Problem.masks (p : Problem) : Array (Option Nat) :=
+  Nat.fold p.nodes.size (init := Array.mkEmpty p.nodes.size) fun i _ done =>
+    done.push (p.nodes[i].mask (fun a => Node.word? p.nodes[a]?) (done.getD · none))
+
+/-- A node as an expression, given those of its arguments. For arguments that are literals of
+bit-vectors, `literal` has the values, and `mask` has the bits that arguments can have. If two of them
+have none in common, then taking them together is an addition. -/
+def Node.linear (literal mask : Nat → Option Nat) (get : Nat → Linear) (i : Nat) (n : Node) :
+    Linear :=
+  match n.op, n.args with
+  | .wordBinary .or _, [a, b] | .wordBinary .xor _, [a, b] =>
+    match mask a, mask b with
+    | some x, some y => if x &&& y = 0 then ((get a).add (get b)).orTerm i else .term i
+    | _, _ => .term i
+  | .wordBinary .add w, [a, b] =>
+    match mask a, mask b with
+    | some x, some y => if x + y < 2 ^ w then ((get a).add (get b)).orTerm i else .term i
+    | _, _ => .term i
+  | .wordBinary .shl w, [a, b] =>
+    match mask a, literal b with
+    | some x, some k =>
+      if k < w then if x * 2 ^ k < 2 ^ w then (get a).scale (2 ^ k : Nat) else .term i
+      else .term i
+    | _, _ => .term i
   | .int k, [] => { const := k }
   | .add, [a, b] => ((get a).add (get b)).orTerm i
   | .mul, [a, b] =>
@@ -85,8 +138,10 @@ def Node.linear (get : Nat → Linear) (i : Nat) (n : Node) : Linear :=
 
 /-- Every node as an expression. -/
 def Problem.linears (p : Problem) : Array Linear :=
+  let masks := p.masks
   Nat.fold p.nodes.size (init := Array.mkEmpty p.nodes.size) fun i _ done =>
-    done.push (p.nodes[i].linear (fun a => done.getD a (.term a)) i)
+    done.push (p.nodes[i].linear (fun a => Node.word? p.nodes[a]?) (masks.getD · none)
+      (fun a => done.getD a (.term a)) i)
 
 /-- A bit-vector as an expression that equals it modulo `2 ^ w` for its width `w`. For the
 arguments, `get` gives such expressions, and `exact` gives those that are equal to them. -/

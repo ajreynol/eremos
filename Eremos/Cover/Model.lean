@@ -196,6 +196,9 @@ structure Build where
   used : Std.HashSet Val := {}
   /-- The number of the last value that was tried for each sort. -/
   count : Std.HashMap Srt Nat := {}
+  /-- How far apart the numbers of values of datatypes are that are chosen freely. If that is more
+  than how deep the terms are, then nothing that is built from one is another one. -/
+  spacing : Nat := 0
   tables : Std.HashMap Symbol Table := {}
   /-- For the root of a class of arrays, one that it is related to by writing. -/
   families : Std.HashMap Nat Nat := {}
@@ -219,7 +222,7 @@ def fresh (d : Datatype) (allowed : Nat → Bool) (known : Nat → Nat → Optio
   modify fun b => { b with supply := b.supply.add d }
   let b ← get
   let supply := b.supply
-  let start := b.count.getD (.datatype d) 0
+  let start := b.count.getD (.datatype d) b.spacing
   let mut any := none
   let ways := (List.range d.size).filterMap fun c =>
     if allowed c then
@@ -245,7 +248,8 @@ def fresh (d : Datatype) (allowed : Nat → Bool) (known : Nat → Nat → Optio
       let some fields := fields | continue
       let v := .built d c fields
       if !b.used.contains v then
-        modify fun b => { b with count := b.count.insert (.datatype d) (start + n) }
+        modify fun b => { b with
+          count := b.count.insert (.datatype d) (start + n + b.spacing) }
         return some v
       if any.isNone then any := some v
     if !more then break
@@ -450,18 +454,38 @@ def evaluateNode (i : Nat) : BuildM (Option Val) := do
         | some (.int n) => d.has n
         | some (.word _ x) => d.has x.toNat
         | _ => true
+      -- The class of a field has another value if the term would have to contain itself.
+      let fits ← if n.op matches .select .. then pure (fits && v == (← valueOf i)) else pure fits
       unless fits do modify fun b => { b with wrong := .value i :: b.wrong }
       return v
 
-/-- Build a model. The first node that is wrong is the first in `wrong`. -/
-def Sketch.build (cell : Sketch) : Build := Id.run do
+/-- The most by which values are spaced apart. -/
+def maxSpacing : Nat := 50
+
+/-- How deep each term that a constructor builds is, and `0` for the others. -/
+def depths (g : Graph) : Std.HashMap Nat Nat :=
+  g.uses.datatypes.foldl (init := {}) fun depths (i, _) => match g.nodes[i]! with
+    | ⟨.construct .., args⟩ => depths.insert i (args.foldl (fun n a => max n (depths.getD a 0)) 0 + 1)
+    | _ => depths
+
+/-- Build a model with this spacing. -/
+def Sketch.buildWith (cell : Sketch) (spacing : Nat) : Build := Id.run do
   let run : BuildM Unit := do
+    -- What constructors build from literals alone comes first, since no other value can be the same.
+    let mut closed : Std.HashSet Nat := {}
+    for (i, _) in cell.graph.uses.datatypes do
+      let ⟨.construct .., args⟩ := cell.graph.nodes[i]! | continue
+      let literal (a : Nat) : Bool := closed.contains a ||
+        cell.graph.nodes[a]!.op matches .int _ | .real _ | .word .. | .bool _
+      if args.all literal then
+        closed := closed.insert i
+        let _ ← valueOf i
     for i in cell.graph.ground do
       unless cell.matters i do continue
       let v ← evaluateNode i
       modify fun b => { b with values := b.values.set! i v }
     modify fun b => { b with wrong := b.wrong.reverse }
-  let mut b : Build := { values := Array.replicate cell.graph.nodes.size none }
+  let mut b : Build := { values := Array.replicate cell.graph.nodes.size none, spacing }
   if cell.graph.model.isSome then
     -- The classes of terms with values have these.
     for i in cell.graph.ground do
@@ -475,6 +499,15 @@ def Sketch.build (cell : Sketch) : Build := Id.run do
       | .array .. | .updated .. => b := { b with classes := b.classes.insert cell.root[i]! v }
       | _ => pure ()
   return ((run.run cell).run (b.relate cell)).2
+
+/-- Build a model. The first node that is wrong is the first in `wrong`. -/
+def Sketch.build (cell : Sketch) : Build := Id.run do
+  let b := cell.buildWith 0
+  if b.wrong.isEmpty || cell.graph.uses.structural.isEmpty then return b
+  let depth := (depths cell.graph).fold (fun n _ k => max n k) 0
+  if depth > maxSpacing then return b
+  let c := cell.buildWith (depth + 1)
+  return if c.wrong.isEmpty then c else b
 
 /-- The value of a term, or any if it does not matter. -/
 def valueOrAny (b : Build) (supply : Supply) (g : Graph) (i : Nat) : Option Val :=

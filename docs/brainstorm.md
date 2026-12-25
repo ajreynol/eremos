@@ -79,5 +79,7 @@ disequalities and case splits.
 **Idea:** Find permutations of a formula's symbols that leave it unchanged, and
 search only one case of each symmetric group. The evidence is the permutation.
 **Why:** It can remove an exponential factor, and any engine could use it.
-**Open questions:** The cost of finding symmetries, and how often they occur.
-**Revisit when:** a family of benchmarks turns out to be symmetric.
+**Evidence:** The 6,396 files of QF_UF about quasigroups are symmetric in the names of the elements.
+There cvc5 needs about a third of the conflicts with its symmetry breaker, and half of the time.
+**Open questions:** The cost of finding symmetries, and how often they occur elsewhere.
+**Revisit when:** conflicts are cheaper, which matters more for the same files.

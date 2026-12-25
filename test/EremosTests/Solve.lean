@@ -277,16 +277,25 @@ def factors : Problem := { nodes := #[a, b, f 0, f 1, x, ⟨.mul, [2, 4]⟩, ⟨
 def sameFactors (links : List Link) (i j : Nat) : Bool :=
   let get (i : Nat) : Dom := if i == 9 then .bool true else .any
   !((Goal.same i j).implied factors get (Eremos.links factors factors.sorts get links)).isEmpty
-#guard sameFactors [.equation 9, .congruence 2 3, .product 5 8] 5 8
-#guard sameFactors [.equation 9, .congruence 2 3, .product 6 7] 6 7
-#guard !sameFactors [.product 5 8] 5 8
+#guard sameFactors [.equation 9, .congruence 2 3, .swapped 5 8] 5 8
+#guard sameFactors [.equation 9, .congruence 2 3, .swapped 6 7] 6 7
+#guard !sameFactors [.swapped 5 8] 5 8
 #guard !sameFactors [.equation 9, .congruence 2 3, .congruence 5 8] 5 8
-#guard !sameFactors [.equation 9, .congruence 2 3, .product 5 7] 5 7
+#guard !sameFactors [.equation 9, .congruence 2 3, .swapped 5 7] 5 7
 -- A sum is not a product.
-#guard !sameFactors [.equation 9, .congruence 2 3, .product 5 12] 5 12
+#guard !sameFactors [.equation 9, .congruence 2 3, .swapped 5 12] 5 12
 -- a = b ∧ f a * x ≠ x * f b
 #guard isCovered factors.nodes.toList [9, 11]
 #guard !isCovered factors.nodes.toList [11]
+-- The sides of an equation can also be in the other order. Here 9 is `a = b`, 13 is `f a = x` and
+-- 14 is `x = f b`.
+def sameEquations (links : List Link) (i j : Nat) : Bool :=
+  let p := { factors with nodes := factors.nodes ++ #[⟨.eq, [2, 4]⟩, ⟨.eq, [4, 3]⟩] }
+  let get (i : Nat) : Dom := if i == 9 then .bool true else .any
+  !((Goal.same i j).implied p get (Eremos.links p p.sorts get links)).isEmpty
+#guard sameEquations [.equation 9, .congruence 2 3, .swapped 13 14] 13 14
+#guard !sameEquations [.swapped 13 14] 13 14
+#guard !sameEquations [.equation 9, .congruence 2 3, .swapped 13 12] 13 12
 -- Applications of different functions are not congruent.
 #guard !follows [.equation 4, .congruence 2 0] (.same 2 0)
 
@@ -501,6 +510,26 @@ def unfolded (first second : Nat) : Problem := { nodes := #[⟨.const "a" (.data
 #guard (coversOf (unfolded 4 3) {} (.node 6)).isEmpty
 #guard (coversOf (unfolded 2 0) {} (.node 6)).isEmpty
 #guard (coversOf (unfolded 2 1) {} (.node 6)).isEmpty
+
+/-- `a`, `b`, `n`, `cons n b`, `cons n a`, and equations: `a = cons n b` and `b = cons n a`. -/
+def circular : Problem := { nodes := #[⟨.const "a" (.datatype list), []⟩,
+  ⟨.const "b" (.datatype list), []⟩, ⟨.const "n" .int, []⟩, ⟨.construct list 1, [2, 1]⟩,
+  ⟨.construct list 1, [2, 0]⟩, ⟨.eq, [0, 3]⟩, ⟨.eq, [1, 4]⟩] }
+def contained (links : List Link) (terms : List (Nat × Nat)) : List (Nat × Dom) :=
+  (Goal.cycle terms).implied circular (fun _ => .any) (Eremos.links circular circular.sorts
+    (fun i => if i ≥ 5 then .bool true else .any) links)
+
+#guard contained [.equation 5, .equation 6] [(3, 1), (4, 1)] == [(3, .empty)]
+#guard contained [.equation 5, .equation 6] [(4, 1), (3, 1)] == [(4, .empty)]
+-- Both equations are needed, and the list that is an argument.
+#guard contained [.equation 5] [(3, 1), (4, 1)] == []
+#guard contained [.equation 6] [(3, 1), (4, 1)] == []
+#guard contained [.equation 5, .equation 6] [(3, 0), (4, 1)] == []
+#guard contained [.equation 5, .equation 6] [(3, 1)] == []
+#guard contained [.equation 5, .equation 6] [(3, 2), (4, 1)] == []
+#guard contained [.equation 5, .equation 6] [] == []
+-- Only a constructor contains its arguments.
+#guard contained [.equation 5, .equation 6] [(0, 1), (3, 1)] == []
 
 #guard (Dom.oneOf 3 5).facts == [.oneOf 3 5]
 #guard (Dom.oneOf 3 1).facts == [.oneOf 3 5, .oneOf 3 3]

@@ -23,6 +23,7 @@ import Eremos.Printer
 import Eremos.Problem
 import Eremos.Products
 import Eremos.Quantifier
+import Eremos.Rational
 import Eremos.Reader
 import Eremos.Repair
 import Eremos.Rules

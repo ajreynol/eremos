@@ -1,4 +1,5 @@
 import Eremos.Itv
+import Eremos.Rational
 
 /-!
 # Intervals of real numbers
@@ -30,9 +31,9 @@ def opposite (a : Limit) : Limit := ⟨a.value, !a.strict⟩
 /-- The same end, without the number itself. -/
 def «open» (a : Limit) : Limit := { a with strict := true }
 
-def add (a b : Limit) : Limit := ⟨a.value + b.value, a.strict || b.strict⟩
+def add (a b : Limit) : Limit := ⟨Rational.add a.value b.value, a.strict || b.strict⟩
 
-def scale (k : Rat) (a : Limit) : Limit := ⟨k * a.value, a.strict⟩
+def scale (k : Rat) (a : Limit) : Limit := ⟨Rational.mul k a.value, a.strict⟩
 
 end Limit
 
