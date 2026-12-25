@@ -600,6 +600,8 @@ inductive Form where
   | equal (e : Nat) (f : Form)
   /-- The part `r` of it is not empty, and starts at the position `k`. -/
   | part (r k : Nat) (f : Form)
+  /-- Its length is from `lo` to `hi`, or at least `lo`. -/
+  | within (lo : Nat) (hi : Option Nat)
   | both (f g : Form)
 deriving Repr, Inhabited, BEq
 
@@ -614,6 +616,16 @@ def factOf (t : TextTables) (i n : Nat) : Option Regex :=
   | some ⟨.eq, [a, b]⟩ =>
     if a = i then (textAt t b).map .text else if b = i then (textAt t a).map .text else none
   | _ => none
+
+/-- The strings with a length in this range. -/
+def lengthIn (lo : Nat) : Option Nat → Regex
+  | some hi => .mkLoop lo hi .char
+  | none => .mkAppend (.mkLoop lo lo .char) .all
+
+/-- The length `x` is not in this range. -/
+def outside (x : Linear) (lo : Nat) (hi : Option Nat) : Clause :=
+  (if lo = 0 then [] else [.atMost x (lo - 1 : Int)]) ++
+    (hi.map fun h => Literal.atLeast x (h + 1 : Nat)).toList
 
 /-- An expression that matches a term, or else the clause holds. -/
 def Form.regex (t : TextTables) (i : Nat) : Form → Option (Regex × Clause)
@@ -645,6 +657,7 @@ def Form.regex (t : TextTables) (i : Nat) : Form → Option (Regex × Clause)
           .atMost x 0 :: .lt j position :: .lt position j :: c)
       else none
     | _, _, _ => none
+  | .within lo hi => (t.length i).map fun x => (lengthIn lo hi, outside x lo hi)
   | .both f g => match f.regex t i, g.regex t i with
     | some (r, c), some (s, d) => some (.mkInter r s, c ++ d)
     | _, _ => none
@@ -656,9 +669,7 @@ def wordFuel : Nat := 100000
 def lengthClauses (t : TextTables) (i : Nat) (f : Form) (lo : Nat) (hi : Option Nat) : List Clause :=
   match t.length i, f.regex t i with
   | some x, some (r, c) =>
-    if r.simplify.valid && Regex.noWord wordFuel r.simplify lo hi then
-      [.atMost x (lo - 1 : Int) :: (hi.map fun h => Literal.atLeast x (h + 1 : Nat)).toList ++ c]
-    else []
+    if r.simplify.valid && Regex.noWord wordFuel r.simplify lo hi then [outside x lo hi ++ c] else []
   | _, _ => []
 
 /-! ## All of them -/

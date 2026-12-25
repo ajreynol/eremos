@@ -1041,6 +1041,17 @@ def follow : SearchM Bool := do
       s := { s with changes := s.changes.set! u 0 }
     return (found, { s with changed := #[], followed := true })
 
+/-- Look at the covers of the terms that are still not followed. Rules can change a bound without end, but
+covers cannot, since there are only so many. Returns whether something follows. -/
+def followCovers : SearchM Bool := do
+  let ctx ← read
+  let s ← get
+  let size := s.trail.size
+  for u in s.changed do
+    if s.changes[u]! > maxChanges (ctx.sorts.getD u none) then visitCovers u
+  let s ← get
+  return s.conflict.isSome || s.trail.size != size
+
 /-- How often to look at fractions before something else is tried. -/
 def maxFractions : Nat := 20
 
@@ -2357,6 +2368,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
   else if let some (t, first) ← nextSplit then
     guess t (.bool first)
     loop limit restarts nextRestart
+  else if ← followCovers then loop limit restarts nextRestart
   else
     let ctx ← read
     let a := ctx.arithmetic

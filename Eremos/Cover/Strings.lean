@@ -45,6 +45,11 @@ def single? : Chars → Option Nat
 
 def has (s : Chars) (c : Nat) : Bool := s.any fun (a, b) => a ≤ c && c ≤ b
 
+/-- The other characters of the set. -/
+def without (s : Chars) (c : Nat) : Chars := s.flatMap fun (a, b) =>
+  if c < a || b < c then [(a, b)]
+  else (if a < c then [(a, c - 1)] else []) ++ if c < b then [(c + 1, b)] else []
+
 def size (s : Chars) : Nat := s.foldl (fun n (a, b) => n + (b + 1 - a)) 0
 
 /-- The character with this number in the set. -/
@@ -497,6 +502,8 @@ structure Row where
   regex : Regex
   /-- The term that this is about. -/
   term : Nat
+  /-- Others with the same cells that this is about too. -/
+  more : List Nat := []
 deriving Inhabited
 
 def without (s : Text) : Regex := .comp (containing s)
@@ -516,7 +523,8 @@ def rowsOf (v : TextView) (c : Cells) (merge : Bool) : Array Row := Id.run do
         | some s =>
           let (n, k, j) := (v.lengthOf t, v.value (.term i), v.value g.linears[j]!)
           let stop := if 0 ≤ k then k.toNat + s.length - 1 else n
-          if 0 ≤ j && j ≤ n && j.toNat + s.length ≤ stop then some {
+          -- Nothing is before an occurrence at `j` itself.
+          if 0 ≤ j && j ≤ n && k != j && j.toNat + s.length ≤ stop then some {
             cells := (c.row (v.root t)).extract j.toNat stop, regex := without s, term := t }
           else none
         | none => none
@@ -524,7 +532,10 @@ def rowsOf (v : TextView) (c : Cells) (merge : Bool) : Array Row := Id.run do
     let some row := row | continue
     let row := { row with regex := row.regex.simplify }
     match if merge then index[row.cells]? else none with
-    | some j => rows := rows.modify j fun old => { old with regex := .mkInter old.regex row.regex }
+    | some j => rows := rows.modify j fun old => { old with
+        regex := .mkInter old.regex row.regex
+        more := if row.term == old.term || old.more.contains row.term then old.more
+          else row.term :: old.more }
     | none =>
       index := index.insert row.cells rows.size
       rows := rows.push row
@@ -654,6 +665,24 @@ def walk (row : Row) (allowed : Array Chars) (used : Std.HashSet Nat) :
     q := ((steps.find? fun ((lo, hi), _) => lo ≤ c && c ≤ hi).map (·.2)).getD q
   return (allowed, used)
 
+/-- The most positions to try for a difference between two strings. -/
+def maxDifferences : Nat := 50
+
+/-- What is left for the cells if two rows of them differ somewhere. Now they have the same characters. -/
+def separate (rows : Array Row) (users : Std.HashMap Nat (List Nat)) (allowed : Array Chars)
+    (character : Nat → Nat) (pairs : Array (Nat × Nat)) : AutomataM (Option (Array Chars)) := do
+  let mut tries := 0
+  for (i, j) in pairs do
+    for (i, j) in if i == j then [] else [(i, j), (j, i)] do
+      let c := character i
+      let others := allowed[i]!.without c
+      if tries < maxDifferences && !others.isEmpty then
+        tries := tries + 1
+        let start := (users.getD i [] ++ users.getD j []).eraseDups
+        if let .ok all ← narrowAll rows users start ((allowed.set! i others).set! j [(c, c)]) then
+          return some all
+  return none
+
 /-! ### Long strings
 
 A string of thousands of characters has too many states, but its expression has a shortest string that
@@ -740,9 +769,16 @@ def codesOf (v : TextView) (n : Nat) : Nat × Nat :=
   let itv := v.doms[n]!.itv
   ((itv.lo.getD 0).toNat, min (itv.hi.getD Text.maxChar).toNat Text.maxChar)
 
-/-- All that is known of a term. The state is how many more terms to look at. If `exact`, codes have the
-value that the simplex gives them, and otherwise any that the cell allows. -/
-partial def formOf (v : TextView) (exact : Bool) (t : Nat) (seen : List Nat) (depth : Nat) :
+/-- What to say of a term. -/
+structure Detail where
+  /-- Codes have the value that the simplex gives them, and otherwise any that the cell allows. -/
+  exact : Bool
+  /-- The parts that a string is made of have the lengths that the simplex gives them. -/
+  lengths : Bool
+deriving Inhabited
+
+/-- All that is known of a term. The state is how many more terms to look at. -/
+partial def formOf (v : TextView) (detail : Detail) (t : Nat) (seen : List Nat) (depth : Nat) :
     StateM Nat Form := do
   let g := v.graph
   if (v.literalAt t).isSome then return .literal
@@ -755,41 +791,69 @@ partial def formOf (v : TextView) (exact : Bool) (t : Nat) (seen : List Nat) (de
       | ⟨.text .toCode, _⟩ =>
         let value := v.value (.term n)
         if 0 ≤ value && v.lengthOf t == 1 then
-          let (lo, hi) := if exact then (value.toNat, value.toNat) else v.codesOf n
+          let (lo, hi) := if detail.exact then (value.toNat, value.toNat) else v.codesOf n
           if (lo, hi) != (0, Text.maxChar) then parts := .code n lo hi :: parts
       | _ =>
         if let some b := v.truth n then
           if (factOf g.textTables t n).isSome then parts := .fact n b :: parts
   if let ⟨.text .append, [a, b]⟩ := g.nodes[t]! then
-    let f := .append (← v.formOf exact a [] depth) (← v.formOf exact b [] depth)
+    let side (a : Nat) : StateM Nat Form := do
+      let f ← v.formOf detail a [] depth
+      let isMade := match g.nodes[a]! with
+        | ⟨.text .append, _⟩ | ⟨.text (.literal _), _⟩ => true
+        | _ => false
+      if isMade || !detail.lengths then return f
+      let n := v.lengthOf a
+      return if f == .any then .within n n else .both f (.within n n)
+    let f := .append (← side a) (← side b)
     if f != .append .any .any then parts := f :: parts
   if depth > 0 then
     for r in g.uses.functions[t]! do
       if let ⟨.text .substr, [s, i, _]⟩ := g.nodes[r]! then
         if s == t && v.matters r && v.lengthOf r > 0 then
-          let f ← v.formOf exact r [] (depth - 1)
+          let f ← v.formOf detail r [] (depth - 1)
           if f != .any then parts := .part r (v.value g.linears[i]!).toNat f :: parts
     for (u, l) in v.neighbours t do
       if let .equation e := l then
         unless seen.contains u do
-          let f ← v.formOf exact u (t :: seen) (depth - 1)
+          let f ← v.formOf detail u (t :: seen) (depth - 1)
           if f != .any then parts := .equal e f :: parts
   match parts with
   | [] => return .any
   | f :: rest => return rest.foldl (fun g f => .both f g) f
 
-/-- The forms with one thing less. -/
-partial def weaker : Form → List Form
-  | .any => []
-  | .literal | .fact .. | .code .. => [.any]
-  | .append f g => .any :: (weaker f).map (.append · g) ++ (weaker g).map (.append f ·)
-  | .equal e f => .any :: (weaker f).map (.equal e ·)
-  | .part r k f => .any :: (weaker f).map (.part r k ·)
-  | .both f g => f :: g :: (weaker f).map (.both · g) ++ (weaker g).map (.both f ·)
+/-- The most forms to try. -/
+def maxWeaker : Nat := 300
+
+/-- Leave out what is not needed for `isGood`. What is needed for a form is also needed for one that says
+less, so each part is only tried once. The state is how many more forms to try. -/
+partial def weaken (isGood : Form → AutomataM Bool) (form : Form) : AutomataM Form :=
+  return (← (go id form).run maxWeaker).1
+where
+  attempt (f : Form) : StateT Nat AutomataM Bool := do
+    if (← get) == 0 then return false
+    modify (· - 1)
+    isGood f
+  /-- `whole` has the form around this part. -/
+  go (whole : Form → Form) (form : Form) : StateT Nat AutomataM Form := do
+    if form == .any then return .any
+    if ← attempt (whole .any) then return .any
+    match form with
+    | .append f g =>
+      let f ← go (whole <| .append · g) f
+      return .append f (← go (whole <| .append f ·) g)
+    | .both f g =>
+      if ← attempt (whole f) then return ← go whole f
+      if ← attempt (whole g) then return ← go whole g
+      let f ← go (whole <| .both · g) f
+      return .both f (← go (whole <| .both f ·) g)
+    | .equal e f => return .equal e (← go (whole <| .equal e ·) f)
+    | .part r k f => return .part r k (← go (whole <| .part r k ·) f)
+    | f => return f
 
 /-- The codes in a form. -/
 def codesIn : Form → List (Nat × Nat × Nat)
-  | .any | .literal | .fact .. => []
+  | .any | .literal | .fact .. | .within .. => []
   | .code n lo hi => [(n, lo, hi)]
   | .append f g | .both f g => codesIn f ++ codesIn g
   | .equal _ f | .part _ _ f => codesIn f
@@ -803,6 +867,26 @@ def withCode (n lo hi : Nat) : Form → Form
   | .part r k f => .part r k (withCode n lo hi f)
   | f => f
 
+/-- The ranges of lengths in a form. -/
+def rangesIn : Form → List (Nat × Option Nat)
+  | .within lo hi => [(lo, hi)]
+  | .append f g | .both f g => rangesIn f ++ rangesIn g
+  | .equal _ f | .part _ _ f => rangesIn f
+  | _ => []
+
+/-- The form with these ranges instead. -/
+def withRanges (f : Form) (ranges : List (Nat × Option Nat)) : Form := (go f |>.run ranges).1
+where
+  go : Form → StateM (List (Nat × Option Nat)) Form
+    | .within lo hi => modifyGet fun
+      | (lo, hi) :: rest => (.within lo hi, rest)
+      | [] => (.within lo hi, [])
+    | .append f g => return .append (← go f) (← go g)
+    | .both f g => return .both (← go f) (← go g)
+    | .equal e f => return .equal e (← go f)
+    | .part r k f => return .part r k (← go f)
+    | f => return f
+
 /-- Where characters start to differ for an expression. -/
 def bounds : Regex → List Nat
   | .none => []
@@ -811,29 +895,59 @@ def bounds : Regex → List Nat
   | .append r s | .union r s | .inter r s => bounds r ++ bounds s
   | .star r | .comp r | .loop _ _ r => bounds r
 
-/-- The most forms to try. -/
-def maxWeaker : Nat := 100
-
 /-- The range of lengths around that of a term which the form rules out. -/
 def ruledOut (v : TextView) (t : Nat) (f : Form) : AutomataM (Option (Nat × Option Nat)) := do
   let some (r, _) := f.regex v.graph.textTables t | return none
   Automata.gap r.simplify (v.lengthOf t)
 
-/-- An axiom that says that a term has another length, because of what is known of it. -/
-def explainLength (v : TextView) (t : Nat) (exact : Bool) : AutomataM (Option TextAxiom) := do
-  let mut form := ((v.formOf exact t [] maxForm).run maxTerms).1
-  let some first ← v.ruledOut t form | return none
-  let mut range := first
-  let mut tries := 0
-  let mut again := true
-  while again && tries < maxWeaker do
-    again := false
-    for f in weaker form do
-      tries := tries + 1
-      if tries ≥ maxWeaker then break
-      if let some r ← v.ruledOut t f then
-        (form, range, again) := (f, r, true)
-        break
+/-- Larger ranges for the lengths of the parts, as far as the form still rules out the length of the
+term. -/
+def widen (form : Form) (ruledOut : Form → AutomataM (Option (Nat × Option Nat))) : AutomataM Form := do
+  let mut ranges := (rangesIn form).toArray
+  for k in [0:ranges.size] do
+    let (lo, hi) := ranges[k]!
+    let old := ranges
+    let isGood (lo : Nat) (hi : Option Nat) : AutomataM Bool :=
+      return (← ruledOut (withRanges form (old.set! k (lo, hi)).toList)).isSome
+    let mut lo := lo
+    if ← isGood 0 hi then lo := 0
+    else
+      let mut bad := 0
+      for _ in [0:20] do
+        if bad + 1 < lo then
+          let m := (bad + lo) / 2
+          if ← isGood m hi then lo := m else bad := m
+    let mut hi := hi
+    if let some h := hi then
+      if ← isGood lo none then hi := none
+      else
+        -- First find a bound that is too large, and then the largest one that is not.
+        let mut good := h
+        let mut step := 1
+        for _ in [0:20] do
+          if ← isGood lo (some (good + step)) then
+            good := good + step
+            step := 2 * step
+          else break
+        while step > 1 do
+          step := step / 2
+          if ← isGood lo (some (good + step)) then good := good + step
+        hi := some good
+    ranges := ranges.set! k (lo, hi)
+  return withRanges form ranges.toList
+
+/-- An axiom that says that a term has another length, because of what is known of it. With lengths of parts,
+it can also be one of these that is another one. -/
+def explainLength (v : TextView) (t : Nat) (detail : Detail) : AutomataM (Option TextAxiom) := do
+  let mut form := ((v.formOf detail t [] maxForm).run maxTerms).1
+  if detail.lengths && (rangesIn form).isEmpty then return none
+  -- The lengths of all parts say how long the string is, so the axiom does not have to.
+  let ruledOut (f : Form) : AutomataM (Option (Nat × Option Nat)) := do
+    let range ← v.ruledOut t f
+    return if detail.lengths then range.filter (· == (0, none)) else range
+  unless (← ruledOut form).isSome do return none
+  form ← weaken (fun f => return (← ruledOut f).isSome) form
+  form ← widen form ruledOut
   -- Codes can often be in a larger range.
   let some (r, _) := form.regex v.graph.textTables t | return none
   let marks := (0 :: (Text.maxChar + 1) :: bounds r).mergeSort.eraseDups.toArray
@@ -845,7 +959,7 @@ def explainLength (v : TextView) (t : Nat) (exact : Bool) : AutomataM (Option Te
     for _ in [0:20] do
       if a < b then
         let m := (a + b) / 2
-        match ← v.ruledOut t (withCode n lows[m]! hi form) with
+        match ← ruledOut (withCode n lows[m]! hi form) with
         | some _ => b := m
         | none => a := m + 1
     if h : b < lows.size then lo := lows[b]
@@ -854,13 +968,12 @@ def explainLength (v : TextView) (t : Nat) (exact : Bool) : AutomataM (Option Te
     for _ in [0:20] do
       if good < bad then
         let m := (good + bad) / 2
-        match ← v.ruledOut t (withCode n lo highs[m]! form) with
+        match ← ruledOut (withCode n lo highs[m]! form) with
         | some _ => good := m + 1
         | none => bad := m
     if good > 0 then hi := highs[good - 1]!
     form := withCode n lo hi form
-  let some last ← v.ruledOut t form | return some (.length t form range.1 range.2)
-  return some (.length t form last.1 last.2)
+  return (← ruledOut form).map fun (lo, hi) => .length t form lo hi
 
 /-! ### All together -/
 
@@ -938,8 +1051,9 @@ def shorter (v : TextView) (strings : Array Nat) : Option (Nat × Dom) := Id.run
 /-- How many other strings to look at for the reason of a conflict. -/
 def maxOthers : Nat := 6
 
-/-- The most characters to ask for at one time. -/
-def maxCharacters : Nat := 8
+/-- The most characters to ask for at one time: as many as there are codes, so that this does not happen
+often for a long string. -/
+def maxCharacters (v : TextView) : Nat := max 8 v.codes.size
 
 /-- The part of a string that has the character at the position `k` and is not made of others, and the
 position there. -/
@@ -1006,6 +1120,19 @@ def apart (v : TextView) (e : Nat) : List TextNeed :=
             if (v.literalAt t).isSome || v.hasCode t i then none else some (.character t i)
   | _ => []
 
+/-- An axiom for a string that has a length which one of its regular expressions rules out. -/
+def wrongLength (v : TextView) : Option TextAxiom := ((go v.graph.ground.toList).run {}).1
+where
+  go : List Nat → AutomataM (Option TextAxiom)
+    | [] => return none
+    | i :: rest => do
+      let ⟨.text (.member _), [t]⟩ := v.graph.nodes[i]! | go rest
+      let some b := v.truth i | go rest
+      unless v.matters i do return ← go rest
+      let form := .fact i b
+      let some (lo, hi) ← v.ruledOut t form | go rest
+      return some (.length t form lo hi)
+
 /-- Words for all strings, or what is missing for that. With `merge`, all expressions for a string are
 looked at together. -/
 partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run do
@@ -1016,7 +1143,11 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
   let cells ← match v.cells strings with
     | .ok c => pure c
     | .error [] => return .unknown "strings that are too long"
-    | .error needs => return .needs needs
+    | .error needs =>
+      -- An operator can be taken apart many times. That is not needed if there is a simple conflict.
+      if needs.any (· matches .expand ..) then
+        if let some a := v.wrongLength then return .needs [.say a]
+      return .needs needs
   -- Where strings that have to be different are the same.
   let mut different : List (Nat × Array (Nat × Nat)) := []
   for e in g.ground do
@@ -1027,10 +1158,18 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
   let same (known : Nat → Option Nat) (pairs : Array (Nat × Nat)) : Bool := pairs.all fun (i, j) =>
     i == j || (known i).isSome && known i == known j
   let known (i : Nat) : Option Nat := (cells.known[i]!).map (·.1)
+  let isCode (i : Nat) : Bool := match cells.known[i]! with
+    | some (_, .code _) => true
+    | _ => false
+  -- With other codes, they could be different. That is for later, when it is clear which ones are possible.
+  let mut later := false
   for (e, pairs) in different.reverse do
-    if same known pairs then return .needs (v.apart e)
-  let there := v.occurrences cells
-  unless there.isEmpty do return .needs there
+    if same known pairs then
+      if pairs.any fun (i, j) => i != j && (isCode i || isCode j) then later := true
+      else return .needs (v.apart e)
+  unless later do
+    let there := v.occurrences cells
+    unless there.isEmpty do return .needs there
   -- What is left for each cell.
   let rows := v.rowsOf cells merge
   let users : Std.HashMap Nat (List Nat) := rows.zipIdx.foldl (init := {}) fun m (row, j) =>
@@ -1045,18 +1184,18 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
     allowed := allowed.modify i (Chars.inter [(lo, hi)])
   let explain (js : List Nat) (exact : Bool) (automata : Automata) : TextResult := Id.run do
     let mut automata := automata
-    let mut asked : Std.HashSet Nat := {}
-    for j in js do
+    let mut asked : Std.HashSet (Nat × Bool) := {}
+    for (lengths, j) in js.map (false, ·) ++ js.map (true, ·) do
       let row := rows[j]!
       -- What is known of one string is often enough. It can be one that this one is a part of.
       let inside : Std.HashSet Nat := .ofArray row.cells
       let others := strings.filter fun t => t != row.term && !(v.literalAt t).isSome &&
-        (cells.row (v.root t)).any inside.contains
+        !row.more.contains t && (cells.row (v.root t)).any inside.contains
       let others := (others.map fun t => (v.lengthOf t, t)).toList.mergeSort fun a b => a.1 ≥ b.1
-      for t in row.term :: (others.map (·.2)).take maxOthers do
-        unless asked.contains t do
-          asked := asked.insert t
-          let (a, next) := (v.explainLength t exact).run automata
+      for t in row.term :: row.more ++ (others.map (·.2)).take maxOthers do
+        unless asked.contains (t, lengths) do
+          asked := asked.insert (t, lengths)
+          let (a, next) := (v.explainLength t { exact, lengths }).run automata
           automata := next
           if let some a := a then return .needs [.say a]
     -- Otherwise, look at the characters.
@@ -1065,7 +1204,7 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
       let row := rows[j]!
       let all := cells.row (v.root row.term)
       for k in [0:all.size] do
-        if needs.length < maxCharacters && row.cells.contains all[k]! then
+        if needs.length < v.maxCharacters && row.cells.contains all[k]! then
           let (t, i) := v.atomAt row.term k
           unless (v.literalAt t).isSome || v.hasCode t i do needs := .character t i :: needs
     if needs.isEmpty then return .unknown "regular expressions for several strings"
@@ -1075,9 +1214,20 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
   let (proposed, wanted) := if long then ((propose rows allowed).run {}).1 else (none, none)
   if let some (j, n) := wanted then
     if let some need := v.ofLength cells rows[j]! n then return .needs [need]
-  let mut characters := proposed
-  let mut taken : Std.HashSet Nat := {}
-  if characters.isNone then
+  let complete (chosen : Array Chars) (used : Std.HashSet Nat) : Array Chars := Id.run do
+    let mut (words, used) := (chosen, used)
+    for i in [0:words.size] do
+      if cells.find i == i && words[i]!.single?.isNone then
+        let c := words[i]!.pick used i
+        words := words.set! i [(c, c)]
+        used := used.insert c
+    return words
+  let characterIn (words : Array Chars) (i : Nat) : Nat := (words[i]!.head?.map (·.1)).getD 0
+  let equalIn (words : Array Chars) : Option (Nat × Array (Nat × Nat)) :=
+    different.reverse.find? fun (_, pairs) => same (fun i => some (characterIn words i)) pairs
+  let mut words := #[]
+  if let some all := proposed then words := complete all {}
+  else
       -- If there is no string for a row, that is easier to see for a short one.
     let every := (List.range rows.size).mergeSort fun j k => rows[j]!.cells.size ≤ rows[k]!.cells.size
     let mut failed := false
@@ -1092,13 +1242,20 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
     if automata.states.size > maxStates then
       return if merge then v.solve false else .unknown "regular expressions with many states"
     -- The codes are numbers that the simplex has chosen.
-    for (i, n) in cells.codes do
+    let otherCode (allowed : Array Chars) : Option TextNeed := cells.codes.findSome? fun (i, n) =>
       let value := (v.value (.term n)).toNat
-      unless allowed[i]!.has value do
-        match allowed[i]!.find? (value < ·.1), allowed[i]!.reverse.find? (·.2 < value) with
-        | some (lo, _), _ => return .needs [.split n (.num (.atLeast lo))]
-        | none, some (_, hi) => return .needs [.split n (.num (.atMost hi))]
-        | none, none => pure ()
+      if allowed[i]!.has value then none
+      else match allowed[i]!.find? (value < ·.1), allowed[i]!.reverse.find? (·.2 < value) with
+        | some (lo, _), _ => some (.split n (.num (.atLeast lo)))
+        | none, some (_, hi) => some (.split n (.num (.atMost hi)))
+        | none, none => none
+    if let some need := otherCode allowed then return .needs [need]
+    -- With other codes, strings can be different that are the same with these.
+    for (e, pairs) in different.reverse do
+      if same known pairs then
+        let (other, _) := (separate rows users allowed (fun i => (known i).getD 0) pairs).run automata
+        if let some need := other.bind otherCode then return .needs [need]
+        return .needs (v.apart e)
     let coded := (cells.codes.map (·.1)).eraseDups
     for i in coded do
       if let some c := known i then allowed := allowed.set! i [(c, c)]
@@ -1117,28 +1274,27 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
       (Std.HashSet.ofArray row.cells).size == row.cells.size && row.cells.all fun i =>
         (users.getD i []).length ≤ 1 || allowed[i]!.single?.isSome
     let (single, shared) := (List.range rows.size).partition alone
-    let start := allowed
-    let run : AutomataM (Option (Array Chars) × Std.HashSet Nat) := do
+    let fill (start : Array Chars) : AutomataM (Option (Array Chars)) := do
       let mut (allowed, used) := (start, used)
       for j in single do (allowed, used) ← walk rows[j]! allowed used
       let order := (shared.flatMap fun j => rows[j]!.cells.toList).eraseDups
       let (found, _) ← choose rows users order allowed used maxTried
-      return (found, used)
-    let ((found, used), automata) := run.run automata
+      return found.map (complete · used)
+    let (found, next) := (fill allowed).run automata
     let some all := found
-      | return explain shared true automata
-    characters := some all
-    taken := used
-  let mut words := characters.getD #[]
-  let mut used := taken
-  for i in [0:words.size] do
-    if cells.find i == i && words[i]!.single?.isNone then
-      let c := words[i]!.pick used i
-      words := words.set! i [(c, c)]
-      used := used.insert c
-  let character (i : Nat) : Nat := (words[i]!.head?.map (·.1)).getD 0
-  for (e, pairs) in different.reverse do
-    if same (fun i => some (character i)) pairs then return .needs (v.apart e)
+      | return explain shared true next
+    -- If strings are the same that must not be, there can be other characters for them.
+    let repair : AutomataM (Array Chars) := do
+      let mut (allowed, words) := (allowed, all)
+      for _ in different do
+        let some (_, pairs) := equalIn words | break
+        let some other ← separate rows users allowed (characterIn words) pairs | break
+        let some better ← fill other | break
+        (allowed, words) := (other, better)
+      return words
+    words := (repair.run next).1
+  let character := characterIn words
+  if let some (e, _) := equalIn words then return .needs (v.apart e)
   let texts : Std.HashMap Nat Text := cells.rows.fold (init := {}) fun m r _ =>
     m.insert r ((cells.row r).toList.map character)
   -- Whether the operators have the values that the cell says.

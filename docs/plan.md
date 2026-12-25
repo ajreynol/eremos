@@ -959,12 +959,15 @@ and positions, and strings add three kinds of axioms, each with a
   into a part. If it arrives where another character is, the positions or one of the equations are
   wrong. The clause has only what the chain used.
 - **Lengths** come from regular expressions. All that is known of a string becomes one expression, and
-  if that has no word between two lengths, the string has none of them.
+  if that has no word between two lengths, the string has none of them. The expression can also give
+  the parts of the string ranges of lengths. So one clause says that `x` cannot be longer than 40 if
+  `x ++ y` starts with 40 characters that `x` allows and then has another one.
 
 **The search chooses lengths first.** Then every string is a row of cells, and equal cells are found
 by merging. What is left is a choice of characters, for which an automaton of derivatives says which
 ones can still end in a word. It looks at short strings first. None of this is trusted: a conflict is
-turned into the axiom that explains it, and a model is evaluated.
+turned into the axiom that explains it, and a model is evaluated. If two strings that have to differ
+get the same characters, it looks for others at the same lengths first.
 
 **Long strings.** An attack on a regular expression needs a word such as `.+(…){5000}@`. An automaton
 that reads it has to remember all the places where the repetition can have started. Two ideas avoid
@@ -973,26 +976,24 @@ the expression. The [evaluator](../Eremos/Regex.lean) first matches part by part
 the first characters that it can. This finds exactly such words, and has a proof that it is never wrong.
 Of 240 files of that family, 236 are solved with them, and 22 without.
 
-**Results.** At 5 seconds and 16 files at a time, on 741 held-out files from 26 families, where cvc5
+**Results.** At 5 seconds and 16 files at a time, on 864 held-out files from 25 families, where cvc5
 runs in its safe mode:
 
 | | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | ---: | ---: | ---: | ---: |
-| Sample | 647 | 616 | 53 | 22 |
-| Estimate for all 106,653 files | 95.9 % | 91.9 % | | |
+| Sample | 752 | 706 | 69 | 23 |
+| Estimate for all 106,653 files | 96.1 % | 92.3 % | | |
 
-The standard error of the difference is 0.8 % of all files. No answers contradict each other. By
-estimated files, Eremos leads most in `redos_attack_detection` (2,500) and `stringfuzz-lu` (1,500).
+The standard error of the difference is 0.6 % of all files. No answers contradict each other. By
+estimated files, Eremos leads most in `redos_attack_detection` (2,800) and `stringfuzz-lu` (1,400).
 
 **What is missing:**
 
 - Equations that have no solution of any length. Eremos tries one length after the other, so it only
   answers `unsat` if something bounds them.
-- Regular expressions that several strings have to match together. The search gives up if its first
-  choice of characters for them fails.
 - Axioms for `str.replace_re` and `str.replace_re_all`, which are in 98 and 97 files of SMT-LIB.
-- A clause that bounds the length of one side of `++`, when an expression for both sides and one for
-  that side only fit together for some lengths. Without it, the search asks for every character.
+- Lengths with a remainder: `(bb)*` only has words of even length, but a clause can only rule out one
+  range of lengths after the other.
 - Of the 62 sampled files from `pcp-string`, `rna`, `transducer-plus`, `omark` and
   `negated-predicates`, Eremos solves two and cvc5 none. Most of these replace all occurrences many
   times in a row. The last family asks whether different words made from the same repeated pieces can be

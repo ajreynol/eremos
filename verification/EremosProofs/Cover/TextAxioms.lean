@@ -1527,12 +1527,11 @@ theorem factOf_sound {i n : ℕ} {r : Regex} {s : Text} (h : factOf t i n = some
   · simp at h
 
 omit ht in
-theorem mem_loop_char {k : ℕ} : ∀ {s : Text}, s.valid = true → s.length = k →
-    s ∈ (Regex.mkLoop k k .char).language := by
-  intro s hs hk
+theorem mem_loop_char {lo hi : ℕ} {s : Text} (hs : s.valid = true) (hlo : lo ≤ s.length)
+    (hhi : s.length ≤ hi) : s ∈ (Regex.mkLoop lo hi .char).language := by
   rw [Regex.mkLoop_language, Regex.mem_loop]
-  refine ⟨k, le_rfl, le_rfl, ?_⟩
-  subst hk
+  refine ⟨s.length, hlo, hhi, ?_⟩
+  clear hlo hhi
   induction s with
   | nil => exact Language.mem_one _ |>.2 rfl
   | cons c s ih =>
@@ -1540,6 +1539,32 @@ theorem mem_loop_char {k : ℕ} : ∀ {s : Text}, s.valid = true → s.length = 
     have := Text.valid_cons.1 hs
     exact Language.mem_mul.2 ⟨[c], Regex.mem_range.2 ⟨c, rfl, Nat.zero_le _, this.1, this.1⟩, s,
       ih this.2, rfl⟩
+
+omit ht in
+theorem true_outside {x : Linear} {lo : ℕ} {hi : Option ℕ} {n : ℕ} (hx : x.eval (numOf v) = n) :
+    Clause.True v (outside x lo hi) ↔ n < lo ∨ ∃ h, hi = some h ∧ h < n := by
+  rw [outside, true_append]
+  refine or_congr ?_ ?_
+  · split
+    · next h => simp [h, true_nil]
+    · simp only [true_cons, true_nil, or_false, true_atMost, hx]
+      omega
+  · cases hi with
+    | none => simp [true_nil]
+    | some h =>
+      simp only [Option.map_some, Option.toList_some, true_cons, true_nil, or_false, true_atLeast, hx,
+        Option.some.injEq, exists_eq_left']
+      omega
+
+omit ht in
+theorem mem_lengthIn {lo : ℕ} {hi : Option ℕ} {s : Text} (hs : s.valid = true)
+    (h : lo ≤ s.length) (h' : ∀ n, hi = some n → s.length ≤ n) : s ∈ (lengthIn lo hi).language := by
+  cases hi with
+  | some n => exact mem_loop_char hs h (h' n rfl)
+  | none =>
+    rw [lengthIn, Regex.mkAppend_language, ← List.take_append_drop lo s]
+    refine Language.mem_mul.2 ⟨_, mem_loop_char (Text.valid_take _ hs) ?_ ?_, _,
+      Regex.mem_all.2 (valid_drop _ hs), rfl⟩ <;> rw [List.length_take] <;> omega
 
 theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s : Text},
     f.regex t i = some (r, c) → v i = textValue s → Clause.True v c ∨ s ∈ r.language
@@ -1642,13 +1667,20 @@ theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s 
                 rw [List.take_append_drop, List.take_append_drop]
               rw [Regex.mkAppend_language, Regex.mkAppend_language]
               rw [hsplit]
-              refine Language.mem_mul.2 ⟨_, mem_loop_char (Text.valid_take _ hvalid) ?_, _,
-                Language.mem_mul.2 ⟨_, h, _, Regex.mem_all.2 (valid_drop _ (valid_drop _ hvalid)), rfl⟩, rfl⟩
-              rw [List.length_take]
-              omega
+              refine Language.mem_mul.2 ⟨_, mem_loop_char (Text.valid_take _ hvalid) ?_ ?_, _,
+                Language.mem_mul.2 ⟨_, h, _, Regex.mem_all.2 (valid_drop _ (valid_drop _ hvalid)), rfl⟩,
+                rfl⟩ <;> rw [List.length_take] <;> omega
         · exact .inl (by omega)
       · simp at h
     · simp at h
+  | .within lo hi, i, r, c, s, h, hs => by
+    obtain ⟨x, hx, h⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+    rw [true_outside (length_eq ht hx hs)]
+    by_cases h : s.length < lo ∨ ∃ n, hi = some n ∧ n < s.length
+    · exact .inl h
+    · push Not at h
+      exact .inr (mem_lengthIn (ht.valid _ _ hs) h.1 h.2)
   | .both f g, i, r, c, s, h, hs => by
     simp only [Form.regex] at h
     split at h
@@ -1671,18 +1703,14 @@ theorem lengthClauses_sound {i lo : ℕ} {f : Form} {hi : Option ℕ} :
     · next h =>
       rw [Bool.and_eq_true] at h
       obtain ⟨s, hs, hx⟩ := ht.length _ _ hx
-      clauses [hx]
+      rw [all_cons, true_append, true_outside hx]
+      refine ⟨?_, all_nil⟩
       rcases Form.regex_sound ht hf hs with h' | h'
       · exact .inr h'
       · by_contra! hno
         obtain ⟨⟨h1, h2⟩, _⟩ := hno
-        refine Regex.noWord_spec h.2 (w := s) (by omega) (fun n hn => ?_)
+        exact Regex.noWord_spec h.2 (w := s) h1 (fun n hn => h2 n (Option.mem_def.1 hn))
           (by rw [Regex.simplify_language]; exact h')
-        obtain rfl := Option.mem_def.1 hn
-        have : ¬(Literal.atLeast x (n + 1 : ℕ)).True v := fun h => h2 ⟨_, by simp, h⟩
-        rw [true_atLeast, hx] at this
-        push_cast at this
-        omega
     · exact all_nil
   · exact all_nil
 

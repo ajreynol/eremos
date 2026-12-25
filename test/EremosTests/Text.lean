@@ -166,6 +166,29 @@ def repeated (rest : String) : String := s!"(assert (= z (str.++ x y))) (assert 
 #guard answer (repeated "(assert (str.in_re y (re.inter (str.to_re \"@\") (re.* (str.to_re \"ab\")))))
   (assert (<= 1 (str.len y)))") == ["unsat"]
 
+-- Expressions for a string and for its parts only fit together for some lengths of the parts.
+def abc (rest : String) : String := s!"(assert (str.in_re x (re.* (re.range \"a\" \"b\"))))
+  (assert (str.in_re (str.++ x y) (re.++ ((_ re.^ 20) (str.to_re \"ab\")) (re.* (str.to_re \"c\"))))) {rest}"
+#guard answer (abc "(assert (> (str.len x) 40))") == ["unsat"]
+#guard answer (abc "(assert (= (str.len x) 40)) (assert (= (str.len y) 3))") == ["sat"]
+#guard answer "(assert (str.in_re x (re.* (str.to_re \"a\")))) (assert (str.in_re y (re.* (str.to_re \"b\"))))
+  (assert (str.in_re (str.++ x y) (re.++ ((_ re.^ 12) (str.to_re \"a\")) ((_ re.^ 9) (str.to_re \"b\")))))
+  (assert (<= (str.len x) (str.len y)))" == ["unsat"]
+-- When all strings are empty, they have the same characters, but there is more than one to look at.
+#guard answer "(assert (str.in_re x (re.* (str.to_re \"a\")))) (assert (str.in_re y (re.* (str.to_re \"b\"))))
+  (assert (str.in_re (str.++ x y) (re.++ ((_ re.^ 12) (str.to_re \"a\")) ((_ re.^ 9) (str.to_re \"b\")))))" ==
+  ["sat"]
+-- Equal lengths, and only one of the expressions has a choice of characters.
+#guard answer "(assert (str.in_re x (re.* (re.++ (re.* (str.to_re \"bb\")) (str.to_re \"aa\")))))
+  (assert (str.in_re y (re.* (str.to_re \"aa\")))) (assert (distinct x y))
+  (assert (= (str.len x) (str.len y)))" == ["sat"]
+-- The empty string is found where the search for it starts.
+#guard answer "(assert (= (str.replace x \"\" \"a\") \"ab\"))" == ["sat"]
+-- Nothing depends on what is replaced.
+#guard answer "(assert (<= (str.len y) 1)) (assert (not (str.in_re y re.all)))
+  (assert (or (str.in_re (str.substr (str.replace_all x \"b\" y) 0 (str.len y)) (str.to_re \"b\"))
+    (distinct \"a\" z)))" == ["unsat"]
+
 -- An expression that is matched part by part, and ones that only derivatives match.
 open Regex in
 #guard fits (.append (.loop 2 5 (.union (.text [1, 2]) (.text [1]))) (.text [3])) [1, 1, 2, 3] &&
