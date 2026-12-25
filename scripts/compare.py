@@ -854,10 +854,38 @@ class Generator:
                 lines.append(f"(assert (bvule (_ bv{rng.randrange(2 ** width)} {width}) {x}))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def orders(self):
+        """A question about bounds on the differences of a few numbers."""
+        rng = self.rng
+        sort = rng.choice(["Int", "Real"])
+        names = [f"time{i}" for i in range(rng.randint(3, 7))]
+        lines = ["(push 1)"] + [f"(declare-const {x} {sort})" for x in names]
+
+        def number():
+            n = rng.randint(-6, 6)
+            text = str(abs(n)) if sort == "Int" else rng.choice([f"{abs(n)}.0", f"(/ {abs(n)} 3)", f"{abs(n)}.25"])
+            return f"(- {text})" if n < 0 else text
+
+        def atom():
+            x, y = rng.sample(names, 2)
+            relation = rng.choice(["<=", "<", ">=", ">", "="])
+            left, right = rng.choice([(f"(- {x} {y})", number()), (f"(- {x} {y})", number()), (x, y), (x, number()),
+                                      (f"(+ {x} {number()})", y)])
+            return rng.choice([f"({relation} {left} {right})"] * 3 + [f"(not ({relation} {left} {right}))"])
+
+        for _ in range(rng.randint(len(names), 4 * len(names))):
+            lines.append(f"(assert (or {' '.join(atom() for _ in range(rng.randint(1, 3)))} false))")
+        if rng.random() < 0.3:
+            lines.append(f"(assert (distinct {' '.join(names)}))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def script(self):
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
                        "(set-option :incremental true)", "(set-logic ALL)"]
+        # These come first, since later ones share assertions with sums.
+        for _ in range(10):
+            self.lines += self.orders()
         for i, sort in enumerate(self.declared):
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
         self.lines += self.declarations

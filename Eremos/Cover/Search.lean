@@ -186,6 +186,8 @@ structure Search extends Core where
   generation : Nat := 1
   /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
   compared : Nat := 0
+  /-- The place in `Context.comparisons` of the last one that was split on because its sides were equal. -/
+  separated : Nat := 0
   /-- Whether a model was examined in this graph, without a result. -/
   examined : Bool := false
   /-- How many models were examined. -/
@@ -998,6 +1000,12 @@ def guess (t : Nat) (d : Dom) : SearchM Unit := do
     modify fun s => { s with levels := s.levels.push s.trail.size, followed := false, late := false }
     let _ ← assign t d none
 
+/-- Split on a comparison that `separate` has found. -/
+def guessOrder (found : Nat × Nat) : SearchM Unit := do
+  let (t, place) := found
+  modify fun s => { s with separated := place }
+  guess t (.bool (← get).phase[t]!)
+
 /-- Split on a sum, or on another term, and count that. -/
 def trySum (t : Nat) (d : Dom) : SearchM Unit := do
   modify fun s => { s with tried := s.tried.alter t fun n => some (n.getD 0 + 1) }
@@ -1594,14 +1602,26 @@ equation that was asked for. -/
 def matters (ctx : Context) (s : Search) (i : Nat) : Bool :=
   !ctx.justify || s.relevant[i]! || ctx.graph.shared.contains i
 
+/-- Whether two numbers are equal in the solution of the simplex. -/
+def areEqualIn (ctx : Context) (s : Search) (a b : Nat) : Bool :=
+  if ctx.sorts[a]! == some .real then numberIn ctx s a == numberIn ctx s b
+  else match ctx.linears[a]!, ctx.linears[b]! with
+    | ⟨c, [(t, 1)]⟩, ⟨d, [(u, 1)]⟩ => match ctx.arithmetic.varOf[t]?, ctx.arithmetic.varOf[u]? with
+      | some v, some w =>
+        let (x, y) := (s.bounds.simplex.value[v]!, s.bounds.simplex.value[w]!)
+        if x.den == 1 && y.den == 1 then x.num + c == y.num + d else x + c == y + d
+      | _, _ => t == u && c == d
+    | x, y => solutionOf ctx s (x.sub y) == some 0
+
 /-- A comparison to split on, because two integers have to be different, and
 
 * they are equal in the solution of the simplex, or
 * they are factors of products that are wrong in it. Their order is an inequality, which can be
   multiplied by others.
 
-If `words` is true, this is about bit-vectors instead, of which both are sums or fields. -/
-def separate (ctx : Context) (s : Search) (words : Bool := false) : Option Nat :=
+If `words` is true, this is about bit-vectors instead, of which both are sums or fields. Also returns the
+place of the comparison. The next search starts there (`Search.separated`), since there can be many. -/
+def separate (ctx : Context) (s : Search) (words : Bool := false) : Option (Nat × Nat) :=
   let numeric (t : Nat) : Bool := match ctx.sorts[t]! with
     | some .int | some .real => !words
     | some (.word _) => words &&
@@ -1609,20 +1629,25 @@ def separate (ctx : Context) (s : Search) (words : Bool := false) : Option Nat :
     | _ => false
   let undecided (t : Nat) : Bool := s.doms[t]!.point?.isNone
   let factors := wrongFactors ctx s
-  ctx.comparisons.findSome? fun (i, j, k) =>
-    if !s.doms[i]!.itv.isFalse || !undecided j || !undecided k then none
+  let look (n : Nat) : Option (Nat × Nat) :=
+    let (i, j, k) := ctx.comparisons[n]!
+    if s.truth.get! i != isFalse || !undecided j || !undecided k then none
     else if !ctx.graph.nodes[i]!.args.all numeric then none
     else if !matters ctx s i then none
     else match ctx.graph.nodes[i]! with
       | ⟨.eq, [a, b]⟩ =>
-        let x := ctx.linears[a]!.sub ctx.linears[b]!
-        let multiplied := !factors.isEmpty && !x.terms.isEmpty &&
-          x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
-        let same := if ctx.sorts[a]! == some .real then numberIn ctx s a == numberIn ctx s b
-          else solutionOf ctx s x == some 0
-        if multiplied || same then some (if s.phase[j]! then k else j)
-        else none
+        let multiplied := !factors.isEmpty &&
+          let x := ctx.linears[a]!.sub ctx.linears[b]!
+          !x.terms.isEmpty && x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
+        if multiplied || areEqualIn ctx s a b then some (if s.phase[j]! then k else j, n) else none
       | _ => none
+  let size := ctx.comparisons.size
+  let start := if s.separated < size then s.separated else 0
+  first look start size <|> first look 0 start
+where
+  /-- The first result for a number from `n` until `stop`. -/
+  first (look : Nat → Option (Nat × Nat)) (n stop : Nat) : Option (Nat × Nat) :=
+    if n < stop then look n <|> first look (n + 1) stop else none
 
 /-- The pairs of terms that have to be different because of the node `i`. -/
 def differing (ctx : Context) (s : Search) (i : Nat) : List (Nat × Nat) :=
@@ -2304,6 +2329,10 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     let ctx ← read
     let a := ctx.arithmetic
     -- Every Boolean that matters has a value.
+    modify fun s =>
+      let bounds := s.bounds
+      let s := { s with bounds := {} }
+      { s with bounds := bounds.sync }
     checkCuts
     if (← get).conflict.isNone then checkCircles
     if let some conflict := (← get).conflict then
@@ -2323,16 +2352,16 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       -- The candidate has the values of the simplex if those are integers. To see that they make
       -- terms equal that have to differ, it is not needed.
       if ctx.linear && (fractional a s).isNone then
-        if let some t := separate ctx s then
-          guess t (.bool s.phase[t]!)
+        if let some found := separate ctx s then
+          guessOrder found
           return ← loop limit restarts nextRestart
       for suggest in if ctx.linear then [true] else [true, false] do
         let m := candidate ctx.problem a s suggest
         modify fun s => { s with work := s.work + ctx.problem.nodes.size }
         if ctx.problem.holds m then return .done (.candidate m)
     if ctx.rich then
-      if let some t := separate ctx s true then
-        guess t (.bool s.phase[t]!)
+      if let some found := separate ctx s true then
+        guessOrder found
         return ← loop limit restarts nextRestart
       let (split, bits) := positions ctx s
       if let some (t, d) := split then
@@ -2356,8 +2385,8 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
         -- What follows needs the state from before.
         return ← loop limit restarts nextRestart
       modify fun s => { s with fractions := s.fractions - 1 }
-      if let some t := separate ctx s then
-        guess t (.bool s.phase[t]!)
+      if let some found := separate ctx s then
+        guessOrder found
         return ← loop limit restarts nextRestart
       if let some (t, d) := mismatchedWord ctx s then
         modify fun s => { s with work := s.work + ctx.words.size }

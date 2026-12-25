@@ -1,4 +1,5 @@
 import Eremos.Cover.Check
+import Eremos.Cover.Differences
 import Eremos.Cover.Graph
 import Eremos.Cover.Simplex
 
@@ -353,6 +354,9 @@ deriving Inhabited
 /-- The bounds that hold in the current cell. -/
 structure Bounds where
   simplex : Simplex := {}
+  /-- What finds solutions instead of the simplex as long as all rows are differences. Then the bounds in
+  `simplex` are right, but the values only after `sync`. -/
+  differences : Differences := {}
   /-- The variable for each expression, as in `Arithmetic.rows`. -/
   rows : Std.HashMap (List (Nat × Int)) Nat := {}
   cuts : Array Cut := #[]
@@ -370,6 +374,51 @@ deriving Inhabited
 
 namespace Bounds
 
+/-- Give the simplex the values that solve the bounds on differences. -/
+def sync (s : Bounds) : Bounds :=
+  if s.differences.enabled then
+    { s with simplex := s.simplex.setValues s.differences.valueAt }
+  else s
+
+/-- Use the simplex from here on. -/
+def leaveDifferences (s : Bounds) : Bounds :=
+  { s with
+    differences := { enabled := false }
+    simplex := (s.simplex.setValues s.differences.valueAt).evaluateRows.recheck }
+
+/-- Take note of the variables of the simplex that are new. If one of them is a sum that is not a
+difference, use the simplex from here on. -/
+def addDifferences (s : Bounds) : Bounds := Id.run do
+  let mut s := s
+  for v in [s.differences.left.size:s.simplex.rowOf.size] do
+    if !s.differences.enabled then break
+    let ends : Option (Option (Nat × Nat)) := match s.simplex.rowOf[v]! with
+      | none => some none
+      | some r =>
+        let row := s.simplex.rows[r]!
+        if row.den != 1 then none
+        else if row.coeffs == #[1, -1] then some (some (row.vars[0]!, row.vars[1]!))
+        else if row.coeffs == #[-1, 1] then some (some (row.vars[1]!, row.vars[0]!))
+        else none
+    match ends with
+    | some ends => s := { s with differences := s.differences.add ends }
+    | none => s := s.leaveDifferences
+  return s
+
+/-- Replace a bound. If `tighter`, the solution may violate it. -/
+def putBound (s : Bounds) (v : Nat) (lower : Bool) (b : Option Limit) (tighter : Bool) : Bounds :=
+  let { simplex, differences, .. } := s
+  let s := { s with simplex := {}, differences := { enabled := false } }
+  if differences.enabled then
+    let simplex := simplex.putBound v lower b
+    let differences := differences.setBound simplex v lower b tighter
+    let isRight := differences.enabled
+    let s := { s with simplex, differences }
+    if isRight then s else s.leaveDifferences
+  else match b, tighter with
+    | some b, true => { s with simplex := simplex.setBound v lower b }
+    | _, _ => { s with simplex := simplex.putBound v lower b }
+
 /-- Add everything that new nodes say about linear arithmetic (`Arithmetic.extend`). Only one of
 the two has the simplex and the rows at a time, so that they are updated in place. -/
 def extend (s : Bounds) (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat)
@@ -380,8 +429,10 @@ def extend (s : Bounds) (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat)
   let (simplex, rows) := (a.simplex, a.rows)
   let grow (why : Array Cause) : Array Cause :=
     why ++ Array.replicate (simplex.rowOf.size - why.size) 0
-  ({ a with simplex := {}, rows := {} },
-    { s with simplex, rows, whyLo := grow s.whyLo, whyHi := grow s.whyHi }, new)
+  let a := { a with simplex := {}, rows := {} }
+  let s := { s with simplex, rows, whyLo := grow s.whyLo, whyHi := grow s.whyHi }.addDifferences
+  let linear := a.products.isEmpty && a.realProducts.isEmpty && a.powers.isEmpty && shared.isEmpty
+  (a, if linear || !s.differences.enabled then s else s.leaveDifferences, new)
 
 /-- Go back to when the search's trail had the length `time`. -/
 def backtrack (s : Bounds) (time : Nat) : Bounds := Id.run do
@@ -389,14 +440,9 @@ def backtrack (s : Bounds) (time : Nat) : Bounds := Id.run do
   while (s.replaced.back?.any (time < ·.time)) do
     let r := s.replaced.back!
     s := { s with replaced := s.replaced.pop }
-    if r.lower then
-      s := { s with
-        simplex := { s.simplex with lo := s.simplex.lo.set! r.var r.old }
-        whyLo := s.whyLo.set! r.var r.why }
-    else
-      s := { s with
-        simplex := { s.simplex with hi := s.simplex.hi.set! r.var r.old }
-        whyHi := s.whyHi.set! r.var r.why }
+    s := s.putBound r.var r.lower r.old false
+    s := if r.lower then { s with whyLo := s.whyLo.set! r.var r.why }
+      else { s with whyHi := s.whyHi.set! r.var r.why }
   return s
 
 def tighten (s : Bounds) (v : Nat) (lower : Bool) (b : Limit) (why time : Nat) : Bounds :=
@@ -411,7 +457,7 @@ def tighten (s : Bounds) (v : Nat) (lower : Bool) (b : Limit) (why time : Nat) :
       replaced := s.replaced.push { time, var := v, lower, old, why := oldWhy }, clash }
     let s := if lower then { s with whyLo := s.whyLo.set! v why }
       else { s with whyHi := s.whyHi.set! v why }
-    { s with simplex := s.simplex.setBound v lower b }
+    s.putBound v lower (some b) true
 
 /-- Look at one bound, or at the bounds that a domain gives, or at a cut. -/
 def visit (s : Bounds) (a : Arithmetic) (doms : Array Dom) (k : Cause) (time : Nat) : Bounds :=
@@ -507,14 +553,30 @@ def refuteReal (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom)
 /-- Whether the inequalities have a solution, with at most `fuel` pivots. -/
 def check (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (fuel : Nat) :
     Option Refutation × Bounds := Id.run do
-  let (outcome, simplex) := if s.clash.isSome then (.limit, s.simplex) else s.simplex.solve fuel
-  let s := { s with simplex }
+  let mut s := s
+  let mut cycle : List Nat := []
+  if s.differences.enabled && s.clash.isNone then
+    let { differences, .. } := s
+    s := { s with differences := { enabled := false } }
+    let (outcome, d, work) := differences.solve
+    s := { s with differences := d, simplex := { s.simplex with work := s.simplex.work + work } }
+    match outcome with
+    | .feasible => return (none, s)
+    | .cycle bounds => cycle := bounds
+    | .tooLarge => s := s.leaveDifferences
+  let (outcome, simplex) :=
+    if s.clash.isSome || !cycle.isEmpty then (.limit, s.simplex) else s.simplex.solve fuel
+  s := { s with simplex }
   let (lo, hi) := (simplex.lo, simplex.hi)
   -- Weights for bounds: the variable, whether it is its lower bound, and the bound.
   let number (l : Option Limit) : Int := (l.map (·.value.num)).getD 0
   let mut found : List (Nat × Nat × Bool × Int) := []
   if let some v := s.clash then
     found := [(1, v, true, number lo[v]!), (1, v, false, number hi[v]!)]
+  else if !cycle.isEmpty then
+    found := cycle.map fun k =>
+      let (v, low) := (k / 2, k % 2 == 1)
+      (1, v, low, number (if low then lo else hi)[v]!)
   else if let .infeasible r lower := outcome then
     let row := simplex.rows[r]!
     found := [(row.den.natAbs, row.basic, lower, number (if lower then lo else hi)[row.basic]!)]
@@ -574,8 +636,9 @@ def row (s : Bounds) (a : Arithmetic) (x : Linear) : Nat × Int × Bounds :=
     | some v => (v, scale, s)
     | none =>
       let (v, simplex) := s.simplex.addRow terms
-      (v, scale, { s with
-        simplex, rows := s.rows.insert terms v, whyLo := s.whyLo.push 0, whyHi := s.whyHi.push 0 })
+      let s := { s with
+        simplex, rows := s.rows.insert terms v, whyLo := s.whyLo.push 0, whyHi := s.whyHi.push 0 }
+      (v, scale, s.addDifferences)
 
 /-- The value of an expression in the solution that the simplex has. -/
 def valueOf (s : Bounds) (a : Arithmetic) (x : Linear) : Rat :=

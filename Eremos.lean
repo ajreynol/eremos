@@ -4,6 +4,7 @@ import Eremos.Cover.Axioms
 import Eremos.Cover.Check
 import Eremos.Cover.Classes
 import Eremos.Cover.Core
+import Eremos.Cover.Differences
 import Eremos.Cover.Graph
 import Eremos.Cover.Heap
 import Eremos.Cover.Match

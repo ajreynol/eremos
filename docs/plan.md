@@ -186,7 +186,11 @@ false on each. The [covering engine](../Eremos/Cover) does this:
 - **Sums of inequalities relate terms.** A domain is about one term, so domains alone
   cannot refute `x < y ∧ y < x`. A cell also implies
   [linear inequalities](../Eremos/Linear.lean), and a weighted sum of them can be a
-  contradiction. A simplex finds the weights.
+  contradiction. A simplex finds the weights. If all these sums are differences of two variables,
+  [potentials](../Eremos/Cover/Differences.lean) find them faster: a contradiction is then a cycle.
+- **Booleans have a [core](../Eremos/Cover/Core.lean) of their own.** Their domains are bytes, their
+  operators and covers are numbers, and it goes on until nothing follows for Booleans. Only then do the
+  rules look at other terms. What the checker sees is the same.
 - **Products of terms give inequalities that depend on the cell.** If a cell has `x ≥ k`
   and `y ≥ m`, then `(x - k) * (y - m) ≥ 0`, which is linear in `x`, `y` and `x * y`. The
   search adds those that the solution of the simplex violates. If there are none, it
@@ -998,6 +1002,33 @@ estimated files, Eremos leads most in `redos_attack_detection` (2,800) and `stri
   `negated-predicates`, Eremos solves two and cvc5 none. Most of these replace all occurrences many
   times in a row. The last family asks whether different words made from the same repeated pieces can be
   equal.
+
+### Milestone 6: less time for each conflict
+
+On problems with many conflicts, cvc5 makes about as many decisions as Eremos, but each took Eremos many
+times as long. What helped:
+
+- **A core for Booleans.** Truth values, gates and covers are numbers, and most covers are left alone
+  because a member that holds is stored with the watch. Reading off a gate what explains it replaces
+  trying to leave out facts.
+- **Numbers instead of lists and sets.** The facts of a conflict are in a heap of numbers, applications of
+  up to two arguments have one number as their key, and reasons on the trail are codes.
+- **No large literals and no shifts to the left in programs that run often.** Lean reads a literal from
+  `2 ^ 32` on from its digits each time that it is used, and shifts to the left always use large numbers.
+  A name for the constant and a product avoid both.
+- **Potentials for differences.** The simplex took 70 % to 85 % of the time in difference logic. A bound
+  that gets tighter now changes the potentials that depend on it, and nothing else.
+
+A QF_UF problem with about 14,000 conflicts took 22.5 seconds, and now takes 5.2 (cvc5: 0.7).
+
+What did not help:
+
+- **Removing learned covers** that have facts from many levels and were not used for a while. On 38 hard
+  problems with 15 seconds, the same number was solved, but it took 24 % more time. With 55 seconds, no
+  more were solved either.
+- **Restarts that are 2.5 times as frequent** solved some other problems, but not more.
+- **Potentials in problems with functions.** Terms have other values than in the simplex, so the search
+  splits on other equations. That was no better on balance, so these problems use the simplex.
 
 ## Measuring success
 

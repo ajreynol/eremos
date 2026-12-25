@@ -296,6 +296,32 @@ def setBound (s : Simplex) (v : Nat) (lower : Bool) (b : Limit) : Simplex :=
   else if Span.isEmpty ⟨s.lo[v]!, s.hi[v]!⟩ then s
   else s.moveTo v b lower
 
+/-- Set a bound of a variable without looking at its value. -/
+@[inline] def putBound (s : Simplex) (v : Nat) (lower : Bool) (b : Option Limit) : Simplex :=
+  if lower then { s with lo := s.lo.set! v b } else { s with hi := s.hi.set! v b }
+
+/-- Give all variables other values. The rows have to hold for these, or `evaluateRows` comes next. -/
+def setValues (s : Simplex) (value : Nat → Rat) : Simplex :=
+  { s with value := (Array.range s.value.size).map value, shift := s.shift.map fun _ => 0 }
+
+/-- Work out the values of the basic variables from those of the others. -/
+def evaluateRows (s : Simplex) : Simplex := Id.run do
+  let mut values := s.value
+  for row in s.rows do
+    let mut sum : Rat := 0
+    for k in [0:row.vars.size] do
+      sum := Rational.add sum (Rational.mul row.coeffs[k]! values[row.vars[k]!]!)
+    values := values.set! row.basic (sum / row.den)
+  return { s with value := values }
+
+/-- Look at all bounds again, after they or the values were changed. -/
+def recheck (s : Simplex) : Simplex := Id.run do
+  let mut s := s
+  for v in [0:s.value.size] do
+    for (b, lower) in [(s.lo[v]!, true), (s.hi[v]!, false)] do
+      if let some b := b then s := s.setBound v lower b
+  return s
+
 /-- Choose `epsilon` such that all bounds hold with it. It is less than it could be, so that few
 variables are at a bound that they need not be at. -/
 def settle (s : Simplex) : Simplex := Id.run do
