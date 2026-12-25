@@ -1015,7 +1015,8 @@ times as long. What helped:
   up to two arguments have one number as their key, and reasons on the trail are codes.
 - **No large literals and no shifts to the left in programs that run often.** Lean reads a literal from
   `2 ^ 32` on from its digits each time that it is used, and shifts to the left always use large numbers.
-  A name for the constant and a product avoid both.
+  A name for the constant and a product avoid both. Powers of two are large numbers too, so they come from a
+  table, which a theorem allows the compiler to use.
 - **Potentials for differences.** The simplex took 70 % to 85 % of the time in difference logic. A bound
   that gets tighter now changes the potentials that depend on it, and nothing else.
 

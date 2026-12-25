@@ -1575,9 +1575,9 @@ def wrongMultiple (ctx : Context) (s : Search) : Option ((Nat × Dom) ⊕ Reques
   return some (.inr (.sum sum))
 
 /-- A comparison to split on, because the candidate makes two integers equal that have to
-be different. Two bit-vectors are told apart by a bit instead. -/
-def violated (ctx : Context) (s : Search) : Option Nat :=
-  let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
+be different. Two bit-vectors are told apart by a bit instead. The values are those of the candidate that
+the simplex suggests. -/
+def violated (ctx : Context) (s : Search) (values : Array (Option Val)) : Option Nat :=
   let undecided (t : Nat) : Bool := (s.doms.getD t .any).point?.isNone
   ctx.comparisons.findSome? fun (i, j, k) =>
     match ctx.problem.nodes[i]!.args with
@@ -1982,8 +1982,7 @@ def splitFor (ctx : Context) (s : Search) (number : Nat → Int) (i : Nat) : Opt
   split
 
 /-- A split for the first term that the candidate gives a value outside of its domain. -/
-def mismatch (ctx : Context) (s : Search) : Option (Nat × Dom) := do
-  let values := ctx.problem.values (candidate ctx.problem ctx.arithmetic s true)
+def mismatch (ctx : Context) (s : Search) (values : Array (Option Val)) : Option (Nat × Dom) := do
   let number (i : Nat) : Int := numberOf values[i]!
   let i ← (List.range ctx.problem.nodes.size).find? fun i =>
     values[i]!.isSome && !(s.doms.getD i .any).has (number i)
@@ -2348,6 +2347,8 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     if let some (t, d) := undecidedDivisor ctx s then
       guess t d
       return ← loop limit restarts nextRestart
+    -- The values of the nodes in the candidate that the simplex suggests, if the problem does not grow.
+    let mut values := #[]
     unless ctx.grows do
       -- The candidate has the values of the simplex if those are integers. To see that they make
       -- terms equal that have to differ, it is not needed.
@@ -2358,7 +2359,9 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       for suggest in if ctx.linear then [true] else [true, false] do
         let m := candidate ctx.problem a s suggest
         modify fun s => { s with work := s.work + ctx.problem.nodes.size }
-        if ctx.problem.holds m then return .done (.candidate m)
+        let found := ctx.problem.values m
+        if ctx.problem.asserts.all (found.getD · none == some (.bool true)) then return .done (.candidate m)
+        if suggest then values := found
     if ctx.rich then
       if let some found := separate ctx s true then
         guessOrder found
@@ -2499,7 +2502,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
             return ← loop limit restarts nextRestart
           -- What follows needs the state from before.
           return ← loop limit restarts nextRestart
-      if let some t := violated ctx s then
+      if let some t := violated ctx s values then
         guess t (.bool s.phase[t]!)
         return ← loop limit restarts nextRestart
     modify fun s => { s with forProduct := !s.forProduct }
@@ -2519,7 +2522,8 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       | _ => if best.isNone then best := some (t, none)
     match best with
     | none =>
-      match mismatch ctx s with
+      if values.isEmpty then values := ctx.problem.values (candidate ctx.problem a s true)
+      match mismatch ctx s values with
       | none =>
         if ← follow then loop limit restarts nextRestart
         else return .done (.unknown "a cell that cannot be split")

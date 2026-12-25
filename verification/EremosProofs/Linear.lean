@@ -113,19 +113,22 @@ theorem evalTerms_filter (as : List (Nat × Int)) :
 /-- Reducing the coefficients changes nothing modulo `2 ^ w`. -/
 theorem eval_wrap (w : Nat) (x : Linear) :
     (x.wrap w).eval f ≡ x.eval f [ZMOD (2 ^ w : Nat)] := by
-  have small (h a : Int) : (a + h) % ((2 ^ w : Nat) : Int) - h ≡ a [ZMOD (2 ^ w : Nat)] := by
-    have := (Int.mod_modEq (a + h) (2 ^ w : Nat)).sub_right h
-    rwa [Int.add_sub_cancel] at this
+  have small (l h a : Int) :
+      (if l ≤ a ∧ a < h then a else (a + h) % ((2 ^ w : Nat) : Int) - h) ≡ a [ZMOD (2 ^ w : Nat)] := by
+    split
+    · exact .rfl
+    · have := (Int.mod_modEq (a + h) (2 ^ w : Nat)).sub_right h
+      rwa [Int.add_sub_cancel] at this
   unfold wrap eval
   dsimp only
   rw [evalTerms_filter]
-  refine (small _ _).add ?_
+  refine (small _ _ _).add ?_
   generalize x.terms = as
   induction as with
   | nil => exact .rfl
   | cons a as ih =>
     simp only [List.map_cons, evalTerms]
-    exact ((small _ _).mul_right _).add ih
+    exact ((small _ _ _).mul_right _).add ih
 
 theorem eval_of_isEmpty {x : Linear} (h : x.terms.isEmpty = true) : x.eval f = x.const := by
   simp [eval, List.isEmpty_iff.1 h, evalTerms]

@@ -1,3 +1,4 @@
+import Eremos.Bits
 import Eremos.Equality
 import Eremos.Problem
 import Eremos.Rational
@@ -43,8 +44,9 @@ def sub (x y : Linear) : Linear := x.add (y.scale (-1))
 
 /-- The same expression modulo `2 ^ w`, with coefficients from `-2 ^ (w - 1)` on. -/
 def wrap (w : Nat) (x : Linear) : Linear :=
-  let half : Int := (2 ^ (w - 1) : Nat)
-  let small (a : Int) : Int := (a + half) % (2 ^ w : Nat) - half
+  let half : Int := pow2 (w - 1)
+  let least := -half
+  let small (a : Int) : Int := if least ≤ a ∧ a < half then a else (a + half) % (pow2 w : Nat) - half
   ⟨small x.const, (x.terms.map fun (i, a) => (i, small a)).filter (·.2 ≠ 0)⟩
 
 /-- The greatest common divisor of the coefficients. -/

@@ -16,7 +16,8 @@ It checks every declaration of the modules named `Eremos` or `EremosProofs`:
   executable run code that the theorems are not about. There are two exceptions.
   The definitions of `partial` functions are opaque, so no theorem can depend on
   what they compute. And Lean itself gives every inductive type `T` a function
-  `T.ctorIdx`, which is compiled to read the constructor's tag.
+  `T.ctorIdx`, which is compiled to read the constructor's tag. `@[csimp]` is allowed,
+  because it needs a theorem that says that both functions are equal.
 -/
 
 open Lean

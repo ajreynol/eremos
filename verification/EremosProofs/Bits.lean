@@ -169,7 +169,7 @@ theorem has_between {lo hi : Nat} (hn : n < 2 ^ w) (hlo : lo ≤ n) (hhi : n ≤
   | succ fuel ih =>
     intro a ha
     unfold between
-    dsimp only
+    dsimp only [pow2]
     split
     · exact ha
     · generalize (diff (mask w) (a.ones ||| a.zeros)).log2 = k

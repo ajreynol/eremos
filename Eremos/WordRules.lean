@@ -25,19 +25,19 @@ def invert (w : Nat) (d : Dom) : Dom :=
 
 /-- `-x` modulo `2 ^ w` for `x` in the domain. -/
 def negate (w : Nat) (d : Dom) : Dom :=
-  .num (d.itv.neg.wrap (2 ^ w : Nat)) ((d.bits.flip w).add w (.exact w 0) true)
+  .num (d.itv.neg.wrap (pow2 w : Nat)) ((d.bits.flip w).add w (.exact w 0) true)
 
 /-- `x - y` modulo `2 ^ w`. -/
 def minus (w : Nat) (x y : Dom) : Dom :=
-  .num ((x.itv.sub y.itv).wrap (2 ^ w : Nat)) (x.bits.add w (y.bits.flip w) true)
+  .num ((x.itv.sub y.itv).wrap (pow2 w : Nat)) (x.bits.add w (y.bits.flip w) true)
 
 /-- `x / 2 ^ k`. -/
 def shiftDown (k : Nat) (d : Dom) : Dom :=
-  .num (d.itv.div (2 ^ k : Nat)) (d.bits.shiftDown k)
+  .num (d.itv.div (pow2 k : Nat)) (d.bits.shiftDown k)
 
 /-- The numbers `x` for which `x / 2 ^ k` is in the domain. -/
 def unshiftDown (k : Nat) (d : Dom) : Dom :=
-  .num ((d.itv.scale (2 ^ k : Nat)).add ⟨some 0, some (2 ^ k - 1 : Nat)⟩) (d.bits.shiftUp k)
+  .num ((d.itv.scale (pow2 k : Nat)).add ⟨some 0, some (2 ^ k - 1 : Nat)⟩) (d.bits.shiftUp k)
 
 /-- Forget the bits above `w`, because `reduce` takes the highest bit that is known to be
 zero for the width. -/
@@ -45,7 +45,7 @@ def narrow (w : Nat) (d : Dom) : Dom := .num d.itv (d.bits.low (w + 1))
 
 /-- `x % 2 ^ k`. -/
 def lowBits (k : Nat) (d : Dom) : Dom :=
-  .num (d.itv.wrap (2 ^ k : Nat)) (d.bits.low k)
+  .num (d.itv.wrap (pow2 k : Nat)) (d.bits.low k)
 
 end Dom
 
@@ -58,7 +58,7 @@ def inverse (w x : Nat) : Nat :=
 /-- The exponent, if the number is a power of two. -/
 def exponent? (n : Int) : Option Nat :=
   let k := n.toNat.log2
-  if n = (2 ^ k : Nat) then some k else none
+  if n = (pow2 k : Nat) then some k else none
 
 /-- The quotient of all members, if there is only one, of intervals of natural numbers. -/
 def quotient? : Itv → Itv → Option Int
@@ -69,7 +69,7 @@ def quotient? : Itv → Itv → Option Int
 /-- What it implies that node `i` is `a * 2 ^ k` modulo `2 ^ w`. -/
 def impliedShift (get : Nat → Dom) (w i a k : Nat) : List (Nat × Dom) :=
   let (r, x) := (get i, get a)
-  [(i, .num ((x.itv.scale (2 ^ k : Nat)).wrap (2 ^ w : Nat))
+  [(i, .num ((x.itv.scale (pow2 k : Nat)).wrap (pow2 w : Nat))
       (((x.bits.shiftUp k).meet (.exact k 0)).low w)),
     (a, .num .top ((r.bits.low w).shiftDown k))]
 
@@ -104,7 +104,7 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
       (b, .num .top (r.bits.xor x.bits))]
   | .wordBinary .add w, [a, b] =>
     let (r, x, y) := (get i, get a, get b)
-    [(i, .num ((x.itv.add y.itv).wrap (2 ^ w : Nat)) (x.bits.add w y.bits false)),
+    [(i, .num ((x.itv.add y.itv).wrap (pow2 w : Nat)) (x.bits.add w y.bits false)),
       (a, r.minus w y), (b, r.minus w x)]
   | .wordBinary .mul w, [a, b] =>
     let (r, x, y) := (get i, get a, get b)
@@ -120,10 +120,10 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
     let byPower (d : Dom) (c : Nat) := match d.itv.point?.bind exponent? with
       | some k => impliedShift get w i c k
       | none => []
-    [(i, .num (product.wrap (2 ^ w : Nat)) (x.bits.mul w y.bits))] ++
+    [(i, .num (product.wrap (pow2 w : Nat)) (x.bits.mul w y.bits))] ++
       byConstant x b ++ byConstant y a ++ byPower x b ++ byPower y a ++
       -- The product is that of integers if it is small enough.
-      given (product.hi.any (· < ((2 ^ w : Nat) : Int)))
+      given (product.hi.any (· < ((pow2 w : Nat) : Int)))
         ((match x.itv.point? with
           | some k => given (k != 0) [(b, .num (r.itv.unscale k))]
           | none => []) ++
@@ -180,7 +180,7 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
       | none => []
   | .concat w, [a, b] =>
     let (r, x, y) := (get i, get a, get b)
-    [(i, .num ((x.itv.scale (2 ^ w : Nat)).add y.itv) ((x.bits.shiftUp w).meet (y.bits.low w))),
+    [(i, .num ((x.itv.scale (pow2 w : Nat)).add y.itv) ((x.bits.shiftUp w).meet (y.bits.low w))),
       (a, r.shiftDown w), (b, r.lowBits w)]
   | .extract h l, [a] =>
     let (r, x) := (get i, get a)
@@ -201,7 +201,7 @@ def impliedWord (get : Nat → Dom) (i : Nat) : Op → List Nat → List (Nat ×
           (a, .num (r.itv.sub (.point shift)) ⟨2 ^ (w - 1), 0⟩)] ++
       given (x.bits.zeros.testBit (w - 1) || r.bits.zeros &&& high != 0)
         [(i, .num x.itv ⟨0, high⟩), (a, .num r.itv ⟨0, 2 ^ (w - 1)⟩)]
-  | .intToWord w, [a] => [(i, .num ((get a).itv.wrap (2 ^ w : Nat)))]
+  | .intToWord w, [a] => [(i, .num ((get a).itv.wrap (pow2 w : Nat)))]
   | _, _ => []
 
 end Eremos
