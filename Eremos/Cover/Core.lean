@@ -18,6 +18,22 @@ Nothing here is proven.
 
 namespace Eremos.Cover
 
+/-- Why a domain was changed, if that was not the rule for a node or a cover. -/
+inductive Why where
+  | guess
+  /-- It followed from equal terms. The links between these are only worked out for a conflict. They are
+  the same later, because the path between two terms does not change while there is one. -/
+  | goal (g : Goal)
+  | reason (r : Reason)
+deriving Inhabited
+
+/-- The code of a reason, or `0` if it has none. These are most of the reasons, and as numbers they take
+no memory of their own. -/
+def codeOfReason : Reason → Nat
+  | .node i => 2 * i + 1
+  | .cover j => 2 * j + 2
+  | _ => 0
+
 /-- One change of a term's domain. -/
 structure Entry where
   term : Nat
@@ -25,16 +41,21 @@ structure Entry where
   old : Dom
   /-- The previous entry for the term plus one, or `0`. -/
   previous : Nat
-  /-- Why it was changed, or `none` if it was a guess, or if there is a `goal`. -/
-  reason : Option Reason
-  /-- What followed from equal terms. The links between these are only worked out for a conflict.
-  They are the same later, because the path between two terms does not change while there is one. -/
-  goal : Option Goal := none
+  /-- The code of the reason, or `0`. Then `why` says it. -/
+  code : Nat
+  why : Why := .guess
   level : Nat
   /-- What it follows from holds at this level already. That can be lower than `level` if it was not
   looked at there. It is at least that of the previous entry. -/
   basis : Nat
 deriving Inhabited
+
+/-- The reason for a change, if the links that show it do not have to be worked out. -/
+def Entry.reason (e : Entry) : Option Reason :=
+  if e.code == 0 then match e.why with
+    | .reason r => some r
+    | _ => none
+  else if e.code % 2 == 1 then some (.node (e.code / 2)) else some (.cover (e.code / 2 - 1))
 
 /-! ## Truth values -/
 
@@ -102,7 +123,7 @@ namespace Gate
 
 /-- No literals, or up to two of them, as one number. -/
 @[inline] def one (t : Nat) (b : Bool) : Nat := 2 * t + (if b then 2 else 1)
-@[inline] def two (l m : Nat) : Nat := l + (m <<< 24)
+@[inline] def two (l m : Nat) : Nat := l + 16777216 * m
 @[inline] def low (r : Nat) : Nat := r &&& 0xffffff
 @[inline] def high (r : Nat) : Nat := r >>> 24
 
@@ -264,12 +285,11 @@ def basisOfGate (c : Core) (i g t : Nat) : Nat :=
     if k == 5 then max n (at_ (Gate.third g)) else n
 
 /-- Give a Boolean a value that it does not have yet. -/
-def set (c : Core) (t : Nat) (b : Bool) (reason : Option Reason) (goal : Option Goal)
-    (basis : Nat) : Core :=
+def set (c : Core) (t : Nat) (b : Bool) (code : Nat) (why : Why) (basis : Nat) : Core :=
   let level := c.levels.size
   let d := if b then trueDom else falseDom
   let size := c.trail.size
-  let entry := { term := t, old := c.doms[t]!, previous := c.last[t]!, reason, goal, level, basis }
+  let entry := { term := t, old := c.doms[t]!, previous := c.last[t]!, code, why, level, basis }
   let c := if level == 0 then { c with root := c.root.set! t d } else c
   { c with
     trail := c.trail.push entry
@@ -278,8 +298,8 @@ def set (c : Core) (t : Nat) (b : Bool) (reason : Option Reason) (goal : Option 
     truth := c.truth.set! t (if b then 1 else 0) }
 
 /-- Take note of a deduction at level `0`, where the checker has to follow. -/
-@[inline] def record (c : Core) (r : Reason) : Core :=
-  if c.levels.isEmpty then { c with steps := c.steps.push (.shrink r) } else c
+@[inline] def record (c : Core) (r : Unit → Reason) : Core :=
+  if c.levels.isEmpty then { c with steps := c.steps.push (.shrink (r ())) } else c
 
 /-- Take note of a node whose rule has to be applied. -/
 @[inline] def wait (c : Core) (i : Nat) : Core :=
@@ -294,7 +314,7 @@ def set (c : Core) (t : Nat) (b : Bool) (reason : Option Reason) (goal : Option 
   let x := c.truth.get! t
   if x == 2 then
     let basis := if c.late then c.basisOfGate i g t else c.levels.size
-    (c.record (.node i)).set t (l % 2 == 1) (some (.node i)) none basis
+    (c.record fun _ => .node i).set t (l % 2 == 1) (2 * i + 1) .guess basis
   else if x == (if l % 2 == 1 then 1 else 0) then c
   else { c with clash := .gate i l }
 
@@ -337,8 +357,8 @@ partial def findOpen (c : Core) (k stop : Nat) : Nat :=
   if c.isExcluded first then { c with clash := .cover o }
   else if first < general then
     let basis := if c.late then c.basisOfCover o else c.levels.size
-    let r := .cover c.lits[o - 2]!
-    (c.record r).set (first / 2) (first % 2 == 1) (some r) none basis
+    let j := c.lits[o - 2]!
+    (c.record fun _ => .cover j).set (first / 2) (first % 2 == 1) (2 * j + 2) .guess basis
   else { c with implied := c.implied.push o }
 
 /-- Look at the cover at `o`, whose member `l` is ruled out. Returns the code of a member for the list of
@@ -456,7 +476,7 @@ each plus one. -/
 def explainGate (c : Core) (i g t : Nat) (v : UInt8) (e : Nat) : Nat :=
   -- Whether a term had a value before.
   let early (u : Nat) : Bool := c.last[u]! ≤ e
-  let both (a b : Nat) : Nat := (a + 1) + ((b + 1) <<< 24)
+  let both (a b : Nat) : Nat := Gate.two (a + 1) (b + 1)
   let a := Gate.first g
   let b := Gate.second g
   let k := Gate.kind g
@@ -478,6 +498,19 @@ def explainGate (c : Core) (i g t : Nat) (v : UInt8) (e : Nat) : Nat :=
       if x != 2 && early s then both s (if x == 1 then a else b) else both a b
     else if t == s then both i (if v == 1 then b else a)
     else both i s
+
+/-- Undo what is on the trail from the length `start` on. `phase` keeps the values of Booleans, and `split`
+is applied to those. -/
+@[specialize] partial def unwind {α : Type} (split : Nat → α → α) (start : Nat) (c : Core) (phase : Array Bool)
+    (a : α) : Core × Array Bool × α :=
+  if c.trail.size ≤ start then ({ c with head := start, late := true }, phase, a)
+  else
+    let { term := t, old, previous, .. } := c.trail.back!
+    let x := c.truth.get! t
+    let c := { c with
+      trail := c.trail.pop, doms := c.doms.set! t old, last := c.last.set! t previous }
+    if x == isOther then unwind split start c phase a
+    else unwind split start { c with truth := c.truth.set! t isOpen } (phase.set! t (x == isTrue)) (split t a)
 
 /-- `explainGate` as facts. -/
 def gateFacts (c : Core) (i g t : Nat) (v : UInt8) (e : Nat) : List (Nat × Dom) :=

@@ -1,3 +1,4 @@
+import Eremos.Cover.Core
 import Eremos.Cover.Graph
 import Eremos.Equality
 
@@ -16,6 +17,31 @@ declared sorts and datatypes, and what these are compared with.
 
 namespace Eremos.Cover
 
+/-- Terms and functions below this are part of a number that stands for an application. -/
+def maxPacked : Nat := 2 ^ 20 - 1
+
+/-- The arguments of a node, if there are one or two: the first plus one in the lowest 20 bits, the
+second plus one or `0` in the next ones, then whether their order does not matter, and whether it is an
+equation. For other nodes it is `0`. -/
+def shapeOf (n : Node) : Nat :=
+  let unordered := if n.op matches .mul | .eq then 2 ^ 40 else 0
+  let equation := if n.op matches .eq then 2 ^ 41 else 0
+  match n.args with
+  | [a] => if a < maxPacked then a + 1 else 0
+  | [a, b] =>
+    if a < maxPacked && b < maxPacked then a + 1 + 2 ^ 20 * (b + 1) + unordered + equation else 0
+  | _ => 0
+
+namespace Shape
+
+@[inline] def first (n : Nat) : Nat := (n &&& 0xfffff) - 1
+@[inline] def hasSecond (n : Nat) : Bool := (n >>> 20) &&& 0xfffff != 0
+@[inline] def second (n : Nat) : Nat := ((n >>> 20) &&& 0xfffff) - 1
+@[inline] def isUnordered (n : Nat) : Bool := (n >>> 40) &&& 1 == 1
+@[inline] def isEquation (n : Nat) : Bool := n >>> 41 == 1
+
+end Shape
+
 /-- What does not change during a search. -/
 structure Equations where
   /-- Whether there is anything to do. -/
@@ -32,6 +58,8 @@ structure Equations where
   numbers : Array Nat := #[]
   /-- How many of `Graph.joined` have been looked at. -/
   joined : Nat := 0
+  /-- For each node, see `shapeOf`. -/
+  shapes : Array Nat := #[]
 deriving Inhabited
 
 /-- The equations for a graph that has grown. Also returns the ground members that are new. -/
@@ -43,21 +71,48 @@ def Equations.extend (q : Equations) (g : Graph) : Equations × Array Nat :=
       enabled := true, member := g.member
       users := g.uses.functions, equations := g.uses.equations, branches := g.uses.branches
       numbers := q.numbers ++ new.filter (g.sorts[·]! matches some .int | some .real | some (.word _))
-      joined := g.joined.size }, new)
+      joined := g.joined.size
+      shapes := (Array.range' q.shapes.size (g.nodes.size - q.shapes.size)).foldl
+        (fun shapes i => shapes.push (shapeOf g.nodes[i]!)) q.shapes }, new)
+
+/-- The sides of an equation. -/
+@[inline] def Equations.sides (q : Equations) (g : Graph) (i : Nat) : Option (Nat × Nat) :=
+  let shape := q.shapes[i]!
+  if shape == 0 then match g.nodes[i]! with
+    | ⟨.eq, [a, b]⟩ => some (a, b)
+    | _ => none
+  else if Shape.isEquation shape then some (Shape.first shape, Shape.second shape) else none
+
+/-- An application of a function to one or two classes, as a number. -/
+structure Key where
+  code : Nat
+deriving BEq, Inhabited
+
+instance : Hashable Key :=
+  ⟨fun k => let h := k.code.toUInt64 * 0x9E3779B97F4A7C15; h ^^^ (h >>> 32)⟩
+
+/-- The key for a function with the first application `head`, and the roots `a` and `b` plus one, where
+`b` is `0` if there is one argument. It is `none` if one of them is too large. -/
+@[inline] def Key.of? (head a b : Nat) : Option Key :=
+  if head ≤ maxPacked && a ≤ maxPacked && b ≤ maxPacked then
+    -- Unlike shifting, multiplying small numbers is fast.
+    some ⟨head + 1048576 * (a + 1048576 * b)⟩
+  else none
 
 /-- Whether a node is an equation between members. As a function of its sides, it has the same
 value for equal ones: if `a = b` and `b ≠ c`, then `a ≠ c`. -/
-def Equations.compares (q : Equations) (g : Graph) (i : Nat) : Bool :=
-  match g.nodes[i]! with
-  | ⟨.eq, [a, _]⟩ => q.member[a]!
-  | _ => false
+@[inline] def Equations.compares (q : Equations) (g : Graph) (i : Nat) : Bool :=
+  match q.sides g i with
+  | some (a, _) => q.member[a]!
+  | none => false
 
 /-- How to undo a change. -/
 inductive Undo where
   /-- The class of `small` was merged into another one, by an edge between `a` and `b`.
   Later merges can have reversed it. -/
   | merge (small a b : Nat)
-  | application (key : Nat × List Nat)
+  | application (key : Key)
+  | wide (key : Nat × List Nat)
   | value (key : Srt × Dom.Single)
   | known (root : Nat)
   | built (root : Nat)
@@ -69,11 +124,15 @@ structure Classes where
   root : Array Nat := #[]
   /-- The terms of a class, by its root. -/
   terms : Array (Array Nat) := #[]
-  /-- The edge from each term of the forest. -/
-  edge : Array (Option (Nat × Link)) := #[]
-  /-- An application of each function to each list of classes. The key has the first
+  /-- The next term on the way to the root of the tree of the forest, or the term itself. -/
+  parent : Array Nat := #[]
+  /-- Why these are equal. -/
+  link : Array Link := #[]
+  /-- An application of each function to each one or two classes. -/
+  applications : Std.HashMap Key Nat := {}
+  /-- The same for other lists of classes, and for terms with a large number. The key has the first
   application of the function. -/
-  applications : Std.HashMap (Nat × List Nat) Nat := {}
+  wide : Std.HashMap (Nat × List Nat) Nat := {}
   /-- An argument of a function with each value. -/
   values : Std.HashMap (Srt × Dom.Single) Nat := {}
   /-- A term with a single value or constructor in each class, by its root. -/
@@ -83,8 +142,10 @@ structure Classes where
   /-- The arguments of nodes `distinct` in each class, by its root: the nodes, and their
   indices. -/
   distinct : Array (List (Nat × Nat)) := #[]
-  /-- What to undo, with the length of the search's trail when it was done. -/
-  trail : Array (Nat × Undo) := #[]
+  /-- What to undo. -/
+  trail : Array Undo := #[]
+  /-- The length of the search's trail when each of these was done. -/
+  places : Array Nat := #[]
   /-- The part of the search's trail that has been looked at. -/
   seen : Nat := 0
   /-- Other terms to look at, although nothing about them has changed: they are new. -/
@@ -96,6 +157,25 @@ deriving Inhabited
 
 namespace Classes
 
+/-- The edge from a term of the forest. -/
+def edge (c : Classes) (t : Nat) : Option (Nat × Link) :=
+  let u := c.parent[t]!
+  if u == t then none else some (u, c.link[t]!)
+
+/-- An application of a function to classes that are given by their roots. -/
+def application? (c : Classes) (head : Nat) (roots : List Nat) : Option Nat :=
+  let key := match roots with
+    | [a] => Key.of? head (a + 1) 0
+    | [a, b] => Key.of? head (a + 1) (b + 1)
+    | _ => none
+  match key with
+  | some key => c.applications[key]?
+  | none => c.wide[(head, roots)]?
+
+/-- Take note of how to undo a change. -/
+@[inline] def log (c : Classes) («at» : Nat) (u : Undo) : Classes :=
+  { c with trail := c.trail.push u, places := c.places.push «at» }
+
 /-- Give each new node of a graph a class of its own. -/
 def extend (c : Classes) (g : Graph) : Classes :=
   let start := c.root.size
@@ -104,7 +184,8 @@ def extend (c : Classes) (g : Graph) : Classes :=
   { c with
     root := c.root ++ Array.range' start new
     terms := ground.foldl (fun terms i => terms.set! i #[i]) (c.terms ++ Array.replicate new #[])
-    edge := c.edge ++ Array.replicate new none
+    parent := c.parent ++ Array.range' start new
+    link := c.link ++ Array.replicate new default
     known := c.known ++ Array.replicate new none
     distinct := c.distinct ++ Array.replicate new []
     built := ground.foldl (init := c.built ++ Array.replicate new none) fun built i =>
@@ -125,94 +206,113 @@ def toMeetMember (g : Graph) (i : Nat) : List Nat :=
   i :: conditions ++ g.uses.equations[i]!.toList
 
 /-- Make a term the root of its tree in the forest. -/
-def reroot (c : Classes) (a : Nat) : Classes := Id.run do
-  let mut c := c
-  let mut t := a
-  let mut above : Option (Nat × Link) := none
-  for _ in [0:c.edge.size + 1] do
-    let next := c.edge[t]!
-    c := { c with edge := c.edge.set! t above }
-    match next with
-    | none => break
-    | some (u, l) =>
-      above := some (t, l)
-      t := u
-  return c
+partial def reroot (c : Classes) (a : Nat) : Classes := go a a default c
+where
+  /-- Turn the edge from `t` to its parent, and give it one to `above`. -/
+  go (t above : Nat) (link : Link) (c : Classes) : Classes :=
+    let next := c.parent[t]!
+    let old := c.link[t]!
+    let c := { c with parent := c.parent.set! t above, link := c.link.set! t link }
+    if next == t then c else go next t old c
 
 /-- Undo everything that was done after the search's trail had this length. -/
-def backtrack (c : Classes) (size : Nat) : Classes := Id.run do
-  let mut c := c
-  while c.trail.back?.any (·.1 > size) do
-    let (_, undo) := c.trail.back!
-    c := { c with trail := c.trail.pop }
+partial def backtrack (c : Classes) (size : Nat) : Classes :=
+  if c.places.back?.all (· ≤ size) then { c with seen := min c.seen size, found := #[] }
+  else
+    let undo := c.trail.back!
+    let c := { c with trail := c.trail.pop, places := c.places.pop }
     match undo with
     | .merge small a b =>
       let big := c.root[small]!
       let moved := c.terms[small]!
       let few := c.distinct[small]!.length
-      c := { c with
+      let child := if c.parent[a]! == b then a else b
+      let c := { c with
         root := moved.foldl (fun r t => r.set! t small) c.root
-        terms := c.terms.modify big fun ts => ts.take (ts.size - moved.size)
-        distinct := c.distinct.modify big (·.drop few)
-        edge := c.edge.set! (if c.edge[a]!.any (·.1 == b) then a else b) none }
-    | .application key => c := { c with applications := c.applications.erase key }
-    | .value key => c := { c with values := c.values.erase key }
-    | .known r => c := { c with known := c.known.set! r none }
-    | .built r => c := { c with built := c.built.set! r none }
-    | .distinct r => c := { c with distinct := c.distinct.modify r (·.tail) }
-  return { c with seen := min c.seen size, found := #[] }
+        terms := c.terms.modify big fun ts => ts.shrink (ts.size - moved.size)
+        parent := c.parent.set! child child }
+      (if few == 0 then c else { c with distinct := c.distinct.modify big (·.drop few) }).backtrack size
+    | .application key => { c with applications := c.applications.erase key }.backtrack size
+    | .wide key => { c with wide := c.wide.erase key }.backtrack size
+    | .value key => { c with values := c.values.erase key }.backtrack size
+    | .known r => { c with known := c.known.set! r none }.backtrack size
+    | .built r => { c with built := c.built.set! r none }.backtrack size
+    | .distinct r => { c with distinct := c.distinct.modify r (·.tail) }.backtrack size
+
+/-- Links that have been found, and the terms whose edges they are for. -/
+structure Trace where
+  links : Array Link := #[]
+  few : Array Nat := #[]
+  /-- These are in a set when there are many. -/
+  many : Std.HashSet Nat := {}
+deriving Inhabited
 
 /-- The links that show that two terms of one class are equal, in the order in which the
 checker can follow them. -/
 partial def explain (g : Graph) (c : Classes) (goals : List (Nat × Nat)) : List Link :=
-  let (_, links) := goals.foldl (fun s (a, b) => go a b s) ({}, #[])
-  links.toList
+  (goals.foldl (fun s (a, b) => connect a b s) {}).links.toList
 where
-  /-- The terms from `a` up to the root of its tree. -/
-  path (a : Nat) (acc : Array Nat) : Array Nat :=
-    match c.edge[a]! with
-    | some (b, _) => path b (acc.push a)
-    | none => acc.push a
-  go (a b : Nat) (s : Std.HashSet Nat × Array Link) : Std.HashSet Nat × Array Link := Id.run do
-    if a == b then return s
-    let mut (up, down) := (path a #[], path b #[])
-    -- Leave out what both paths have in common, except for the lowest such term.
-    while up.size > 1 && down.size > 1 && up[up.size - 2]! == down[down.size - 2]! do
-      up := up.pop
-      down := down.pop
-    let mut s := s
-    for t in up.pop ++ down.pop do
-      if s.1.contains t then continue
-      s := (s.1.insert t, s.2)
-      if let some (_, l) := c.edge[t]! then
-        match l with
-        | .congruence x y => for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args do s := go x y s
-        | .swapped x y =>
-          for (x, y) in g.nodes[x]!.args.zip g.nodes[y]!.args.reverse do s := go x y s
-        | .field i k => s := go (g.nodes[i]!.args.headD 0) k s
-        | .argument x y _ => s := go x y s
-        | _ => pure ()
-        s := (s.1, s.2.push l)
-    return s
+  depth (t n : Nat) : Nat := let u := c.parent[t]!; if u == t then n else depth u (n + 1)
+  /-- The lowest term that is above both `a` and `b`, which are this deep. -/
+  meet (a m b n : Nat) : Nat :=
+    if a == b then a
+    else if m > n then meet c.parent[a]! (m - 1) b n
+    else if m < n then meet a m c.parent[b]! (n - 1)
+    else meet c.parent[a]! (m - 1) c.parent[b]! (n - 1)
+  connect (a b : Nat) (s : Trace) : Trace :=
+    if a == b then s
+    else
+      let top := meet a (depth a 0) b (depth b 0)
+      climb b top (climb a top s)
+  /-- The links on the way from `t` up to `top`. -/
+  climb (t top : Nat) (s : Trace) : Trace :=
+    if t == top then s
+    else if s.few.contains t || !s.many.isEmpty && s.many.contains t then climb c.parent[t]! top s
+    else
+      let s := if s.few.size < 64 then { s with few := s.few.push t }
+        else { s with many := s.many.insert t }
+      let l := c.link[t]!
+      let s := match l with
+        | .congruence x y => all g.nodes[x]!.args g.nodes[y]!.args s
+        | .swapped x y => all g.nodes[x]!.args g.nodes[y]!.args.reverse s
+        | .field i k => connect (g.nodes[i]!.args.headD 0) k s
+        | .argument x y _ => connect x y s
+        | _ => s
+      climb c.parent[t]! top { s with links := s.links.push l }
+  all : List Nat → List Nat → Trace → Trace
+    | a :: as, b :: bs, s => all as bs (connect a b s)
+    | _, _, s => s
 
 /-- The link between applications of one function to equal arguments. -/
 def congruence (g : Graph) (c : Classes) (i j : Nat) : Link :=
   let same := (g.nodes[i]!.args.zip g.nodes[j]!.args).all fun (x, y) => c.root[x]! == c.root[y]!
   if same then .congruence i j else .swapped i j
 
-/-- Look up an application, or add it. `at` is the length of the search's trail. -/
-def enter (g : Graph) (i «at» : Nat) (c : Classes) : Nat × Classes :=
-  let n := g.nodes[i]!
-  let args := n.args.map (c.root[·]!)
-  -- The order of the factors of a product does not matter, nor that of the sides of an equation.
-  let key := (g.head[i]!, match n.op, args with
-    | .mul, [a, b] | .eq, [a, b] => if a ≤ b then args else [b, a]
-    | _, _ => args)
+/-- Look up an application, or add it. `at` is the length of the search's trail. The order of the factors
+of a product does not matter, nor that of the sides of an equation. -/
+def enter (g : Graph) (q : Equations) (i «at» : Nat) (c : Classes) : Nat × Classes :=
   let c := { c with work := c.work + 1 }
-  match c.applications[key]? with
-  | some j => (j, c)
-  | none => (i, { c with
-      applications := c.applications.insert key i, trail := c.trail.push («at», .application key) })
+  let shape := q.shapes[i]!
+  let head := g.head[i]!
+  let key := if shape == 0 then none
+    else
+      let a := c.root[Shape.first shape]! + 1
+      let b := if Shape.hasSecond shape then c.root[Shape.second shape]! + 1 else 0
+      if b < a && Shape.isUnordered shape then Key.of? head b a else Key.of? head a b
+  match key with
+  | some key => match c.applications[key]? with
+    | some j => (j, c)
+    | none =>
+      (i, { c with applications := c.applications.insert key i }.log «at» (.application key))
+  | none =>
+    let n := g.nodes[i]!
+    let args := n.args.map (c.root[·]!)
+    let key := (head, match n.op, args with
+      | .mul, [a, b] | .eq, [a, b] => if a ≤ b then args else [b, a]
+      | _, _ => args)
+    match c.wide[key]? with
+    | some j => (j, c)
+    | none => (i, { c with wide := c.wide.insert key i }.log «at» (.wide key))
 
 /-- What the selectors of terms that equal `k`, an application of a constructor, equal. -/
 def fields (g : Graph) (q : Equations) (k : Nat) (terms : Array Nat) : List (Nat × Nat × Link) :=
@@ -260,11 +360,10 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
       let moved := c.terms[small]!
       let mut c := c.reroot a
       c := { c with
-        edge := c.edge.set! a (some (b, l))
+        parent := c.parent.set! a b, link := c.link.set! a l
         root := moved.foldl (fun r t => r.set! t big) c.root
         terms := c.terms.modify big (· ++ moved)
-        trail := c.trail.push («at», .merge small a b)
-        work := c.work + moved.size }
+        work := c.work + moved.size }.log «at» (.merge small a b)
       -- What the terms have in common.
       match c.known[small]!, c.known[big]! with
       | some x, some y =>
@@ -272,8 +371,8 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
       | some x, none =>
         let others := c.terms[big]!.take (c.terms[big]!.size - moved.size)
         c := { c with
-          known := c.known.set! big (some x), trail := c.trail.push («at», .known big)
-          found := others.foldl (fun f t => f.push (.same t x, t)) c.found }
+          known := c.known.set! big (some x)
+          found := others.foldl (fun f t => f.push (.same t x, t)) c.found }.log «at» (.known big)
       | none, some y => c := { c with found := moved.foldl (fun f t => f.push (.same t y, t)) c.found }
       | none, none =>
         if doms[a]! != .any && doms[a]! != doms[b]! then
@@ -288,7 +387,7 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
         else c := { c with found := c.found.push (.same x y, x) }
       | some x, none =>
         let others := c.terms[big]!.take (c.terms[big]!.size - moved.size)
-        c := { c with built := c.built.set! big (some x), trail := c.trail.push («at», .built big) }
+        c := { c with built := c.built.set! big (some x) }.log «at» (.built big)
         rest := fields g q x others ++ rest
       | none, some y => rest := fields g q y moved ++ rest
       | none, none => pure ()
@@ -301,18 +400,18 @@ partial def merge (g : Graph) (q : Equations) (doms : Array Dom) («at» : Nat) 
         for t in if few.isEmpty then moved else c.terms[big]! do c := c.refute g q doms t
       for t in moved do
         for e in q.equations[t]! do
-          if let ⟨.eq, [x, y]⟩ := g.nodes[e]! then
+          if let some (x, y) := q.sides g e then
             if c.root[x]! == c.root[y]! then
               if !(doms.getD e .any).itv.isTrue then
                 c := { c with found := c.found.push (.equation e, e) }
             else
               -- It says the same as another one between these classes.
-              let (other, c') := c.enter g e «at»
+              let (other, c') := c.enter g q e «at»
               c := c'
               if other != e && c.root[other]! != c.root[e]! then
                 rest := (e, other, c.congruence g e other) :: rest
         for i in q.users[t]! do
-          let (other, c') := c.enter g i «at»
+          let (other, c') := c.enter g q i «at»
           c := c'
           if other != i && c.root[other]! != c.root[i]! then
             rest := (i, other, c.congruence g i other) :: rest
@@ -328,7 +427,7 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
   let mut c := { c with work := c.work + 1 }
   let mut new : List (Nat × Nat × Link) := []
   if d.itv.isTrue then
-    if let ⟨.eq, [a, b]⟩ := g.nodes[t]! then
+    if let some (a, b) := q.sides g t then
       if q.member[a]! then
         match c.apart doms c.root[a]! c.root[b]! with
         | some (d, i, j) => return { c with found := c.found.push (.apart t d i j, t) }
@@ -350,13 +449,13 @@ def visit (g : Graph) (q : Equations) (doms : Array Dom)
       | some x => if doms[x]!.single? != some n then c := { c with found := c.found.push (.same t x, t) }
       | none =>
         c := { c with
-          known := c.known.set! r (some t), trail := c.trail.push («at», .known r)
-          found := c.terms[r]!.foldl (fun f u => if u == t then f else f.push (.same u t, u)) c.found }
+          known := c.known.set! r (some t)
+          found := c.terms[r]!.foldl (fun f u => if u == t then f else f.push (.same u t, u)) c.found
+          }.log «at» (.known r)
       if !(d matches .oneOf ..) && !q.users[t]!.isEmpty then
         match c.values[(s, n)]? with
         | some u => new := (t, u, .value t u) :: new
-        | none => c := { c with
-            values := c.values.insert (s, n) t, trail := c.trail.push («at», .value (s, n)) }
+        | none => c := { c with values := c.values.insert (s, n) t }.log «at» (.value (s, n))
     | _, _ =>
       if d != .any && c.terms[r]!.size ≤ maxShared then
         for u in c.terms[r]! do
@@ -375,7 +474,7 @@ def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c 
       if let some (d, j, k) := c.apart doms c.root[a]! c.root[b]! then
         c := { c with found := c.found.push (.apart i d j k, i) }
   if g.nodes[i]!.op.isFunction || g.isProduct i || q.compares g i then
-    let (other, c') := c.enter g i «at»
+    let (other, c') := c.enter g q i «at»
     c := c'
     if other != i then c := c.merge g q doms «at» [(i, other, c.congruence g i other)]
   match g.nodes[i]! with
@@ -388,22 +487,21 @@ def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c 
       let r := c.root[a]!
       for (d, k) in c.distinct[r]! do
         if d == i && k != j then c := { c with found := c.found.push (.clash i k j, i) }
-      c := { c with
-        distinct := c.distinct.modify r ((i, j) :: ·), trail := c.trail.push («at», .distinct r) }
+      c := { c with distinct := c.distinct.modify r ((i, j) :: ·) }.log «at» (.distinct r)
   | _ => pure ()
   return c.visit g q doms «at» i
 
-/-- Look at everything that has changed, and at what is new. `changed` has the terms on the
-search's trail that are new, and `size` is its length. -/
-def update (g : Graph) (q : Equations) (doms : Array Dom)
-    (size : Nat) (changed : Array Nat) (c : Classes) : Classes := Id.run do
-  let mut c := c
-  let first := size - changed.size
-  for k in [0:changed.size] do c := c.visit g q doms (first + k + 1) changed[k]!
-  let pending := c.pending
-  c := { c with pending := #[] }
-  for i in pending do c := c.meetTerm g q doms size i
-  return { c with seen := size }
+/-- Look at everything that has changed, and at what is new. `trail` is that of the search. -/
+def update (g : Graph) (q : Equations) (doms : Array Dom) (trail : Array Entry) (c : Classes) : Classes :=
+  Id.run do
+    let c := go c.seen c
+    let pending := c.pending
+    let mut c := { c with pending := #[] }
+    for i in pending do c := c.meetTerm g q doms trail.size i
+    return { c with seen := trail.size }
+where
+  go (k : Nat) (c : Classes) : Classes :=
+    if h : k < trail.size then go (k + 1) (c.visit g q doms (k + 1) trail[k].term) else c
 
 end Classes
 

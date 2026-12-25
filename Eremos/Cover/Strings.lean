@@ -232,8 +232,8 @@ def violated (v : TextView) : Option (Nat × Dom) :=
 
 /-- An edge of the forest between terms of one class. -/
 def neighbours (v : TextView) (t : Nat) : List (Nat × Link) :=
-  let own := (v.classes.edge[t]!).toList
-  let others := v.classes.terms[v.root t]!.toList.filterMap fun u => match v.classes.edge[u]! with
+  let own := (v.classes.edge t).toList
+  let others := v.classes.terms[v.root t]!.toList.filterMap fun u => match v.classes.edge u with
     | some (w, l) => if w == t then some (u, l) else none
     | none => none
   own ++ others
@@ -442,7 +442,7 @@ def cells (v : TextView) (strings : Array Nat) : Except (List TextNeed) Cells :=
       if n != m then
         -- Equal terms have equal lengths if an equation says so.
         let edge : Option (Nat × Nat × Link) := v.classes.terms[r]!.findSome? fun u =>
-          match v.classes.edge[u]! with
+          match v.classes.edge u with
           | some (w, l) => if v.lengthOf u != v.lengthOf w then some (u, w, l) else none
           | none => none
         match edge with

@@ -447,7 +447,7 @@ where
       if let [a, b] := terms then
         if v.same a b then return { dom := .bool true }
         if v.different a b then return { dom := .bool false }
-    let known := if function then v.classes.applications[(p.head, terms.map v.root)]?
+    let known := if function then v.classes.application? p.head (terms.map v.root)
       else v.graph.index[(⟨p.op, terms⟩ : Node)]?
     match known with
     | some t => return { term := some t, dom := dom.meet v.doms[t]! }

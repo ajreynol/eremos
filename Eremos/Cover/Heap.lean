@@ -70,4 +70,42 @@ def rescale (h : Heap) (factor : Float) : Heap :=
 
 end Heap
 
+/-! ## Numbers in order -/
+
+/-- Some numbers, the largest first. -/
+structure Queue where
+  heap : Array Nat := #[]
+
+namespace Queue
+
+private partial def up (a : Array Nat) (i x : Nat) : Array Nat :=
+  if i == 0 then a.set! i x
+  else
+    let parent := (i - 1) / 2
+    let y := a[parent]!
+    if y < x then up (a.set! i y) parent x else a.set! i x
+
+private partial def down (a : Array Nat) (i x : Nat) : Array Nat :=
+  let left := 2 * i + 1
+  if left ≥ a.size then a.set! i x
+  else
+    let right := left + 1
+    let child := if right < a.size && a[left]! < a[right]! then right else left
+    let y := a[child]!
+    if x < y then down (a.set! i y) child x else a.set! i x
+
+def insert (q : Queue) (x : Nat) : Queue := let i := q.heap.size; ⟨up (q.heap.push x) i x⟩
+
+def max? (q : Queue) : Option Nat := q.heap[0]?
+
+/-- Remove the largest number. -/
+def pop (q : Queue) : Queue :=
+  if q.heap.isEmpty then q
+  else
+    let last := q.heap.back!
+    let heap := q.heap.pop
+    ⟨if heap.isEmpty then heap else down heap 0 last⟩
+
+end Queue
+
 end Eremos.Cover

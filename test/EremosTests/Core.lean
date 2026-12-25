@@ -1,6 +1,7 @@
-import Eremos.Cover.Core
+import Eremos.Cover.Classes
+import Eremos.Cover.Heap
 
-/-! Tests for the part of the search that is about Booleans. The rules that the checker uses say what a
+/-! Tests for the part of the search that is about Booleans, and for what makes the rest fast. The rules that the checker uses say what a
 gate has to imply. -/
 
 namespace Eremos.Cover.CoreTests
@@ -80,7 +81,7 @@ def after (covers : List Cover) (assumed : List (Nat × Bool)) : Core :=
   let c := covers.foldl (fun c cover => { c.add cover with again := c.again.push c.starts.size }) start
   assumed.foldl (init := c.run noGates) fun c (t, b) =>
     if c.isStopped then c
-    else ({ c with levels := c.levels.push c.trail.size }.set t b none none c.levels.size).run noGates
+    else ({ c with levels := c.levels.push c.trail.size }.set t b 0 .guess c.levels.size).run noGates
 
 def yes (t : Nat) : Nat × Dom := (t, .bool true)
 def no (t : Nat) : Nat × Dom := (t, .bool false)
@@ -98,5 +99,25 @@ def no (t : Nat) : Nat × Dom := (t, .bool false)
 -- A member about an integer is watched like the others. What it says is left for the rest.
 #guard (after [[yes 0, (4, .num (.atLeast 7)), yes 1]] [(0, false), (1, false)]).implied.size == 1
 #guard (after [[yes 0, (4, .num (.atLeast 7)), yes 1]] [(0, false), (1, true)]).implied.isEmpty
+
+/-! ## Queues and shapes -/
+
+/-- The numbers of a list in the order in which a queue gives them. -/
+def sorted (l : List Nat) : List Nat :=
+  ((List.range l.length).foldl (init := (l.foldl Queue.insert {}, [])) fun (q, found) _ =>
+    (q.pop, q.max?.toList ++ found)).2
+
+#guard sorted [5, 3, 9, 1, 7, 7, 0, 8, 2] == [0, 1, 2, 3, 5, 7, 7, 8, 9]
+#guard ({} : Queue).pop.max? == none
+
+#guard let n := shapeOf ⟨.eq, [4, 0]⟩
+  (Shape.first n, Shape.second n, Shape.hasSecond n, Shape.isUnordered n, Shape.isEquation n) ==
+    (4, 0, true, true, true)
+#guard let n := shapeOf ⟨.not, [0]⟩
+  (Shape.first n, Shape.hasSecond n, Shape.isUnordered n, Shape.isEquation n) == (0, false, false, false)
+#guard shapeOf ⟨.eq, [2 ^ 20, 0]⟩ == 0
+-- Different functions or classes have different keys.
+#guard (Key.of? 3 1 0).map (·.code) != (Key.of? 3 0 1).map (·.code)
+#guard (Key.of? 3 (2 ^ 20) 0).isNone
 
 end Eremos.Cover.CoreTests

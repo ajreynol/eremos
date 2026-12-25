@@ -22,10 +22,14 @@ theorem gcdWord_eq (a b : UInt64) : (gcdWord a b).toNat = a.toNat.gcd b.toNat :=
   | case1 a => simp
   | case2 a b h ih => rw [ih, UInt64.toNat_mod, Nat.gcd_comm b.toNat, ← Nat.gcd_rec, Nat.gcd_comm]
 
+/-- Numbers below this fit into a machine word. It has a name because a program would read a literal this
+large from its digits, each time that it is used. -/
+@[noinline] def wordLimit : Nat := 9223372036854775807
+
 /-- `Nat.gcd`, which is slow for small numbers. -/
 @[inline] def gcd (a b : Nat) : Nat :=
   if a = 1 ∨ b = 1 then 1
-  else if a < 9223372036854775807 ∧ b < 9223372036854775807 then
+  else if a < wordLimit ∧ b < wordLimit then
     (gcdWord (.ofNat a) (.ofNat b)).toNat
   else a.gcd b
 
@@ -35,8 +39,8 @@ theorem gcdWord_eq (a b : UInt64) : (gcdWord a b).toNat = a.toNat.gcd b.toNat :=
   · rename_i h; rcases h with rfl | rfl <;> simp
   · split
     · rename_i h
-      have ha : a < UInt64.size := by simp only [UInt64.size]; omega
-      have hb : b < UInt64.size := by simp only [UInt64.size]; omega
+      have ha : a < UInt64.size := by simp only [UInt64.size]; simp only [wordLimit] at h; omega
+      have hb : b < UInt64.size := by simp only [UInt64.size]; simp only [wordLimit] at h; omega
       rw [gcdWord_eq, UInt64.toNat_ofNat_of_lt' ha, UInt64.toNat_ofNat_of_lt' hb]
     · rfl
 
@@ -55,7 +59,7 @@ theorem normal_eq (num : Int) (den : Nat) (h : den ≠ 0) :
 /-- `a + b`. If the denominators are large, dividing them first is faster, as Lean does. -/
 def add (a b : Rat) : Rat :=
   if a.den = 1 ∧ b.den = 1 then ((a.num + b.num : Int) : Rat)
-  else if 4294967296 < a.den ∨ 4294967296 < b.den then a + b
+  else if 4294967295 < a.den ∨ 4294967295 < b.den then a + b
   else normal (a.num * b.den + b.num * a.den) (a.den * b.den) (Nat.mul_ne_zero a.den_nz b.den_nz)
 
 /-- `a * b` -/
