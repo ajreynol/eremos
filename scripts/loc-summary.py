@@ -29,12 +29,13 @@ GROUPS = {
             "Eremos/Bits Eremos/Dom Eremos/Equality Eremos/Itv Eremos/Linear Eremos/LinearReal "
             "Eremos/Polynomial Eremos/Products Eremos/Quantifier Eremos/Rational Eremos/Rules "
             "Eremos/Span Eremos/WordRules "
-            "Eremos/Cover/Axioms Eremos/Cover/Check"
+            "Eremos/Cover/Axioms Eremos/Cover/Check Eremos/Cover/TextAxioms"
         ),
         "Cover search and model construction": (
             "Eremos/Cover/Arithmetic Eremos/Cover/Classes Eremos/Cover/Graph Eremos/Cover/Heap "
             "Eremos/Cover/Match Eremos/Cover/Model Eremos/Cover/Nonlinear Eremos/Cover/Project "
-            "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex"
+            "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex "
+                "Eremos/Cover/Strings"
         ),
         "Repair search": "Eremos/Repair",
     },

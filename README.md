@@ -11,10 +11,9 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
-bit-vectors, arrays, datatypes, functions and quantifiers. With 5 seconds for a file, it solves
-slightly more of them than cvc5 does in its safe mode, but cvc5 is stronger with more time. For
-strings there is only a start. The [plan](docs/plan.md#measuring-success) has the comparison, and
-describes what comes next.
+bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 5 seconds for a file, it
+solves slightly more of them than cvc5 does in its safe mode, but cvc5 is stronger with more time.
+The [plan](docs/plan.md#measuring-success) has the comparison, and describes what comes next.
 
 ```console
 $ cat squares.smt2
@@ -54,8 +53,9 @@ finitely many rows, and one value for everything else. Its real numbers are rati
 is `unknown` where only irrational ones are a solution. `get-model` prints functions as such
 tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
 
-**Next:** a search for strings. Today Eremos evaluates their operators in models that it finds, and
-knows little else about them. Sequences of other sorts are out of scope to start.
+Strings that no bound limits are searched from the shortest on, so an equation between them that has
+no solution can take forever. `str.replace_re`, `str.replace_re_all`, `str.<` and `str.<=` are only
+evaluated. Sequences of other sorts are out of scope to start.
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on
 standard error.

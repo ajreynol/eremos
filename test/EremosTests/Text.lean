@@ -116,6 +116,40 @@ def holds (assertions : List String) : Bool :=
   (assert (= x (ite b \"a\" \"b\"))) (assert (distinct x \"a\")) (assert (distinct x \"b\"))
   (check-sat)" == ["unsat"]
 
+/-! ## Strings that are not known -/
+
+/-- What the solver says of assertions about three strings and an integer. -/
+def answer (asserts : String) : List String :=
+  Script.output ("(declare-const x String) (declare-const y String) (declare-const z String)
+    (declare-const i Int) " ++ asserts ++ " (check-sat)")
+
+-- Lengths, characters, parts, occurrences, codes and numbers are looked for together.
+#guard [
+  "(assert (= x (str.++ y \"ab\" z)))(assert (= (str.len x) 5))",
+  "(assert (str.in_re x (re.+ (str.to_re \"ab\"))))(assert (> (str.len x) 5))",
+  "(assert (distinct x y))(assert (= (str.len x) (str.len y) 1))",
+  "(assert (= (str.indexof x \"ab\" 0) 3))",
+  "(assert (str.contains x \"ab\"))(assert (not (str.contains x \"abc\")))(assert (= (str.len x) 6))",
+  "(assert (= (str.replace x \"a\" \"bb\") \"bbc\"))(assert (distinct x \"bbc\"))",
+  "(assert (= (str.to_int x) 42))(assert (= (str.len x) 4))",
+  "(assert (= x (str.from_int i)))(assert (> i 5))(assert (= (str.len x) 2))",
+  "(assert (> (str.to_code x) (str.to_code y)))(assert (= (str.len y) 1))",
+  "(assert (str.contains (str.++ x \"q\" y) \"zqz\"))"].all (answer · == ["sat"])
+
+#guard [
+  "(assert (= (str.++ \"a\" x) (str.++ x \"b\")))(assert (< (str.len x) 4))",
+  "(assert (= (str.++ x \"a\") (str.++ y \"b\")))",
+  "(assert (str.in_re x (re.+ (str.to_re \"ab\"))))(assert (= (str.len x) 5))",
+  "(assert (str.in_re x (re.+ (str.to_re \"ab\"))))(assert (str.in_re x (re.+ (str.to_re \"a\"))))",
+  "(assert (distinct x y))(assert (= (str.len x) (str.len y)))(assert (= (str.++ x z) (str.++ y z)))",
+  "(assert (= (str.indexof x \"ab\" 0) 3))(assert (= (str.substr x 1 2) \"ab\"))",
+  "(assert (str.contains x \"abc\"))(assert (not (str.contains x \"b\")))",
+  "(assert (= (str.to_int x) 42))(assert (= (str.len x) 1))",
+  "(assert (str.prefixof x y))(assert (str.prefixof y x))(assert (distinct x y))",
+  "(assert (= (str.to_code x) (str.to_code y)))(assert (= (str.len x) (str.len y) 1))(assert (distinct x y))",
+  "(assert (= (str.at x 0) \"a\"))(assert (= (str.at x 1) \"b\"))(assert (= x (str.++ \"a\" y)))(assert (str.prefixof \"c\" y))",
+  "(assert (= x (str.++ x y)))(assert (distinct y \"\"))"].all (answer · == ["unsat"])
+
 /-! ## Declarations of regular expressions -/
 
 -- An assertion says later what the expression is, but before anything is asked.

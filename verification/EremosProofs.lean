@@ -4,6 +4,7 @@ import EremosProofs.Correct
 import EremosProofs.Cover.Axioms
 import EremosProofs.Cover.Check
 import EremosProofs.Cover.Given
+import EremosProofs.Cover.TextAxioms
 import EremosProofs.Dom
 import EremosProofs.Equality
 import EremosProofs.Interpretation
@@ -19,6 +20,7 @@ import EremosProofs.Regex
 import EremosProofs.Rules
 import EremosProofs.Semantics
 import EremosProofs.Text
+import EremosProofs.TextFacts
 import EremosProofs.TextOp
 import EremosProofs.TextSet
 import EremosProofs.Value

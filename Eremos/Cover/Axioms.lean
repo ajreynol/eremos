@@ -1,3 +1,4 @@
+import Eremos.Cover.TextAxioms
 import Eremos.Dom
 import Eremos.Products
 import Eremos.Quantifier
@@ -25,6 +26,7 @@ covers relate a node to other nodes, which `Eremos/Cover/Graph.lean` adds:
   constructor builds it.
 * A quantifier is false, or its instance is true.
 * A real number `a` is `b * (a / b)`, or `b` is `0`.
+* What is known of strings is in `Eremos/Cover/TextAxioms.lean`.
 
 Other covers hold in the models that agree with one that is given (`Known`): a term has the value
 that it has there, an application has the one that its table says, and a term of a declared sort
@@ -43,6 +45,8 @@ structure Tables where
   /-- These are only needed for refutations with products of real numbers. -/
   fractions : Thunk (Array Fraction)
   free : Array (List (Nat × Srt))
+  /-- The lengths of strings. -/
+  lengths : Array (Option Linear)
 deriving Inhabited
 
 def Problem.tables (p : Problem) : Tables :=
@@ -50,7 +54,14 @@ def Problem.tables (p : Problem) : Tables :=
   let linears := p.linears
   let polynomials := p.polynomials
   { sorts, linears, quotients := p.quotients sorts linears, sums := p.sums linears, polynomials
-    fractions := .mk fun _ => p.fractions sorts polynomials, free := p.free }
+    fractions := .mk fun _ => p.fractions sorts polynomials, free := p.free, lengths := p.lengths }
+
+/-- The parts of these that the axioms about strings use. -/
+def Tables.text (t : Tables) (p : Problem) : Cover.TextTables where
+  node := (p.nodes[·]?)
+  sort := (t.sorts.getD · none)
+  linear i := t.linears.getD i (.term i)
+  length := (t.lengths.getD · none)
 
 /-- The problem with more nodes. -/
 def Problem.extend (p : Problem) (nodes : Array Node) : Problem :=
@@ -636,6 +647,8 @@ inductive Axiom where
   | elsewhere (e : Nat) (rows : List (Nat × Val))
   /-- The node `i` has one of the values of its declared sort, which the equations say. -/
   | finite (i : Nat) (equations : List Nat)
+  /-- What is known of strings. The nodes `atoms` compare integers. -/
+  | text (a : TextAxiom) (atoms : List Nat)
 deriving Repr, Inhabited
 
 /-- The covers that hold in the models that agree with the given one. -/
@@ -697,6 +710,7 @@ def Axiom.covers (p : Problem) (t : Tables) (index : Index) (known : Option Know
   | .combine w e others => combineCovers p t w e others
   | .element e => e.covers p
   | .instance i => (i.covers p t.sorts t.free).map (·.map fun (j, b) => (j, .bool b))
+  | .text a atoms => a.covers (t.text p) atoms
   | a => match known with
     | some k => k.covers p t.sorts a
     | none => []

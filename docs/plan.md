@@ -944,6 +944,49 @@ list, and at all others.
 and an order for indices that are arrays or datatypes, without which such an array has at most one
 element that differs.
 
+### Milestone 5: strings
+
+**What a string is to the checker.** A clause about strings only has two kinds of
+[literals](../Eremos/Cover/TextAxioms.lean): that a sum of integer terms and lengths is not negative,
+and that a Boolean term is true or false. So the engine for integers does all reasoning about lengths
+and positions, and strings add three kinds of axioms, each with a
+[proof](../verification/EremosProofs/Cover/TextAxioms.lean):
+
+- **Meanings** say what an operator does in terms of lengths, parts and first occurrences. A
+  `replace`, for example, is the string itself, or what is before the first occurrence, the new text
+  and the rest.
+- **Chains** follow one character from string to string: through an equation, into a side of `++`, or
+  into a part. If it arrives where another character is, the positions or one of the equations are
+  wrong. The clause has only what the chain used.
+- **Lengths** come from regular expressions. All that is known of a string becomes one expression, and
+  if that has no word between two lengths, the string has none of them.
+
+**The search chooses lengths first.** Then every string is a row of cells, and equal cells are found
+by merging. What is left is a choice of characters, for which an automaton of derivatives says which
+ones can still end in a word. It looks at short strings first. None of this is trusted: a conflict is
+turned into the axiom that explains it, and a model is evaluated.
+
+**Results.** At 5 seconds and 16 files at a time, on 618 held-out files from 26 families, where cvc5
+runs in its safe mode:
+
+| | Eremos | cvc5 | Only Eremos | Only cvc5 |
+| --- | ---: | ---: | ---: | ---: |
+| Sample | 506 | 496 | 25 | 15 |
+| Estimate for all 106,653 files | 93.6 % | 91.6 % | | |
+
+The standard error of the difference is 0.6 % of all files. No answers contradict each other.
+
+**What is missing:**
+
+- Equations that have no solution of any length. Eremos tries one length after the other, so it only
+  answers `unsat` if something bounds them.
+- Regular expressions that several strings have to match together. The search gives up if its first
+  choice of characters for them fails.
+- Axioms for `str.replace_re` and `str.replace_re_all`, which are in 98 and 97 files of SMT-LIB.
+- Neither solver solves any of the 52 sampled files from `pcp-string`, `rna`, `transducer-plus`,
+  `omark` and `negated-predicates`. Most of these replace all occurrences many times in a row. The
+  last family asks whether different words made from the same repeated pieces can be equal.
+
 ## Measuring success
 
 - **Correctness:** the theorems, plus differential testing for the reader.

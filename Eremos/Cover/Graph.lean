@@ -272,6 +272,21 @@ structure Graph where
   tests : Std.HashMap Nat (List Nat) := {}
   /-- For a term of a declared sort with finitely many values, the equations with each of them. -/
   choices : Std.HashMap Nat (List Nat) := {}
+  /-- The lengths of strings, as in `Problem.lengths`. -/
+  lengths : Array (Option Linear) := #[]
+  /-- The nodes that compare integers, by what they say is not negative, and how many nodes were looked
+  at for this. -/
+  inequalities : Std.HashMap Linear Nat := {}
+  compares : Nat := 0
+  /-- The strings and the operators on them for which there are axioms. -/
+  defined : Std.HashSet Nat := {}
+  /-- The nodes whose operator is explained by what it gives for a shorter string. -/
+  unfolded : Std.HashSet Nat := {}
+  /-- The axioms about strings that were added, by what they are about, and their covers. -/
+  said : Std.HashSet String := {}
+  clauses : Array (Cover × Axiom) := #[]
+  /-- How many of these the search has. -/
+  stated : Nat := 0
   /-- Whether nothing is proven from this graph. Then a new constant shows that a quantifier is
   false. -/
   loose : Bool := false
@@ -661,6 +676,215 @@ def addComparisons (a b : Nat) : GraphM Unit := do
     let _ ← add ⟨.wordBinary .xor w, [a, b]⟩
   | _ => pure ()
 
+/-! ### Strings -/
+
+/-- What the axioms about strings use of the nodes. Do not keep this while nodes are added, since the
+arrays would be copied. -/
+def textTables (g : Graph) : TextTables where
+  node := (g.nodes[·]?)
+  sort := (g.sorts.getD · none)
+  linear i := g.linears.getD i (.term i)
+  length := (g.lengths.getD · none)
+
+/-- A node that says `0 ≤ x`, or the opposite. -/
+def addAtom (x : Linear) : GraphM Nat := do
+  let opposite (x : Linear) : Linear := ({ const := -1 } : Linear).sub x
+  modify fun g => Id.run do
+    let mut known := g.inequalities
+    for i in [g.compares:g.nodes.size] do
+      if let some y := Literal.comparison g.textTables i then
+        if y.terms.length > 1 && !g.isOpen i then known := known.insertIfNew y i
+    return { g with inequalities := known, compares := g.nodes.size }
+  let g ← get
+  if let some i := g.inequalities[x]? <|> g.inequalities[opposite x]? then return i
+  let x := if (x.terms.head?.map (·.2)).any (· < 0) then opposite x else x
+  let more : Linear := ⟨max x.const 0, x.terms.filter (0 < ·.2)⟩
+  let less : Linear := ⟨max (-x.const) 0, (x.terms.filter (·.2 < 0)).map fun (t, k) => (t, -k)⟩
+  add ⟨.le, [← addLinear less, ← addLinear more]⟩
+
+/-- Add an axiom about strings, with the nodes that it needs for inequalities. -/
+def say (a : TextAxiom) : GraphM Unit := do
+  let name := reprStr a
+  if (← get).said.contains name then return
+  modify fun g => { g with said := g.said.insert name }
+  let clauses := a.clauses (← get).textTables
+  let holds : Literal → Bool
+    | .nonneg x => x.terms.isEmpty && 0 ≤ x.const
+    | .is .. => false
+  let mut atoms := []
+  for c in clauses do
+    unless c.any holds do
+      for l in c do
+        if let .nonneg x := l then
+          if x.terms.length > 1 then atoms := (← addAtom x) :: atoms
+  let needed := atoms.eraseDups
+  modify fun g =>
+    let t := g.textTables
+    let covers := clauses.filterMap (·.cover t needed)
+    { g with clauses := covers.foldl (fun cs c => cs.push (c, .text a needed)) g.clauses }
+
+/-- The length of a string. There are nodes for the lengths of the parts that it is made of. -/
+partial def lengthOf (r : Nat) : GraphM Linear := do
+  let g ← get
+  if let some x := g.lengths.getD r none then return x
+  let n := g.nodes[r]!
+  if let ⟨.text .append, [a, b]⟩ := n then
+    let _ ← lengthOf a
+    let _ ← lengthOf b
+  let get (g : Graph) (a : Nat) : Option Linear := g.lengths.getD a none
+  let x ← match n.length none (get (← getThe Graph)) with
+    | some x => pure x
+    | none => return ← name r
+  store r x
+where
+  store (r : Nat) (x : Linear) : GraphM Linear := do
+    modify fun g =>
+      let missing := g.nodes.size - g.lengths.size
+      { g with lengths := (g.lengths ++ Array.replicate missing none).set! r (some x) }
+    return x
+  name (r : Nat) : GraphM Linear := do store r (.term (← add ⟨.text .length, [r]⟩))
+
+def isText (g : Graph) (i : Nat) : Bool := g.sorts[i]! == some .string
+
+/-- Whether a node is a string, or its operator is about strings. -/
+def concernsText (g : Graph) (i : Nat) : Bool := g.isText i || match g.nodes[i]! with
+  | ⟨.text _, _⟩ => true
+  | ⟨.eq, [a, _]⟩ => g.isText a
+  | _ => false
+
+/-- The equation between two terms, which is added if there is none. -/
+def addEquation (a b : Nat) : GraphM Nat := do
+  match (← get).equation a b with
+  | some e => return e
+  | none => add ⟨.eq, [a, b]⟩
+
+/-- The part of `s` from `i` on with the length `n`. -/
+def addPart (s : Nat) (i n : Linear) : GraphM Nat := do
+  add ⟨.text .substr, [s, ← addLinear i, ← addLinear n]⟩
+
+/-- The characters of the literals that a string is made of. -/
+def literals (t : TextTables) : Nat → Nat → List Nat
+  | 0, _ => []
+  | fuel + 1, i => match t.node i with
+    | some ⟨.text .append, [a, b]⟩ => literals t fuel a ++ literals t fuel b
+    | some ⟨.text (.literal s), []⟩ => s
+    | _ => []
+
+/-- Say what the operator of a node on strings means, and those below it. What needs more terms without
+an end is only added when it is asked for. -/
+partial def define (r : Nat) : GraphM Unit := do
+  if (← get).defined.contains r || (← get).isOpen r || !(← get).concernsText r then return
+  modify fun g => { g with defined := g.defined.insert r }
+  if (← get).isText r then let _ ← lengthOf r
+  let node := (← get).nodes[r]!
+  for a in node.args do
+    if (← get).isText a then define a
+  match node with
+  | ⟨.eq, [a, b]⟩ =>
+    say (.meaning (.equal r))
+    let t := (← get).textTables
+    let different := (literals t maxPieces a ++ literals t maxPieces b).eraseDups.find? fun c =>
+      (pieces t c maxPieces a).2 != (pieces t c maxPieces b).2
+    if let some c := different then say (.meaning (.count r c))
+  | ⟨.ite, _⟩ => say (.meaning (.branch r))
+  | ⟨.text f, args⟩ => match f, args with
+    | .length, [_] => say (.meaning (.length r))
+    | .substr, [_, _, _] => say (.meaning (.part r))
+    | .indexOf, [s, u, _] =>
+      let m ← addPart s (← get).linears[r]! (← lengthOf u)
+      let e ← addEquation m u
+      define m
+      define e
+      say (.meaning (.found r m e))
+    | .contains, [s, u] =>
+      let k ← add ⟨.text .indexOf, [s, u, ← add ⟨.int 0, []⟩]⟩
+      define k
+      say (.meaning (.contains r k))
+    | .replace, [s, u, v] =>
+      let k ← add ⟨.text .indexOf, [s, u, ← add ⟨.int 0, []⟩]⟩
+      define k
+      let same ← addEquation r s
+      let (x, y) := (← lengthOf s, ← lengthOf u)
+      let k' := (← get).linears[k]!
+      let next := k'.add y
+      let before ← addPart s {} k'
+      let after ← addPart s next (x.sub next)
+      let w ← add ⟨.text .append, [before, ← add ⟨.text .append, [v, after]⟩]⟩
+      let other ← add ⟨.eq, [r, w]⟩
+      for t in [same, before, after, w, other] do define t
+      say (.meaning (.replace r k same other before after))
+    | .replaceAll, [s, u, _] =>
+      let k ← add ⟨.text .indexOf, [s, u, ← add ⟨.int 0, []⟩]⟩
+      let same ← addEquation r s
+      define k
+      define same
+      say (.meaning (.replaceAll r k same))
+    | .toCode, [s] =>
+      let e ← add ⟨.eq, [← add ⟨.text .ofCode, [r]⟩, s]⟩
+      let _ ← lengthOf (← get).nodes[e]!.args.head!
+      say (.meaning (.code r e))
+    | .ofCode, [_] =>
+      say (.meaning (.character r (← add ⟨.text .toCode, [r]⟩)))
+    | .toInt, [s] =>
+      say (.meaning (.number r (← add ⟨.text (.member digits), [s]⟩)))
+    | .ofInt, [_] =>
+      let m ← add ⟨.text (.member numeral), [r]⟩
+      let n ← add ⟨.text .toInt, [r]⟩
+      define n
+      say (.meaning (.numeral r m n))
+    | _, _ => pure ()
+  | _ => pure ()
+
+/-- Say that the string of the index `r` has what is looked for at the position `j`, if it does. -/
+def addOccurrence (r : Nat) (j : Linear) : GraphM Unit := do
+  let ⟨.text .indexOf, [s, u, _]⟩ := (← get).nodes[r]! | return
+  let m ← addPart s j (← lengthOf u)
+  let e ← addEquation m u
+  define m
+  define e
+  say (.meaning (.first r m e))
+
+/-- Say where the sides of an equation between strings differ, if they do. -/
+def addTextDifference (e : Nat) : GraphM Unit := do
+  let ⟨.eq, [a, b]⟩ := (← get).nodes[e]! | return
+  say (.meaning (.difference e (← add ⟨.text .difference, [a, b]⟩)))
+
+/-- Say more about the operator of a node, in terms of shorter strings. `length` is that of the string
+now. -/
+def expand (r length : Nat) : GraphM Unit := do
+  match (← get).nodes[r]! with
+  | ⟨.text .toInt, [s]⟩ =>
+    if length == 1 then
+      let c ← add ⟨.text .toCode, [s]⟩
+      define c
+      say (.meaning (.digit r c))
+    else
+      modify fun g => { g with unfolded := g.unfolded.insert r }
+      let last := (← lengthOf s).add { const := -1 }
+      let h ← add ⟨.text .toInt, [← addPart s {} last]⟩
+      let l ← add ⟨.text .toInt, [← addPart s last { const := 1 }]⟩
+      define h
+      define l
+      say (.meaning (.decimal r h l))
+  | ⟨.text .replaceAll, [s, u, v]⟩ =>
+    modify fun g => { g with unfolded := g.unfolded.insert r }
+    let k ← add ⟨.text .indexOf, [s, u, ← add ⟨.int 0, []⟩]⟩
+    let (x, y) := (← lengthOf s, ← lengthOf u)
+    let k' := (← get).linears[k]!
+    let next := k'.add y
+    let before ← addPart s {} k'
+    let after ← addPart s next (x.sub next)
+    let rest ← add ⟨.text .replaceAll, [after, u, v]⟩
+    let w ← add ⟨.text .append, [before, ← add ⟨.text .append, [v, rest]⟩]⟩
+    let other ← add ⟨.eq, [r, w]⟩
+    for t in [before, rest, w, other] do define t
+    say (.meaning (.next r k other before rest))
+  | _ => define r
+
+/-- The code of the character of a string at a position. -/
+def addCharacter (s k : Nat) : GraphM Unit := do
+  define (← add ⟨.text .toCode, [← addPart s { const := k } { const := 1 }]⟩)
+
 /-! ### The model that is given -/
 
 /-- The constant that stands for a value of a declared sort. The reader accepts no symbol with
@@ -812,7 +1036,10 @@ def addTerms (start : Nat) : GraphM Unit := do
     unless (← get).synthetic.contains i do
       if let some f := fieldOf (← get).sums n then addField i f
     match n with
-    | ⟨.eq, [a, b]⟩ => addComparisons a b
+    | ⟨.eq, [a, b]⟩ =>
+      addComparisons a b
+      define i
+    | ⟨.text _, _⟩ | ⟨.ite, _⟩ => define i
     | ⟨.apply f ps s, args⟩ => addRows i ⟨f, ps, s⟩ args
     | ⟨.read, [a, j]⟩ => addEntries i a j
     | ⟨.wordBinary .and w, [a, b]⟩ | ⟨.wordBinary .or w, [a, b]⟩ | ⟨.wordBinary .xor w, [a, b]⟩ =>
@@ -1030,12 +1257,13 @@ def agree (n m e : Nat) : GraphM Unit :=
 /-- Ask for a bit because of the node `i`. -/
 def root (i n : Nat) : GraphM Unit := modify fun g => { g with roots := g.roots.push (i, n) }
 
-/-- The axioms about the nodes from `start` on. `p` has the nodes of the graph. -/
+/-- The axioms about the nodes from `start` on, and those that are new. `p` has the nodes of the graph. -/
 def axioms (g : Graph) (p : Problem) (start : Nat) : Array (Cover × Axiom) :=
   let t : Tables := {
     sorts := g.sorts, linears := g.linears, quotients := g.quotients, sums := g.sums
-    polynomials := g.polynomials, fractions := .mk fun _ => #[], free := g.free }
+    polynomials := g.polynomials, fractions := .mk fun _ => #[], free := g.free, lengths := #[] }
   let known := g.model.map fun model => { model, values := g.values }
+  g.clauses.extract g.stated g.clauses.size ++
   g.pending.flatMap (fun a => ((a.covers p t g.index known).map ((·, a))).toArray) ++
   (Array.range' start (g.nodes.size - start)).flatMap fun i =>
     if g.isOpen i then #[]

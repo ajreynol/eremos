@@ -730,10 +730,123 @@ theorem explore_spec {short : Bool} : ∀ {n : ℕ} {seen : Std.HashSet Regex} {
           · rw [h0] at hw; exact not_mem_none hw
           · exact ih hexplored h hlen _ h0 hw
 
+theorem le_of_mem_pow {L : Language ℕ} {k : ℕ} (h : ∀ w ∈ L, k ≤ w.length) :
+    ∀ (n : ℕ) {w : List ℕ}, w ∈ L ^ n → n * k ≤ w.length
+  | 0, _, _ => by simp
+  | n + 1, w, hw => by
+    rw [pow_succ] at hw
+    obtain ⟨u, hu, v, hv, rfl⟩ := Language.mem_mul.1 hw
+    have := le_of_mem_pow h n hu
+    have := h v hv
+    rw [List.length_append, Nat.succ_mul]
+    omega
+
+theorem mem_pow_le {L : Language ℕ} {k : ℕ} (h : ∀ w ∈ L, w.length ≤ k) :
+    ∀ (n : ℕ) {w : List ℕ}, w ∈ L ^ n → w.length ≤ n * k
+  | 0, w, hw => by
+    rw [pow_zero, Language.mem_one] at hw
+    simp [hw]
+  | n + 1, w, hw => by
+    rw [pow_succ] at hw
+    obtain ⟨u, hu, v, hv, rfl⟩ := Language.mem_mul.1 hw
+    have := mem_pow_le h n hu
+    have := h v hv
+    rw [List.length_append, Nat.succ_mul]
+    omega
+
+theorem least_le : ∀ {r : Regex} {w : Text}, w ∈ r.language → r.least ≤ w.length
+  | none, _, _ | star _, _, _ | comp _, _, _ => Nat.zero_le _
+  | text s, w, h => by rw [(mem_text.1 h).1]; exact le_rfl
+  | range _ _, w, h => by
+    obtain ⟨c, rfl, _⟩ := mem_range.1 h
+    exact le_rfl
+  | append r s, w, h => by
+    obtain ⟨u, hu, v, hv, rfl⟩ := mem_append.1 h
+    rw [least, List.length_append]
+    exact Nat.add_le_add (least_le hu) (least_le hv)
+  | union r s, w, h => by
+    rw [least]
+    rcases mem_union.1 h with h | h <;> have := least_le h <;> omega
+  | inter r s, w, h => by
+    have := least_le (mem_inter.1 h).1
+    have := least_le (mem_inter.1 h).2
+    rw [least]
+    omega
+  | loop lo hi r, w, h => by
+    obtain ⟨n, hlo, _, h⟩ := mem_loop.1 h
+    exact (Nat.mul_le_mul_right _ hlo).trans (le_of_mem_pow (fun _ h => least_le h) n h)
+
+theorem le_most : ∀ {r : Regex} {w : Text} {m : ℕ}, r.most = some m → w ∈ r.language → w.length ≤ m
+  | none, _, _, _, h => absurd h not_mem_none
+  | comp _, _, _, hm, _ => by simp [most] at hm
+  | text s, w, m, hm, h => by
+    rw [most, Option.some.injEq] at hm
+    rw [(mem_text.1 h).1, hm]
+  | range _ _, w, m, hm, h => by
+    rw [most, Option.some.injEq] at hm
+    obtain ⟨c, rfl, _⟩ := mem_range.1 h
+    exact hm.le
+  | append r s, w, m, hm, h => by
+    obtain ⟨u, hu, v, hv, rfl⟩ := mem_append.1 h
+    simp only [most] at hm
+    split at hm
+    · next a b ha hb =>
+      obtain rfl := Option.some.inj hm
+      rw [List.length_append]
+      exact Nat.add_le_add (le_most ha hu) (le_most hb hv)
+    · simp at hm
+  | union r s, w, m, hm, h => by
+    simp only [most] at hm
+    split at hm
+    · next a b ha hb =>
+      obtain rfl := Option.some.inj hm
+      rcases mem_union.1 h with h | h
+      · exact (le_most ha h).trans (le_max_left _ _)
+      · exact (le_most hb h).trans (le_max_right _ _)
+    · simp at hm
+  | inter r s, w, m, hm, h => by
+    obtain ⟨hr, hs⟩ := mem_inter.1 h
+    simp only [most] at hm
+    split at hm
+    · next a b ha hb =>
+      obtain rfl := Option.some.inj hm
+      exact le_min (le_most ha hr) (le_most hb hs)
+    · next a ha _ =>
+      obtain rfl := Option.some.inj hm
+      exact le_most ha hr
+    · next a _ hb =>
+      obtain rfl := Option.some.inj hm
+      exact le_most hb hs
+    · simp at hm
+  | star r, w, m, hm, h => by
+    simp only [most] at hm
+    split at hm
+    · next h0 =>
+      obtain rfl := Option.some.inj hm
+      obtain ⟨ws, rfl, hws⟩ := Language.mem_kstar.1 h
+      have : ws.flatten = [] := List.flatten_eq_nil_iff.2 fun u hu =>
+        List.length_eq_zero_iff.1 (Nat.le_zero.1 (le_most h0 (hws u hu)))
+      rw [this, List.length_nil]
+    · simp at hm
+  | loop lo hi r, w, m, hm, h => by
+    obtain ⟨n, _, hhi, h⟩ := mem_loop.1 h
+    obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 hm
+    exact (mem_pow_le (fun _ h => le_most hk h) n h).trans (Nat.mul_le_mul_right _ hhi)
+
 theorem noWord_spec {fuel : ℕ} {r : Regex} {lo : ℕ} {hi : Option ℕ}
     (h : noWord fuel r lo hi = true) {w : Text} (hlo : lo ≤ w.length)
     (hhi : ∀ n ∈ hi, w.length ≤ n) : w ∉ r.language := by
   intro hw
+  unfold noWord at h
+  split at h
+  · next hlen =>
+    simp only [Bool.or_eq_true, Option.any_eq_true, decide_eq_true_eq] at hlen
+    rcases hlen with ⟨m, hm, hlt⟩ | ⟨n, hn, hlt⟩
+    · have := le_most hm hw
+      omega
+    · have := hhi n hn
+      have := least_le hw
+      omega
   have hstart : ∃ s ∈ (if r = none then [] else [r]), w.take lo ++ w.drop lo ∈ s.language := by
     rw [List.take_append_drop]
     split
@@ -741,16 +854,11 @@ theorem noWord_spec {fuel : ℕ} {r : Regex} {lo : ℕ} {hi : Option ℕ}
     · exact ⟨r, by simp, hw⟩
   obtain ⟨s, hs, hmem⟩ := mem_after (n := lo) (by simpa using hlo) hstart
   have hexplored : ∀ new, Explored ∅ new := fun _ _ h => absurd h (by simp)
-  unfold noWord at h
   dsimp only at h
   split at h
   · exact explore_spec (hexplored _) h (by simp) s (.inr hs) hmem
-  · next n =>
-    simp only [Bool.or_eq_true, decide_eq_true_eq] at h
-    have := hhi n rfl
-    rcases h with h | h
-    · omega
-    · exact explore_spec (hexplored _) h (by simp; omega) s (.inr hs) hmem
+  · have := hhi _ rfl
+    exact explore_spec (hexplored _) h (by simp; omega) s (.inr hs) hmem
 
 theorem same_spec {fuel : ℕ} {r s : Regex} {b : Bool} (h : same fuel r s = some b) :
     b = true ∧ r.language = s.language := by

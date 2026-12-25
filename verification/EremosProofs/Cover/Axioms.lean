@@ -2,6 +2,7 @@ import Eremos.Cover.Axioms
 import EremosProofs.Bridge
 import EremosProofs.Cover.Given
 import EremosProofs.Cover.Position
+import EremosProofs.Cover.TextAxioms
 import EremosProofs.LinearReal
 import EremosProofs.Polynomial
 import EremosProofs.Quantifier
@@ -1072,6 +1073,142 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         · simp
   · exact fieldCovers_sound hp hM hspec
 
+omit hp hM in
+/-- The length of a string from those of its parts. -/
+theorem node_length_sound {get : Nat → Option Linear} {name : Option Nat} {v : Nat → SmtValue} {i : Nat}
+    {n : Node} (hspec : n.op.Spec (n.args.map v) (v i))
+    (hget : ∀ a x, get a = some x → ∃ s : Text, v a = textValue s ∧ x.eval (numOf v) = s.length)
+    (hname : ∀ j, name = some j → ∃ s : Text, v i = textValue s ∧ v j = .Numeral s.length)
+    {x : Linear} (h : n.length name get = some x) :
+    ∃ s : Text, v i = textValue s ∧ x.eval (numOf v) = s.length := by
+  have hterm : ∀ y : Linear, name.map Linear.term = some y →
+      ∃ s : Text, v i = textValue s ∧ y.eval (numOf v) = s.length := by
+    intro y hy
+    obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hy
+    obtain ⟨s, hs, hj⟩ := hname j hj
+    exact ⟨s, hs, by rw [Linear.eval_term, numOf_numeral hj]⟩
+  obtain ⟨op, args⟩ := n
+  simp only [Node.length] at h
+  split at h
+  · next s =>
+    obtain rfl := Option.some.inj h
+    obtain ⟨vs, u, hus, _, hm, hw⟩ := spec_text hspec
+    obtain rfl := List.map_eq_nil_iff.1 hus.symm
+    cases hm with | value h =>
+    obtain rfl := Option.some.inj h
+    exact ⟨s, hw, by simp⟩
+  · next a b =>
+    split at h
+    · next y z hy hz =>
+      split at h
+      · obtain rfl := Option.some.inj h
+        obtain ⟨s, u, w, ha, hb, hm, hi⟩ := spec_text_two rfl hspec
+        cases hm with | value h =>
+        obtain rfl := Option.some.inj h
+        obtain ⟨s', hs', hy⟩ := hget _ _ hy
+        obtain ⟨u', hu', hz⟩ := hget _ _ hz
+        obtain rfl := text_inj ha hs'
+        obtain rfl := text_inj hb hu'
+        refine ⟨s ++ u, hi, ?_⟩
+        rw [Linear.eval_add, hy, hz, List.length_append]
+        push_cast
+        rfl
+      · exact hterm _ h
+    · exact hterm _ h
+  · exact hterm _ h
+
+omit hp hM in
+theorem lengthNodes_sound {r j : Nat} (h : p.lengthNodes.getD r none = some j) :
+    p.nodes[j]? = some ⟨.text .length, [r]⟩ := by
+  have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size) (r j : Nat),
+      (Nat.fold n (init := Array.replicate p.nodes.size none) fun i h named =>
+        match p.nodes[i]'(by omega) with
+        | ⟨.text .length, [r]⟩ =>
+          if (named.getD r none).isNone then named.setIfInBounds r (some i) else named
+        | _ => named).getD r none = some j → p.nodes[j]? = some ⟨.text .length, [r]⟩ := by
+    intro n
+    induction n with
+    | zero =>
+      intro _ r j h
+      simp only [Nat.fold_zero, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at h
+      split at h <;> simp at h
+    | succ n ih =>
+      intro hn r j h
+      rw [Nat.fold_succ] at h
+      have ih := ih (by omega)
+      split at h
+      · next r' hr' =>
+        split at h
+        · rw [Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds] at h
+          split at h
+          · next heq =>
+            split at h
+            · obtain rfl := Option.some.inj h
+              rw [Array.getElem?_eq_getElem (by omega), hr', heq]
+            · simp at h
+          · rw [← Array.getD_eq_getD_getElem?] at h; exact ih _ _ h
+        · exact ih _ _ h
+      · exact ih _ _ h
+  exact key p.nodes.size le_rfl r j h
+
+theorem lengths_sound {i : Nat} {x : Linear} (h : p.lengths.getD i none = some x) :
+    ∃ s : Text, p.den M i = textValue s ∧ x.eval (numOf (p.den M)) = s.length := by
+  have key : ∀ (n : Nat) (hn : n ≤ p.nodes.size),
+      (∀ i x, (Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array (Option Linear)))
+        fun i h done => done.push ((p.nodes[i]'(by omega)).length (p.lengthNodes.getD i none)
+          (done.getD · none))).getD i none = some x →
+          ∃ s : Text, p.den M i = textValue s ∧ x.eval (numOf (p.den M)) = s.length) ∧
+      (Nat.fold n (init := (Array.mkEmpty p.nodes.size : Array (Option Linear)))
+        fun i h done => done.push ((p.nodes[i]'(by omega)).length (p.lengthNodes.getD i none)
+          (done.getD · none))).size = n := by
+    intro n
+    induction n with
+    | zero => intro _; simp
+    | succ n ih =>
+      intro hn
+      obtain ⟨hget, hsize⟩ := ih (by omega)
+      rw [Nat.fold_succ]
+      refine ⟨fun i x h => ?_, by rw [Array.size_push, hsize]⟩
+      rw [Array.getD_eq_getD_getElem?, Array.getElem?_push] at h
+      split at h
+      · next hi =>
+        rw [hsize] at hi
+        subst hi
+        refine node_length_sound (p.spec hp hM (by omega)) hget (fun j hj => ?_) h
+        have hnode := lengthNodes_sound hj
+        obtain ⟨hj, heq⟩ := Array.getElem?_eq_some_iff.1 hnode
+        have hspec := p.spec hp hM hj
+        rw [heq] at hspec
+        obtain ⟨s, u, hs, hm, hu⟩ := spec_text_one rfl hspec
+        cases hm with | value h =>
+        obtain rfl := Option.some.inj h
+        exact ⟨s, hs, hu⟩
+      · rw [← Array.getD_eq_getD_getElem?] at h; exact hget i x h
+  exact (key p.nodes.size le_rfl).1 i x h
+
+/-- What the axioms about strings use agrees with the values of the nodes. -/
+theorem textTables_right : (p.tables.text p).Right (p.den M) where
+  node i n h := by
+    obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 h
+    exact p.spec hp hM hi
+  linear i := linears_sound (fun i hi => p.spec hp hM (i := i) hi) i
+  length i x h := lengths_sound hp hM h
+  int i h := eq_numeral_of_typeof (Problem.typeof_den hM h)
+  string i h := by
+    obtain ⟨s, _, hs⟩ := eq_text_of_typeof (Problem.typeof_den hM h)
+    exact ⟨s, hs⟩
+  valid i s h := by
+    refine valid_of_typeof fun hnone => ?_
+    by_cases hi : i < p.nodes.size
+    · obtain ⟨s', hs'⟩ := Problem.exists_sortOf hp hi
+      have := Problem.typeof_den hM hs'
+      rw [h, hnone] at this
+      exact s'.toSmt_ne_none this.symm
+    · rw [Problem.den, Problem.term, Problem.terms,
+        Problem.fold_getD_of_le _ _ _ (Nat.le_of_not_lt hi)] at h
+      change __smtx_model_eval M .None = _ at h
+      simp [textValue, __smtx_model_eval] at h
+
 theorem Axiom.covers_sound {index : Index} {known : Option Known}
     (hknown : ∀ k, known = some k → k.Right p M) (a : Axiom) :
     ∀ c ∈ a.covers p p.tables index known, Holds c (p.den M) := by
@@ -1098,6 +1235,7 @@ theorem Axiom.covers_sound {index : Index} {known : Option Known}
   | position b => exact b.covers_sound hp hM
   | combine w e others => exact combineCovers_sound hp hM
   | element e => exact e.covers_sound hp hM
+  | text a atoms => exact a.covers_sound (textTables_right hp hM) atoms
   | value | row | default | entry | elsewhere | finite => exact given
 
 end

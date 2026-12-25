@@ -258,13 +258,44 @@ def explore (short : Bool) : Nat → Std.HashSet Regex → List Regex → Bool
         let next := (successors new).filter (!seen.contains ·)
         next.isEmpty || explore short n seen next
 
+/-- No string that it matches is shorter than this. -/
+def least : Regex → Nat
+  | none | star _ | comp _ => 0
+  | text s => s.length
+  | range _ _ => 1
+  | append r s => r.least + s.least
+  | union r s => min r.least s.least
+  | inter r s => max r.least s.least
+  | loop lo _ r => lo * r.least
+
+/-- No string that it matches is longer than this, if there is a number. -/
+def most : Regex → Option Nat
+  | none => some 0
+  | text s => some s.length
+  | range _ _ => some 1
+  | append r s => match r.most, s.most with
+    | some m, some n => some (m + n)
+    | _, _ => .none
+  | union r s => match r.most, s.most with
+    | some m, some n => some (max m n)
+    | _, _ => .none
+  | inter r s => match r.most, s.most with
+    | some m, some n => some (min m n)
+    | some m, .none | .none, some m => some m
+    | .none, .none => .none
+  | star r => if r.most = some 0 then some 0 else .none
+  | comp _ => .none
+  | loop _ hi r => r.most.map (hi * ·)
+
 /-- Whether it matches no string with a length from `lo` to `hi`, or from `lo` on. The answer is
 also `false` if that takes more than `fuel` steps to find out. -/
 def noWord (fuel : Nat) (r : Regex) (lo : Nat) (hi : Option Nat) : Bool :=
-  let start := after lo (if r = none then [] else [r])
-  match hi with
-  | .none => explore false fuel ∅ start
-  | some h => h < lo || explore true (h - lo) ∅ start
+  if r.most.any (· < lo) || hi.any fun h => h < lo || h < r.least then true
+  else
+    let start := after lo (if r = none then [] else [r])
+    match hi with
+    | .none => explore false fuel ∅ start
+    | some h => explore true (h - lo) ∅ start
 
 /-- Whether two expressions match the same strings, if that can be found out. -/
 def same (fuel : Nat) (r s : Regex) : Option Bool :=

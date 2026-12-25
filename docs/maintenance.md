@@ -109,6 +109,13 @@ positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Co
 adds the nodes, and one of `bitCovers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean) has the
 cover, which [`Cover/Position.lean`](../verification/EremosProofs/Cover/Position.lean) proves.
 
+For an operator on strings, add a case to `Meaning` in
+[`Cover/TextAxioms.lean`](../Eremos/Cover/TextAxioms.lean) that says what the result is in terms of
+lengths, parts and first occurrences, and prove it in
+[its counterpart](../verification/EremosProofs/Cover/TextAxioms.lean). `define` in
+[`Cover/Graph.lean`](../Eremos/Cover/Graph.lean) adds the terms that it needs. If that takes more
+terms without an end, `expand` adds them one step at a time, when the search asks for it.
+
 Quantifiers hold in a model if a search for a counterexample is refuted, so that search needs to know
 all that the model says. If a value of a new sort or operator can be in a model, then add an axiom
 to `Known.covers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean), with its proof in
@@ -163,15 +170,15 @@ scripts/benchmark.py DIR --solver OLD --solver NEW
 ```
 
 To run all of SMT-LIB that is in scope, or a sample of it, use patterns for the logics. Logos has
-no floating point, and the search does little for strings:
+no floating point:
 
 ```sh
-scripts/benchmark.py DIR --logic '*' --without '*FP*' --without 'QF_S*' \
+scripts/benchmark.py DIR --logic '*' --without '*FP*' \
   --count 40 --timeout 5 --reasons 20 --output scratch/results.jsonl
 ```
 
 Start the same command again to continue a run that was stopped. `--all --count 0` runs every
-file, which are about 263,000. An answer that contradicts the status in a file is listed at the
+file, which are about 370,000. An answer that contradicts the status in a file is listed at the
 end.
 
 Compare with cvc5 in its safe mode, with `--safe-mode=safe` as the last option. It rejects some

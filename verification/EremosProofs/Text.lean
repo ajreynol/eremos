@@ -100,6 +100,26 @@ theorem eq_text_of_typeof {v : SmtValue} (h : __smtx_typeof_value v = .Seq .Char
   obtain ⟨s, hs, rfl⟩ := eq_text_of_typeof_seq hq
   exact ⟨s, hs, rfl⟩
 
+/-- A string that has a type is made of characters that SMT-LIB has. -/
+theorem valid_of_typeof : ∀ {s : Text}, __smtx_typeof_value (textValue s) ≠ .None → s.valid = true
+  | [], _ => rfl
+  | c :: s, h => by
+    rw [textValue, __smtx_typeof_value, native_pack_string] at h
+    simp only [List.map_cons, native_pack_seq, __smtx_typeof_seq_value, native_ite, native_Teq,
+      decide_eq_true_eq] at h
+    split at h
+    · next hv =>
+      have hs : Text.valid s = true := valid_of_typeof (by
+        rw [textValue, __smtx_typeof_value, native_pack_string]
+        exact fun h' => h (h'.symm ▸ rfl))
+      have ht := typeof_text hs
+      rw [textValue, __smtx_typeof_value, native_pack_string] at ht
+      rw [ht, SmtType.Seq.injEq] at hv
+      obtain ⟨d, hd, hc⟩ := eq_char_of_typeof hv
+      obtain rfl := SmtValue.Char.inj hc
+      exact Text.valid_cons.2 ⟨char_valid_iff.1 hd, hs⟩
+    · simp at h
+
 /-! ## Regular expressions -/
 
 theorem str_valid_iff {s : Text} : native_re_str_valid (chars s) = true ↔ s.valid = true := by

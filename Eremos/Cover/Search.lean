@@ -4,6 +4,7 @@ import Eremos.Cover.Heap
 import Eremos.Cover.Match
 import Eremos.Cover.Nonlinear
 import Eremos.Cover.Project
+import Eremos.Cover.Strings
 import Eremos.Engine
 
 /-!
@@ -135,6 +136,8 @@ inductive Request where
   | transfer (e n : Nat)
   /-- Whether the positions of two bits of one term are equal. -/
   | collide (n m : Nat)
+  /-- More about strings. -/
+  | text (need : TextNeed)
 deriving Inhabited
 
 /-- What was added to the search at one time. -/
@@ -1211,6 +1214,17 @@ def sketch (ctx : Context) (s : Search) : Sketch where
   real t d := d.span.closest ((numberIn ctx s t).getD 0)
   matters := if ctx.justify then (s.relevant[·]!) else fun _ => true
   usual := ctx.justify
+
+/-- What the cell says about strings. -/
+def textView (ctx : Context) (s : Search) : TextView :=
+  let value (x : Linear) : Int := x.terms.foldl (init := x.const) fun n (t, k) =>
+    n + k * closest ((solutionOf ctx s (.term t)).getD 0).floor s.doms[t]!.itv
+  { graph := ctx.graph, doms := s.doms, classes := s.classes, value
+    matters := fun i =>
+      !ctx.justify || s.relevant[i]! || ctx.graph.shared.contains i || ctx.graph.defined.contains i
+    codes := ctx.graph.ground.filterMap fun i => match ctx.graph.nodes[i]! with
+      | ⟨.text .toCode, [t]⟩ => if 0 ≤ value (.term i) then some (i, t) else none
+      | _ => none }
 
 /-- The most pivots for one cell. -/
 def maxPivots : Nat := 2000
@@ -2415,6 +2429,17 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       if let some (t, d) := split then
         guess t d
         return ← loop limit restarts nextRestart
+      let mut words := {}
+      unless ctx.graph.defined.isEmpty do
+        modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+        match (textView ctx s).solve with
+        | .needs (.split t d :: _) =>
+          guess t d
+          return ← loop limit restarts nextRestart
+        | .needs [] => return .done (.unknown "strings that differ in the cell")
+        | .needs needs => return .grow (needs.map .text)
+        | .words all => words := all
+        | .unknown why => return .done (.unknown why)
       let (undecided, pairs) := shared ctx s
       modify fun s => { s with work := s.work + ctx.graph.nodes.size }
       -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
@@ -2459,7 +2484,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
       unless requests.isEmpty do return .grow requests
       let passed := ctx.justify && !s.examined && s.models % maxModels == maxModels - 1
       if !s.examined && !passed then
-        let b := (sketch ctx s).build
+        let b := { sketch ctx s with texts := words }.build
         modify fun s => { s with work := s.work + ctx.graph.nodes.size }
         let holds := ctx.problem.asserts.all fun a => b.values[a]! == some (.bool true)
         -- The assertions do not say what the instances of a quantifier are.
@@ -2562,7 +2587,8 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
       | _ => false
     greatest := 2 ^ 64 * g.greatest
     justify := quantified
-    grows := ctx.grows && (equations.enabled || quantified || !g.powers.isEmpty) }
+    grows := ctx.grows &&
+      (equations.enabled || quantified || !g.powers.isEmpty || !g.defined.isEmpty) }
   let grow {α : Type} (a : Array α) (x : α) : Array α := a ++ Array.replicate (n - start) x
   let fresh := (Array.range' start (n - start)).map fun i => domOfSort g.sorts[i]!
   let mut s := s
@@ -2646,6 +2672,18 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       for i in (← Graph.refute q) do
         let c ← add i true
         covers := covers.push (c, .instance i)
+    | .text need => match need with
+      | .split .. => pure ()
+      | .say a => Graph.say a
+      | .expand i length => Graph.expand i length
+      | .define i => Graph.define i
+      | .occurrence r j => Graph.addOccurrence r j
+      | .differ e => Graph.addTextDifference e
+      | .character t k => Graph.addCharacter t k
+      | .equation a b =>
+        let i ← Graph.addEquation a b
+        Graph.define i
+        modify fun g => { g with shared := g.shared.insert i }
     | .equation a b =>
       let i ← match (← get).index[(⟨.eq, [b, a]⟩ : Node)]? with
         | some i => pure i
@@ -2785,9 +2823,9 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
         plans := g.plans.insert i (patterns.map (g.plan i)) }
     else g
   let axioms := g.axioms { p with nodes := g.nodes } start
-  let g := { g with pending := #[] }
+  let g := { g with pending := #[], stated := g.clauses.size }
   let comparisons := axioms.filterMap fun
-    | (_, .default ..) | (_, .elsewhere ..) => none
+    | (_, .default ..) | (_, .elsewhere ..) | (_, .text ..) => none
     | ([(i, _), (j, _), (k, _)], _) => some (i, j, k)
     | _ => none
   let added := new.filterMap fun
@@ -2811,7 +2849,10 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
       structural := #[], divisions := #[], words := #[], numbers := #[] }
     let start := g.nodes.size
     let (new, g) := (addRequests requests).run g
-    rounds p limit g start new ctx { s with work := s.work + g.nodes.size } rich depth
+    if requests.any (· matches .text _) && new.isEmpty && g.nodes.size == start &&
+        g.clauses.size == g.stated && g.pending.isEmpty then
+      (.unknown "nothing more to say about strings", g, s)
+    else rounds p limit g start new ctx { s with work := s.work + g.nodes.size } rich depth
   match (run.run ctx).run s with
   | (.done .unsat, s) => (.refuted, g, s)
   | (.done (.sat m), s) | (.done (.candidate m), s) => (.model m none, g, s)

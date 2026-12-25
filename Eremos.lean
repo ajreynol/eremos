@@ -12,6 +12,8 @@ import Eremos.Cover.Project
 import Eremos.Cover.Sample
 import Eremos.Cover.Search
 import Eremos.Cover.Simplex
+import Eremos.Cover.Strings
+import Eremos.Cover.TextAxioms
 import Eremos.Dom
 import Eremos.Engine
 import Eremos.Equality

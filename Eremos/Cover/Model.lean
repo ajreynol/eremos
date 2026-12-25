@@ -183,6 +183,8 @@ structure Sketch where
   matters : Nat → Bool := fun _ => true
   /-- Whether arrays have the element that they have most often at all other indices. -/
   usual : Bool := false
+  /-- The words for strings, by the roots of their classes. -/
+  texts : Std.HashMap Nat Text := {}
 
 /-- A term that does not get the value that it has in the cell. -/
 inductive Wrong where
@@ -329,7 +331,7 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
       | _ => none
     modifyGet fun b =>
       let n := b.count.getD .string 0
-      let v := literal.getD (.text (Supply.textOf n))
+      let v := (cell.texts[r]?.map Val.text <|> literal).getD (.text (Supply.textOf n))
       (some v, { b with
         classes := b.classes.insert r v, count := b.count.insert .string (n + 1) })
   | some (.declared s) =>
@@ -588,6 +590,7 @@ def Graph.given (g : Graph) (m : Model) (values : Array (Option Val)) : Graph :=
   return { g with
     model := some m, values := all, elements, told := {}, tests := {}, choices := {}, loose := true
     instances := {}, shared := {}, bits := {}, positions := {}, synthetic := {}, roots := #[]
+    said := {}, clauses := #[], stated := 0, defined := {}
     asked := {}, same := {}, overlaps := {}, compared := {}, kept := {}, wanted := #[]
     pending := #[], current := 0 }
 
