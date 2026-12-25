@@ -951,8 +951,8 @@ list, and at all others. This showed three things that such a search needs:
   at `i`, so an array that is written somewhere is [looked for](../Eremos/Cover/Project.lean) there.
   Otherwise the term is some array of the sort, with the elements written into it that the
   counterexample reads.
-- **An index that has to differ from another** is only a term of the search, so no assertion says that
-  the two values are different. The search splits until they are.
+- **An index that has to differ from another** can be a term of the search only, so no assertion says
+  that the two values are different. The search splits until they are.
 
 Program verifiers for heaps write many such problems, with an array for each object. Of 3,000
 development files from all logics, 75 are in ABV, ALIA and ANIA, and of these it solves 56 instead of
@@ -960,9 +960,12 @@ development files from all logics, 75 are in ABV, ALIA and ANIA, and of these it
 
 **An instance can need two terms at once.** For `select(select(store(a, i, w), v[j]), u[j]) = c`, the
 values `v[j] = i` and `u[j] = k` refute the model, where `w` has another element at `k`, but each of them
-alone does not. Then the search counts the values of `v[j]` instead. To replace one element at a time by
-the value of a term, if that still gives a counterexample, does not help: of 450 files it gains 2 and
-loses 5.
+alone does not. Then the search counts the values of `v[j]` instead. Two ideas did not help. To replace
+one element at a time by the value of a term, if that still gives a counterexample, gains 2 of 450 files
+and loses 5. To search for the counterexample again, with values that terms of the problem have, solves
+342 of 551 files, and so does the search without it. What helps is less: an instance only has the
+elements that the counterexample reads, since others bring in numbers that mean nothing, and it prefers
+terms of the problem to those of other instances.
 
 **What is missing:** constant arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term;
 an order for indices that are arrays or datatypes, without which such an array has at most one

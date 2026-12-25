@@ -631,6 +631,21 @@ def array (assertions : String) : List String := Script.output (
   (declare-const d (Array (_ BitVec 8) (Array (_ BitVec 8) (_ BitVec 2))))
   (declare-const u (_ BitVec 8))
   (assert (not (exists ((e (Array (_ BitVec 8) (_ BitVec 2)))) (= d (store c u e)))))" == ["sat"]
+-- Memory where the block to write is one that a pointer in it says.
+def pointers (rest : String) : List String := answer s!"
+  (declare-const c (Array (_ BitVec 8) (Array (_ BitVec 8) (_ BitVec 8))))
+  (declare-const d (Array (_ BitVec 8) (Array (_ BitVec 8) (_ BitVec 8))))
+  (declare-const u (_ BitVec 8)) (declare-const v (_ BitVec 8))
+  (declare-const s (_ BitVec 8)) (declare-const t (_ BitVec 8))
+  (define-fun p () (_ BitVec 8) (select (select c u) v))
+  (assert (forall ((e (Array (_ BitVec 8) (_ BitVec 8)))) (= p (select (select (store c p e) s) t))))
+  {rest}"
+
+#guard pointers "" == ["sat"]
+#guard pointers "(assert (= p s))" == ["unsat"]
+#guard pointers "(assert (distinct (select c s) (select d s)))
+  (assert (forall ((e (Array (_ BitVec 8) (_ BitVec 8))))
+    (= (select (select d u) v) (select (select (store d p e) s) t))))" == ["sat"]
 -- A sort that is only the one of a field has values in a model too.
 #guard answer "(declare-sort V 0) (declare-datatype M ((mk (code Int) (data V))))
   (declare-const a (Array Int M)) (declare-const u Int)

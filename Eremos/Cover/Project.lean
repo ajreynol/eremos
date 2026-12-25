@@ -278,14 +278,16 @@ def arguments (c : Counter) (v : Nat) : List Nat :=
       | none => []
     else []
 
-/-- Any term with the value of `v`: one that has to be equal to it, or else the first one. -/
+/-- Any term with the value of `v`: one that has to be equal to it, or else the first one. Terms of
+the problem say more than those that instances have made up. -/
 def anyWith (c : Counter) (v : Nat) (value : Val) : Option Nat :=
-  let sort := c.graph.sorts[v]!
-  let good (t : Nat) : Bool :=
-    t < c.size && c.graph.sorts[t]! == sort && c.graph.value t == some value
-  let equal := c.graph.uses.equations[v]!.findSome? fun e =>
-    if c.doms[e]!.itv.isTrue then c.graph.nodes[e]!.args.find? good else none
-  equal <|> c.graph.ground.find? good
+  let g := c.graph
+  let good (old : Bool) (t : Nat) : Bool :=
+    t < c.size && g.sorts[t]! == g.sorts[v]! && g.value t == some value &&
+      (!old || g.generation[t]! == 0)
+  let equal (old : Bool) := g.uses.equations[v]!.findSome? fun e =>
+    if c.doms[e]!.itv.isTrue then g.nodes[e]!.args.find? (good old) else none
+  equal true <|> g.ground.find? (good true) <|> equal false <|> g.ground.find? (good false)
 
 /-- The value of a term of a quantifier's body, for these values of the variables. -/
 partial def evaluate (g : Graph) (env : List ((Nat × Srt) × Val)) (a : Nat) :
@@ -369,8 +371,10 @@ def written (c : Counter) (v : Nat) (value : Val) : Option (Nat × Nat) :=
           | _ => none
     | _ => none
 
-/-- A term for an array `v` with this value. -/
-partial def arrayTerm (c : Counter) (v : Nat) (value : Val) : GraphM (Option Nat) := do
+/-- A term for an array `v` with this value if it is `exact`, and otherwise only with its elements
+where the counterexample looks. Other elements would bring in numbers that mean nothing. -/
+partial def arrayTerm (c : Counter) (v : Nat) (value : Val) (exact : Bool) :
+    GraphM (Option Nat) := do
   let g := c.graph
   if let some (a, i) := c.written v value then return some (← Graph.add ⟨.read, [a, i]⟩)
   -- The indices that the counterexample looks at, each with the node that has the element.
@@ -383,11 +387,11 @@ partial def arrayTerm (c : Counter) (v : Nat) (value : Val) : GraphM (Option Nat
   -- The array to start with has the same elements elsewhere, if there is one.
   let differences (x : Val) : List Val :=
     let indices := looks.map (·.1) ++
-      if x.base == value.base then (x.entries ++ value.entries).map (·.1) else []
+      if exact && x.base == value.base then (x.entries ++ value.entries).map (·.1) else []
     (indices.filter fun i => x.read i != value.read i).eraseDups
   let arrays := g.ground.toList.filterMap fun t =>
     if t < c.size && g.sorts[t]! == some value.srt then
-      (g.value t).map fun x => (t, if x.base == value.base then 0 else 1, differences x)
+      (g.value t).map fun x => (t, if !exact || x.base == value.base then 0 else 1, differences x)
     else none
   let better (a b : Nat × Nat × List Val) : Bool :=
     a.2.1 < b.2.1 || a.2.1 == b.2.1 && a.2.2.length < b.2.2.length
@@ -406,7 +410,7 @@ partial def arrayTerm (c : Counter) (v : Nat) (value : Val) : GraphM (Option Nat
     let element ← match look.bind fun (_, _, r) => c.anyWith r x, x with
       | some t, _ => pure (some t)
       | none, .array .. | none, .updated .. => match look with
-        | some (_, _, r) => c.arrayTerm r x
+        | some (_, _, r) => c.arrayTerm r x exact
         | none => Graph.nodeOf x
       | none, _ => Graph.nodeOf x
     let (some index, some element) := (index, element) | return none
@@ -454,7 +458,7 @@ def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.H
           | some t => pure t
           | none =>
             let isArray := value matches .array .. | .updated ..
-            if let some t ← (if isArray then c.arrayTerm v value else pure none) then pure t
+            if let some t ← (if isArray then c.arrayTerm v value exact else pure none) then pure t
             else
               let some t ← Graph.nodeOf value | return none
               pure t

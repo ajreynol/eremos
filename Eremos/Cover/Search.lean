@@ -2060,11 +2060,15 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
     match ctx.graph.equation u v with
     | none => some (.inr (.equation u v))
     | some e =>
-      if s.doms[e]!.point?.isNone then some (.inl (e, .bool true))
-      -- Nothing else needs this equation, so its value in the model is not checked.
-      else if s.doms[e]!.itv.isFalse then split e
-      else none
-  b.wrong.findSome? fun
+      if s.doms[e]!.point?.isNone then some (.inl (e, .bool true)) else none
+  -- No assertion needs these comparisons, so the model was not checked for them. But what is wrong
+  -- can follow from one, such as that two indices are different.
+  let asked := fun (_ : Unit) => ctx.graph.shared.toList.findSome? fun e => do
+    let n := ctx.graph.nodes[e]!
+    let known ← s.doms[e]!.point?
+    let .bool value ← n.op.eval {} (← n.args.mapM (b.values[·]!)) | none
+    if value == (known != 0) then none else split e
+  let found := b.wrong.findSome? fun
     | .value i =>
       match ctx.graph.nodes[i]! with
       | ⟨.select _ c _, [x]⟩ | ⟨.test _ c, [x]⟩ => match s.doms[x]! with
@@ -2090,6 +2094,7 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
         | some (u, v) => compare u v
         | none => split i
     | .equal u v => compare u v
+  found <|> asked ()
 
 /-- The most equations between bit-vectors to look at together. -/
 def maxLines : Nat := 500
@@ -2928,13 +2933,17 @@ partial def counterexamples (limit : Nat) (g : Graph) (s : Search) (m : Model) (
       for q in failed do
         let vars := witnessesOf h q
         let chosen := c.improve q (vars.map fun v => (v, b'.values[v]!)) (s.marks.map (·.2)).toList
-        -- Those terms that say most, if the instance is false in the model.
-        let choose (exact : Bool) : Option Request := do
+        -- Those terms that say most, if the instance is false in the model. New terms can have no
+        -- value there, and then it may not say anything about this model.
+        let choose (exact certain : Bool) : Option Request := do
           let (terms, g') := (c.terms vars exact chosen).run given
           let terms ← terms
           let (i, g') := (Graph.instantiate q terms).run g'
-          if g'.value i.result == some (.bool true) then none else some (.counter c q vars exact chosen)
-        let some r := choose false <|> choose true | return (none, work)
+          let value := g'.value i.result
+          if value == some (.bool true) || certain && value.isNone then none
+          else some (.counter c q vars exact chosen)
+        let some r := choose false true <|> choose true true <|> choose false false <|>
+          choose true false | return (none, work)
         requests := r :: requests
       active := active.filter (!failed.contains ·)
       if active.isEmpty then return (some requests, work)
