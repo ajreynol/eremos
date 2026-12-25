@@ -147,6 +147,15 @@ inductive Outcome where
   | examine (b : Build)
 deriving Inhabited
 
+/-- What the search does next. -/
+inductive Move where
+  | again
+  | guess (t : Nat) (d : Dom)
+  /-- Split on a sum, or on another term, and count that. -/
+  | sum (t : Nat) (d : Dom)
+  | stop (outcome : Outcome)
+deriving Inhabited
+
 /-- The state of the search: that of the core, and what it needs for everything else. -/
 structure Search extends Core where
   /-- What was added above level `0`, those looked at at higher levels last. -/
@@ -1000,11 +1009,11 @@ def guess (t : Nat) (d : Dom) : SearchM Unit := do
     modify fun s => { s with levels := s.levels.push s.trail.size, followed := false, late := false }
     let _ ← assign t d none
 
-/-- Split on a comparison that `separate` has found. -/
-def guessOrder (found : Nat × Nat) : SearchM Unit := do
+/-- Take note of a comparison that `separate` has found, to split on it. -/
+def guessOrder (found : Nat × Nat) : SearchM Move := do
   let (t, place) := found
   modify fun s => { s with separated := place }
-  guess t (.bool (← get).phase[t]!)
+  return .guess t (.bool (← get).phase[t]!)
 
 /-- Split on a sum, or on another term, and count that. -/
 def trySum (t : Nat) (d : Dom) : SearchM Unit := do
@@ -2307,6 +2316,193 @@ def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
   let chosen := chosen.toList.mergeSort fun a b => a.generation ≤ b.generation
   return ((chosen.take maxInstances).map .instance, early.size < found.size)
 
+/-- What to do in a cell in which every Boolean that matters has a value. The search does that when this has
+returned, because a reference to an old state would let every change copy what is in it. -/
+def choose : SearchM Move := do
+  let ctx ← read
+  let a := ctx.arithmetic
+  -- Every Boolean that matters has a value.
+  modify fun s =>
+    let bounds := s.bounds
+    let s := { s with bounds := {} }
+    { s with bounds := bounds.sync }
+  checkCuts
+  if (← get).conflict.isNone then checkCircles
+  if (← get).conflict.isSome then return .again
+  let s ← get
+  if let some (c, a) := combine ctx s then
+    modify fun s => Id.run do
+      let batch := { level := s.levels.size, covers := #[s.starts.size] }
+      let s := (s.addAxiom c a).look ctx batch
+      return if s.levels.isEmpty then s else { s with batches := s.batches.push batch }
+    return .again
+  if let some (t, d) := undecidedDivisor ctx s then
+    return .guess t d
+  -- The values of the nodes in the candidate that the simplex suggests, if the problem does not grow.
+  let mut values := #[]
+  unless ctx.grows do
+    -- The candidate has the values of the simplex if those are integers. To see that they make
+    -- terms equal that have to differ, it is not needed.
+    if ctx.linear && (fractional a s).isNone then
+      if let some found := separate ctx s then
+        return ← guessOrder found
+    for suggest in if ctx.linear then [true] else [true, false] do
+      let m := candidate ctx.problem a s suggest
+      modify fun s => { s with work := s.work + ctx.problem.nodes.size }
+      let found := ctx.problem.values m
+      if ctx.problem.asserts.all (found.getD · none == some (.bool true)) then return .stop <| .done (.candidate m)
+      if suggest then values := found
+  if ctx.rich then
+    if let some found := separate ctx s true then
+      return ← guessOrder found
+    let (split, bits) := positions ctx s
+    if let some (t, d) := split then
+      return .guess t d
+    unless bits.isEmpty do return .stop <| .grow bits
+  if ctx.grows then
+    -- With products, the numbers can grow so much that splitting on fractions does not end.
+    if (ctx.linear || s.fractions < maxFractions) && (fractional a s).isSome then
+      modify fun s => { s with fractions := s.fractions + 1 }
+      checkRows
+      if (← get).conflict.isSome then return .again
+      if let some (t, x) := fractionalSum ctx (← get) then
+        return .sum t (integral x)
+      if let some (t, x) := fractional a (← get) then
+        return .guess t (integral x)
+      -- What follows needs the state from before.
+      return .again
+    modify fun s => { s with fractions := s.fractions - 1 }
+    if let some found := separate ctx s then
+      return ← guessOrder found
+    if let some (t, d) := mismatchedWord ctx s then
+      modify fun s => { s with work := s.work + ctx.words.size }
+      return .guess t d
+    let elements := missingElements ctx s
+    unless elements.isEmpty do return .stop <| .grow elements
+    if let some q := undecidedElement ctx s then
+      return .guess q (.bool true)
+    let (split, unfolds) := incomplete ctx s
+    if let some (t, d) := split then
+      return .guess t d
+    let mut words := {}
+    unless ctx.graph.defined.isEmpty do
+      modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+      match (textView ctx s).solve with
+      | .needs (.split t d :: _) =>
+        return .guess t d
+      | .needs [] => return .stop <| .done (.unknown "strings that differ in the cell")
+      | .needs needs => return .stop <| .grow (needs.map .text)
+      | .words all => words := all
+      | .unknown why => return .stop <| .done (.unknown why)
+    let (undecided, pairs) := shared ctx s
+    modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+    -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
+    if let some (e, place) := undecided then
+      modify fun s => { s with compared := place }
+      return .guess e (.bool true)
+    -- The first sums that the search splits on come before new products.
+    match if s.tried.size < maxFirst then wrongMultiple ctx s else none with
+    | some (.inl (t, d)) =>
+      if !s.tried.contains t then
+        return .sum t d
+    | some (.inr request) => return .stop <| .grow [request]
+    | none => pure ()
+    -- An equation of the problem can be false in the cell without being looked at.
+    let missing (a b : Nat) : Bool := (ctx.graph.equation a b).all (!matters ctx s ·)
+    let mut requests := pairs.filterMap fun (a, b) =>
+      if missing a b then some (.equation a b) else none
+    requests := unfolds ++ knownDivisions ctx s ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
+    let mut (instances, waiting) := ([], false)
+    if ctx.justify then (instances, waiting) ← findInstances .relevant
+    if requests.isEmpty && instances.isEmpty then
+      requests := (missingProducts ctx s true).map fun (a, b) => .product a b
+    if ctx.justify then
+      -- Look further when there is nothing more to find.
+      if requests.isEmpty && instances.isEmpty then
+        match wrongValue ctx s (wrongMultiple ctx s) with
+        | some (.inl (t, d)) =>
+          return .sum t d
+        | some (.inr request) => return .stop <| .grow [request]
+        | none => pure ()
+      if requests.isEmpty && instances.isEmpty && !waiting then
+        (instances, waiting) ← findInstances .ground
+      requests := requests ++ instances
+      if requests.isEmpty && waiting then
+        modify fun s => { s with generation := s.generation + 1 }
+        -- The cell says little if so many instances hold in it, so choose again.
+        backtrack 0
+        return .again
+    unless requests.isEmpty do return .stop <| .grow requests
+    let passed := ctx.justify && !s.examined && s.models % maxModels == maxModels - 1
+    if !s.examined && !passed then
+      let b := { sketch ctx s with texts := words }.build
+      modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+      let holds := ctx.problem.asserts.all fun a => b.values[a]! == some (.bool true)
+      -- The assertions do not say what the instances of a quantifier are.
+      if ctx.justify then
+        if holds && b.wrong.isEmpty then return .stop <| .examine b
+      else if holds then return .stop <| .done (.candidate (b.model ctx.graph))
+      modify fun s => { s with forProduct := !s.forProduct }
+      if s.forProduct then
+        match wrongValue ctx s (wrongMultiple ctx s) with
+        | some (.inl (t, d)) =>
+          return .sum t d
+        | some (.inr request) => return .stop <| .grow [request]
+        | none => pure ()
+      if let some split := repair ctx s b then
+        match split with
+        | .inl (t, d) =>
+          return .guess t d
+        | .inr request => return .stop <| .grow [request]
+    if ctx.justify then
+      modify fun s => { s with models := s.models + 1 }
+      let (others, later) ← findInstances .sorts
+      let others := if passed then others.take maxPassed else others
+      unless others.isEmpty do return .stop <| .grow others
+      if later then
+        modify fun s => { s with generation := s.generation + 1 }
+        backtrack 0
+        return .again
+      if passed then return .again
+  else
+    if ctx.linear then
+      if (fractional a s).isSome then
+        checkRows
+        if (← get).conflict.isSome then return .again
+        if let some (t, x) := fractional a (← get) then
+          return .guess t (integral x)
+        -- What follows needs the state from before.
+        return .again
+    if let some t := violated ctx s values then
+      return .guess t (.bool s.phase[t]!)
+  modify fun s => { s with forProduct := !s.forProduct }
+  match wrongValue ctx s (if s.forProduct then wrongMultiple ctx s else none) with
+  | some (.inl (t, d)) =>
+    return .sum t d
+  | some (.inr request) => return .stop <| .grow [request]
+  | none => pure ()
+  -- Give the numbers values, from the smallest range up.
+  let mut best : Option (Nat × Option Nat) := none
+  for t in ctx.numbers do
+    match (s.doms.getD t .any).itv with
+    | ⟨some l, some h⟩ =>
+      let width := (h - l).toNat
+      if width > 0 && (best.all fun (_, w) => w.all (width < ·)) then best := some (t, some width)
+    | _ => if best.isNone then best := some (t, none)
+  match best with
+  | none =>
+    if values.isEmpty then values := ctx.problem.values (candidate ctx.problem a s true)
+    match mismatch ctx s values with
+    | none =>
+      if ← follow then return .again
+      else return .stop <| .done (.unknown "a cell that cannot be split")
+    | some (t, d) =>
+      return .guess t d
+  | some (t, _) =>
+    let I := (s.doms.getD t .any).itv
+    let v := closest 0 I
+    return .guess t (.num (if I.hi == some v then .atLeast v else .atMost v))
+
 partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome := do
   saturate
   if (← get).work > limit then return .done (.unknown "step limit reached")
@@ -2325,216 +2521,15 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     loop limit restarts nextRestart
   else if ← followCovers then loop limit restarts nextRestart
   else
-    let ctx ← read
-    let a := ctx.arithmetic
-    -- Every Boolean that matters has a value.
-    modify fun s =>
-      let bounds := s.bounds
-      let s := { s with bounds := {} }
-      { s with bounds := bounds.sync }
-    checkCuts
-    if (← get).conflict.isNone then checkCircles
-    if let some conflict := (← get).conflict then
-      if ← learn conflict then return .done .unsat
-      return ← loop limit restarts nextRestart
-    let s ← get
-    if let some (c, a) := combine ctx s then
-      modify fun s => Id.run do
-        let batch := { level := s.levels.size, covers := #[s.starts.size] }
-        let s := (s.addAxiom c a).look ctx batch
-        return if s.levels.isEmpty then s else { s with batches := s.batches.push batch }
-      return ← loop limit restarts nextRestart
-    if let some (t, d) := undecidedDivisor ctx s then
+    match ← choose with
+    | .again => loop limit restarts nextRestart
+    | .guess t d =>
       guess t d
-      return ← loop limit restarts nextRestart
-    -- The values of the nodes in the candidate that the simplex suggests, if the problem does not grow.
-    let mut values := #[]
-    unless ctx.grows do
-      -- The candidate has the values of the simplex if those are integers. To see that they make
-      -- terms equal that have to differ, it is not needed.
-      if ctx.linear && (fractional a s).isNone then
-        if let some found := separate ctx s then
-          guessOrder found
-          return ← loop limit restarts nextRestart
-      for suggest in if ctx.linear then [true] else [true, false] do
-        let m := candidate ctx.problem a s suggest
-        modify fun s => { s with work := s.work + ctx.problem.nodes.size }
-        let found := ctx.problem.values m
-        if ctx.problem.asserts.all (found.getD · none == some (.bool true)) then return .done (.candidate m)
-        if suggest then values := found
-    if ctx.rich then
-      if let some found := separate ctx s true then
-        guessOrder found
-        return ← loop limit restarts nextRestart
-      let (split, bits) := positions ctx s
-      if let some (t, d) := split then
-        guess t d
-        return ← loop limit restarts nextRestart
-      unless bits.isEmpty do return .grow bits
-    if ctx.grows then
-      -- With products, the numbers can grow so much that splitting on fractions does not end.
-      if (ctx.linear || s.fractions < maxFractions) && (fractional a s).isSome then
-        modify fun s => { s with fractions := s.fractions + 1 }
-        checkRows
-        if let some conflict := (← get).conflict then
-          if ← learn conflict then return .done .unsat
-          return ← loop limit restarts nextRestart
-        if let some (t, x) := fractionalSum ctx (← get) then
-          trySum t (integral x)
-          return ← loop limit restarts nextRestart
-        if let some (t, x) := fractional a (← get) then
-          guess t (integral x)
-          return ← loop limit restarts nextRestart
-        -- What follows needs the state from before.
-        return ← loop limit restarts nextRestart
-      modify fun s => { s with fractions := s.fractions - 1 }
-      if let some found := separate ctx s then
-        guessOrder found
-        return ← loop limit restarts nextRestart
-      if let some (t, d) := mismatchedWord ctx s then
-        modify fun s => { s with work := s.work + ctx.words.size }
-        guess t d
-        return ← loop limit restarts nextRestart
-      let elements := missingElements ctx s
-      unless elements.isEmpty do return .grow elements
-      if let some q := undecidedElement ctx s then
-        guess q (.bool true)
-        return ← loop limit restarts nextRestart
-      let (split, unfolds) := incomplete ctx s
-      if let some (t, d) := split then
-        guess t d
-        return ← loop limit restarts nextRestart
-      let mut words := {}
-      unless ctx.graph.defined.isEmpty do
-        modify fun s => { s with work := s.work + ctx.graph.nodes.size }
-        match (textView ctx s).solve with
-        | .needs (.split t d :: _) =>
-          guess t d
-          return ← loop limit restarts nextRestart
-        | .needs [] => return .done (.unknown "strings that differ in the cell")
-        | .needs needs => return .grow (needs.map .text)
-        | .words all => words := all
-        | .unknown why => return .done (.unknown why)
-      let (undecided, pairs) := shared ctx s
-      modify fun s => { s with work := s.work + ctx.graph.nodes.size }
-      -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
-      if let some (e, place) := undecided then
-        modify fun s => { s with compared := place }
-        guess e (.bool true)
-        return ← loop limit restarts nextRestart
-      -- The first sums that the search splits on come before new products.
-      match if s.tried.size < maxFirst then wrongMultiple ctx s else none with
-      | some (.inl (t, d)) =>
-        if !s.tried.contains t then
-          trySum t d
-          return ← loop limit restarts nextRestart
-      | some (.inr request) => return .grow [request]
-      | none => pure ()
-      -- An equation of the problem can be false in the cell without being looked at.
-      let missing (a b : Nat) : Bool := (ctx.graph.equation a b).all (!matters ctx s ·)
-      let mut requests := pairs.filterMap fun (a, b) =>
-        if missing a b then some (.equation a b) else none
-      requests := unfolds ++ knownDivisions ctx s ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
-      let mut (instances, waiting) := ([], false)
-      if ctx.justify then (instances, waiting) ← findInstances .relevant
-      if requests.isEmpty && instances.isEmpty then
-        requests := (missingProducts ctx s true).map fun (a, b) => .product a b
-      if ctx.justify then
-        -- Look further when there is nothing more to find.
-        if requests.isEmpty && instances.isEmpty then
-          match wrongValue ctx s (wrongMultiple ctx s) with
-          | some (.inl (t, d)) =>
-            trySum t d
-            return ← loop limit restarts nextRestart
-          | some (.inr request) => return .grow [request]
-          | none => pure ()
-        if requests.isEmpty && instances.isEmpty && !waiting then
-          (instances, waiting) ← findInstances .ground
-        requests := requests ++ instances
-        if requests.isEmpty && waiting then
-          modify fun s => { s with generation := s.generation + 1 }
-          -- The cell says little if so many instances hold in it, so choose again.
-          backtrack 0
-          return ← loop limit restarts nextRestart
-      unless requests.isEmpty do return .grow requests
-      let passed := ctx.justify && !s.examined && s.models % maxModels == maxModels - 1
-      if !s.examined && !passed then
-        let b := { sketch ctx s with texts := words }.build
-        modify fun s => { s with work := s.work + ctx.graph.nodes.size }
-        let holds := ctx.problem.asserts.all fun a => b.values[a]! == some (.bool true)
-        -- The assertions do not say what the instances of a quantifier are.
-        if ctx.justify then
-          if holds && b.wrong.isEmpty then return .examine b
-        else if holds then return .done (.candidate (b.model ctx.graph))
-        modify fun s => { s with forProduct := !s.forProduct }
-        if s.forProduct then
-          match wrongValue ctx s (wrongMultiple ctx s) with
-          | some (.inl (t, d)) =>
-            trySum t d
-            return ← loop limit restarts nextRestart
-          | some (.inr request) => return .grow [request]
-          | none => pure ()
-        if let some split := repair ctx s b then
-          match split with
-          | .inl (t, d) =>
-            guess t d
-            return ← loop limit restarts nextRestart
-          | .inr request => return .grow [request]
-      if ctx.justify then
-        modify fun s => { s with models := s.models + 1 }
-        let (others, later) ← findInstances .sorts
-        let others := if passed then others.take maxPassed else others
-        unless others.isEmpty do return .grow others
-        if later then
-          modify fun s => { s with generation := s.generation + 1 }
-          backtrack 0
-          return ← loop limit restarts nextRestart
-        if passed then return ← loop limit restarts nextRestart
-    else
-      if ctx.linear then
-        if (fractional a s).isSome then
-          checkRows
-          if let some conflict := (← get).conflict then
-            if ← learn conflict then return .done .unsat
-            return ← loop limit restarts nextRestart
-          if let some (t, x) := fractional a (← get) then
-            guess t (integral x)
-            return ← loop limit restarts nextRestart
-          -- What follows needs the state from before.
-          return ← loop limit restarts nextRestart
-      if let some t := violated ctx s values then
-        guess t (.bool s.phase[t]!)
-        return ← loop limit restarts nextRestart
-    modify fun s => { s with forProduct := !s.forProduct }
-    match wrongValue ctx s (if s.forProduct then wrongMultiple ctx s else none) with
-    | some (.inl (t, d)) =>
-      trySum t d
-      return ← loop limit restarts nextRestart
-    | some (.inr request) => return .grow [request]
-    | none => pure ()
-    -- Give the numbers values, from the smallest range up.
-    let mut best : Option (Nat × Option Nat) := none
-    for t in ctx.numbers do
-      match (s.doms.getD t .any).itv with
-      | ⟨some l, some h⟩ =>
-        let width := (h - l).toNat
-        if width > 0 && (best.all fun (_, w) => w.all (width < ·)) then best := some (t, some width)
-      | _ => if best.isNone then best := some (t, none)
-    match best with
-    | none =>
-      if values.isEmpty then values := ctx.problem.values (candidate ctx.problem a s true)
-      match mismatch ctx s values with
-      | none =>
-        if ← follow then loop limit restarts nextRestart
-        else return .done (.unknown "a cell that cannot be split")
-      | some (t, d) =>
-        guess t d
-        loop limit restarts nextRestart
-    | some (t, _) =>
-      let I := (s.doms.getD t .any).itv
-      let v := closest 0 I
-      guess t (.num (if I.hi == some v then .atLeast v else .atMost v))
       loop limit restarts nextRestart
+    | .sum t d =>
+      trySum t d
+      loop limit restarts nextRestart
+    | .stop outcome => return outcome
 
 /-! ## Rounds -/
 
