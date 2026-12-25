@@ -591,9 +591,11 @@ def split (d by_ : Dom) : Option Nat :=
   let problem : Problem := { nodes := #[u] }
   let graph := Graph.ofProblem problem
   let ctx : Context := {
-    graph, problem, added := 1, rich := true, sorts := graph.sorts, users := #[#[]] }
+    graph, problem, added := 1, rich := true, sorts := graph.sorts
+    gates := { gates := #[0], users := #[#[]] } }
   let s := ((guess 0 by_).run ctx |>.run { ({} : Search) with
-    doms := #[d], root := #[d], last := #[0], changes := #[0], waiting := #[false] }).2
+    doms := #[d], root := #[d], truth := .mk #[isOther], last := #[0], changes := #[0]
+    waiting := #[false] }).2
   if s.conflict.isNone then some s.levels.size else none
 
 #guard split (.num ⟨some 1, some 9⟩) (.num (.atMost 4)) == some 1

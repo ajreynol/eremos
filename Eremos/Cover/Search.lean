@@ -1,5 +1,6 @@
 import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
+import Eremos.Cover.Core
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
 import Eremos.Cover.Nonlinear
@@ -33,24 +34,6 @@ Nothing in this file is proven. Its steps are checked, and so are its models.
 
 namespace Eremos.Cover
 
-/-- One change of a term's domain. -/
-structure Entry where
-  term : Nat
-  /-- The domain before. -/
-  old : Dom
-  /-- The previous entry for the term plus one, or `0`. -/
-  previous : Nat
-  /-- Why it was changed, or `none` if it was a guess, or if there is a `goal`. -/
-  reason : Option Reason
-  /-- What followed from equal terms. The links between these are only worked out for a conflict.
-  They are the same later, because the path between two terms does not change while there is one. -/
-  goal : Option Goal := none
-  level : Nat
-  /-- What it follows from holds at this level already. That can be lower than `level` if it was not
-  looked at there. It is at least that of the previous entry. -/
-  basis : Nat
-deriving Inhabited
-
 /-- Facts that cannot all hold. -/
 structure Conflict where
   facts : List (Nat × Dom)
@@ -62,8 +45,8 @@ structure Context where
   /-- The problem with the nodes of the graph. -/
   problem : Problem
   sorts : Array (Option Srt) := #[]
-  /-- The nodes with a rule that each node is an argument of, without those that have variables. -/
-  users : Array (Array Nat) := #[]
+  /-- What the core uses of the graph. Nodes that have variables are not among the users. -/
+  gates : Gates := {}
   /-- The constants that are integers. -/
   numbers : Array Nat := #[]
   /-- Bounds further from `0` than this are ignored. Otherwise `x * x < x` would make
@@ -164,33 +147,13 @@ inductive Outcome where
   | examine (b : Build)
 deriving Inhabited
 
-structure Search where
-  doms : Array Dom := #[]
-  /-- The domains at level `0`. -/
-  root : Array Dom := #[]
-  /-- The last entry for each term plus one, or `0`. -/
-  last : Array Nat := #[]
-  trail : Array Entry := #[]
-  /-- The length of the trail at the start of each level above `0`. -/
-  levels : Array Nat := #[]
-  covers : Array (Array (Nat × Dom)) := #[]
-  /-- The covers to look at when a term's domain has no value in common with one of
-  their members any more. -/
-  watches : Array (Array (Nat × Dom)) := #[]
-  /-- Terms whose watched covers have to be looked at. -/
-  terms : Array Nat := #[]
-  /-- Nodes whose rules have to be applied. -/
-  nodes : Array Nat := #[]
-  /-- The covers with fewer than two members that have to be looked at. -/
-  units : Array Nat := #[]
+/-- The state of the search: that of the core, and what it needs for everything else. -/
+structure Search extends Core where
   /-- What was added above level `0`, those looked at at higher levels last. -/
   batches : Array Batch := #[]
-  waiting : Array Bool := #[]
   /-- How often each term has changed since the last split. -/
   changes : Array Nat := #[]
   changed : Array Nat := #[]
-  /-- What is deduced may follow from what held before the last guess. -/
-  late : Bool := false
   /-- `follow` was done in this cell, with these terms. -/
   followed : Bool := false
   conflict : Option Conflict := none
@@ -200,8 +163,6 @@ structure Search where
   phase : Array Bool := #[]
   /-- The facts that explain a conflict, by the entry that established each. -/
   needed : Array Dom := #[]
-  steps : Array Step := #[]
-  work : Nat := 0
   conflicts : Nat := 0
   bounds : Bounds := {}
   classes : Classes := {}
@@ -246,17 +207,6 @@ abbrev SearchM := ReaderT Context (StateM Search)
 
 /-! ## Explaining deductions -/
 
-/-- The domain of a term before entry `i`, and the last entry for it before then plus
-one. -/
-partial def before (s : Search) (t i : Nat) : Dom × Nat :=
-  go (s.doms.getD t .any) s.last[t]!
-where
-  go (d : Dom) (e : Nat) : Dom × Nat :=
-    if e > i then
-      let entry := s.trail[e - 1]!
-      go entry.old entry.previous
-    else (d, e)
-
 /-- The entry plus one that established a fact, among those up to `e`, or `0` if it
 held from the start. -/
 partial def established (s : Search) (fact : Dom) (e : Nat) : Nat :=
@@ -265,90 +215,6 @@ partial def established (s : Search) (fact : Dom) (e : Nat) : Nat :=
     let entry := s.trail[e - 1]!
     if entry.old.subset fact then established s fact entry.previous else e
 
-/-! ### Nodes with Booleans alone
-
-These are most of the nodes in many problems, so what the rules say about them is computed directly
-here. The checker uses the rules. -/
-
-/-- What is known of a Boolean: `1` if it is true, `0` if it is false, and else `2`. -/
-@[inline] def truthOf (d : Dom) : UInt8 := match d with
-  | .num ⟨some l, some h⟩ _ => if l == h then (if l == 0 then 0 else 1) else 2
-  | _ => 2
-
-/-- What a node implies about its arguments and itself, if these are all Booleans. Nothing that is
-known already is returned. `r` is what is known of the node. -/
-@[specialize] def deduceBooleans (isBool : Nat → Bool) (get : Nat → UInt8) (i : Nat) (n : Node) :
-    Option (List (Nat × Bool)) :=
-  match n.op, n.args with
-  | .not, [a] =>
-    let (r, x) := (get i, get a)
-    if r == 2 then if x == 2 then some [] else some [(i, x == 0)]
-    else if x == 1 - r then some [] else some [(a, r == 0)]
-  | .and, [a, b] => some (connect (get i) (get a) (get b) 1 a b)
-  | .or, [a, b] => some (connect (get i) (get a) (get b) 0 a b)
-  | .eq, [a, b] =>
-    if !isBool a then none
-    else
-      let (r, x, y) := (get i, get a, get b)
-      if r == 2 then if x == 2 || y == 2 then some [] else some [(i, x == y)]
-      else if x == 2 then if y == 2 then some [] else some [(a, (r == 1) == (y == 1))]
-      else if y == 2 || (r == 1) != (x == y) then some [(b, (r == 1) == (x == 1))] else some []
-  | .ite, [c, a, b] =>
-    if !isBool a then none
-    else
-      let (r, t, x, y) := (get i, get c, get a, get b)
-      let same (z : UInt8) (u : Nat) : List (Nat × Bool) :=
-        if r == z then [] else if z == 2 then [(u, r == 1)] else [(i, z == 1)]
-      if t == 1 then some (same x a)
-      else if t == 0 then some (same y b)
-      else if r == 2 then if x == y && x != 2 then some [(i, x == 1)] else some []
-      else if x == 1 - r then some [(c, false)]
-      else if y == 1 - r then some [(c, true)]
-      else some []
-  | _, _ => none
-where
-  /-- For a conjunction, `unit` is `1`, and for a disjunction it is `0`. -/
-  @[inline] connect (r x y unit : UInt8) (a b : Nat) : List (Nat × Bool) :=
-    let zero := 1 - unit
-    if x == zero || y == zero then if r == zero then [] else [(i, zero == 1)]
-    else if r == unit then
-      if x == unit then if y == unit then [] else [(b, unit == 1)]
-      else if y == unit then [(a, unit == 1)] else [(a, unit == 1), (b, unit == 1)]
-    else if x == unit then if y == unit then [(i, unit == 1)]
-      else if r == zero then [(b, zero == 1)] else []
-    else if r == zero && y == unit then [(a, zero == 1)] else []
-
-/-- `explainNode` for nodes with Booleans alone. -/
-def explainBooleans (isBool : Nat → Bool) (n : Node) (i t : Nat) (target : Dom) (e : Nat)
-    (s : Search) : Option (List (Nat × Dom)) := Id.run do
-  unless n.op matches .and | .or | .not | .eq | .ite do return none
-  let terms := i :: n.args
-  let mut facts : List (Nat × Nat × UInt8) := []
-  let mut fixed : List (Nat × UInt8) := []
-  for u in terms do
-    if facts.any (·.2.1 == u) || fixed.any (·.1 == u) then continue
-    let (d, last) := before s u e
-    let x := truthOf d
-    if x == 2 then continue
-    if truthOf (s.root.getD u .any) == x then fixed := (u, x) :: fixed
-    else facts := (established s (.bool (x == 1)) last, u, x) :: facts
-  let suffice (facts : List (Nat × Nat × UInt8)) : Bool :=
-    let get (u : Nat) : UInt8 := match facts.find? (·.2.1 == u) with
-      | some (_, _, x) => x
-      | none => (fixed.lookup u).getD 2
-    match deduceBooleans isBool get i n with
-    | some found =>
-      found.any (fun (u, b) => get u == (if b then 0 else 1) || u == t && (Dom.bool b).subset target) ||
-        (get t != 2 && (Dom.bool (get t == 1)).subset target)
-    | none => false
-  unless (deduceBooleans isBool (fun _ => 2) i n).isSome && suffice facts do return none
-  -- Leave out facts, the latest first.
-  let sorted := facts.mergeSort fun a b => a.1 ≥ b.1
-  let kept := sorted.foldl (init := sorted) fun kept f =>
-    let less := kept.filter (·.2.1 != f.2.1)
-    bif suffice less then less else kept
-  return some (kept.map fun (_, u, x) => (u, .bool (x == 1)))
-
 /-- Facts that suffice for the rule of node `i` to restrict `t` to `target` before
 entry `e`. -/
 def explainNode (n : Node) (i t : Nat) (target : Dom) (e : Nat) (s : Search) :
@@ -356,7 +222,7 @@ def explainNode (n : Node) (i t : Nat) (target : Dom) (e : Nat) (s : Search) :
   let terms := (i :: n.args).eraseDups
   let mut facts : List (Nat × Nat × Dom) := []
   for u in terms do
-    let (d, last) := before s u e
+    let (d, last) := s.before u e
     for fact in d.facts do
       unless (s.root.getD u .any).subset fact do
         facts := (established s fact last, u, fact) :: facts
@@ -416,7 +282,7 @@ where
 /-- The facts that links need, from before entry `e`. -/
 def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (Nat × Dom) :=
   let value (u : Nat) : List (Nat × Dom) :=
-    match (before s u e).1 with
+    match (s.before u e).1 with
     | .real S => if S.point?.isSome then (Dom.real S).facts.map ((u, ·)) else []
     | .text (.only s) => [(u, .text (.only s))]
     | d => match d.point? with
@@ -440,7 +306,7 @@ def explainEqual (p : Problem) (links : List Link) (goal : Goal) (t : Nat) (targ
   | .cycle _ => []
   | .same a b =>
     let u := if t == a then b else a
-    let facts := (before s u e).1.facts.map ((u, ·)) ++ (before s t e).1.facts.map ((t, ·))
+    let facts := (s.before u e).1.facts.map ((u, ·)) ++ (s.before t e).1.facts.map ((t, ·))
     let root := (s.root.getD t .any).meet (s.root.getD u .any)
     let suffice (facts : List (Nat × Dom)) : Bool :=
       let d := facts.foldl (·.meet ·.2) root
@@ -456,13 +322,12 @@ def explain (r : Reason) (t : Nat) (target : Dom) (e : Nat) : SearchM (List (Nat
   match r with
   | .node i =>
     let ctx ← read
-    let n := ctx.graph.nodes[i]!
-    match explainBooleans (ctx.sorts.getD · none == some .bool) n i t target e s with
-    | some facts => return facts
-    | none => return explainNode n i t target e s
+    let g := ctx.gates.gates[i]!
+    if Gate.isPlain g then return s.gateFacts i g t (s.truth.get! t) e
+    else return explainNode ctx.graph.nodes[i]! i t target e s
   | .cover j =>
     -- The first member is the one that was implied.
-    return s.covers[j]!.toList.tail.map fun (u, d) => (u, (before s u e).1.complement d)
+    return s.coverFacts s.starts[j]! 1 e
   | .linear _ | .real _ | .product _ => return [] -- only used for conflicts
   | .equal links goal => return explainEqual (← read).problem links goal t target e s
 
@@ -477,21 +342,17 @@ def maxChanges : Option Srt → Nat
   | some .int | some .real => 2
   | _ => 30
 
-/-- Look at everything that depends on a term's domain. -/
-def notify (ctx : Context) (s : Search) (t : Nat) : Search := Id.run do
-  let mut s := { s with terms := s.terms.push t }
-  -- Whether a node with Booleans alone implies nothing new. It is looked at when more is known.
-  let nothing (s : Search) (n : Node) (u : Nat) : Bool :=
-    match deduceBooleans (ctx.sorts.getD · none == some .bool) (truthOf <| s.doms.getD · .any) u n with
-    | some [] => true
-    | _ => false
-  let n := ctx.graph.nodes[t]!
-  unless s.waiting[t]! || quiet n.op ctx.sorts[t]! || nothing s n t do
-    s := { s with nodes := s.nodes.push t, waiting := s.waiting.set! t true }
-  for u in ctx.users[t]! do
-    unless s.waiting[u]! || nothing s ctx.graph.nodes[u]! u do
-      s := { s with nodes := s.nodes.push u, waiting := s.waiting.set! u true }
-  return s
+/-- Look at everything that depends on the domain of a term that is not a Boolean. The core does it for
+those that are. -/
+def notify (ctx : Context) (s : Search) (t : Nat) : Search :=
+  if s.truth.get! t != isOther then s
+  else
+    -- Take the core out of the state, so that it is updated in place.
+    let c := s.toCore
+    let s := { s with toCore := {} }
+    let c := { c with terms := c.terms.push t }
+    let c := if Gate.kind ctx.gates.gates[t]! == 7 then c.wait t else c
+    { s with toCore := ctx.gates.users[t]!.foldl (·.wait ·) c }
 
 /-- The reason for what follows from equal terms. -/
 def reasonFor (goal : Goal) : SearchM Reason := do
@@ -510,12 +371,10 @@ def reasonFor (goal : Goal) : SearchM Reason := do
 /-- The lowest level at which what a reason needs holds, or a higher one. It restricts the term
 `t`. -/
 def basisOf (ctx : Context) (s : Search) (t : Nat) (reason : Reason) : Nat :=
-  let last (n u : Nat) : Nat := match s.last[u]! with
-    | 0 => n
-    | e + 1 => max n s.trail[e]!.basis
-  let start := last 0 t
+  let last (n u : Nat) : Nat := max n (s.basisAt u)
+  let start := s.basisAt t
   match reason with
-  | .cover j => s.covers[j]!.foldl (init := start) (start := 1) fun n l => last n l.1
+  | .cover j => max start (s.basisOfCover s.starts[j]!)
   | .node i => ctx.graph.nodes[i]!.args.foldl last (last start i)
   | .linear _ | .real _ | .product _ => s.levels.size
   | .equal links goal =>
@@ -589,6 +448,12 @@ def assign (t : Nat) (d : Dom) (reason : Option Reason) (goal : Option Goal := n
   let basis := match reason with
     | some r => if s.late then basisOf ctx s t r else lvl
     | none => lvl
+  if s.truth.get! t != isOther then
+    modify fun s =>
+      let c := s.toCore
+      let s := { s with toCore := {} }
+      { s with toCore := c.set t new.itv.isTrue reason goal basis }
+    return true
   modify fun s => Id.run do
     let previous := s.last[t]!
     let mut s := { s with
@@ -612,87 +477,76 @@ def record (r : Reason) : SearchM Unit := do
   if (← level) == 0 then modify fun s => { s with steps := s.steps.push (.shrink r) }
 
 def visitNode (i : Nat) : SearchM Unit := do
-  modify fun s => { s with waiting := s.waiting.set! i false, work := s.work + 1 }
   let ctx ← read
-  let n := ctx.graph.nodes[i]!
+  let g := ctx.gates.gates[i]!
+  modify fun s =>
+    let c := s.toCore
+    let s := { s with toCore := {} }
+    let c := { c with waiting := c.waiting.set! i false, work := c.work + 1 }
+    { s with toCore := if Gate.isPlain g then c.visitGate i g else c }
+  unless Gate.kind g == 7 do return
   let facts : List (Nat × Dom) :=
     let doms := (← get).doms
-    match deduceBooleans (ctx.sorts.getD · none == some .bool) (truthOf <| doms.getD · .any) i n with
-    | some facts => facts.map fun (t, b) => (t, Dom.bool b)
-    | none => implied (doms.getD · .any) i n
+    implied (doms.getD · .any) i ctx.graph.nodes[i]!
   let mut changed := false
   for (t, d) in facts do
     if (← get).conflict.isNone then
       if ← assign t d (some (.node i)) then changed := true
   if changed then record (.node i)
 
-/-- Look at a cover when a term's domain shrinks. Returns whether to keep watching
-the term. The first two members of a cover are watched. -/
-def visitCover (j t : Nat) : SearchM Bool := do
-  let c := (← get).covers[j]!
-  if c.size < 2 then return false
-  let doms := (← get).doms
-  let excluded (l : Nat × Dom) : Bool := (doms.getD l.1 .any).disjoint l.2
-  -- Put the excluded member that brought us here second.
-  let (c, moved) :=
-    if c[1]!.1 == t && excluded c[1]! then (c, false)
-    else if c[0]!.1 == t && excluded c[0]! then (c.swapIfInBounds 0 1, true)
-    else (#[], false)
-  if c.isEmpty then return true
-  let first := c[0]!
-  if (doms.getD first.1 .any).subset first.2 then
-    if moved then modify fun s => { s with covers := s.covers.set! j c }
-    return true
-  let mut other := 0
-  for k in [2:c.size] do
-    if !excluded c[k]! then
-      other := k
-      break
-  if other != 0 then
-    let u := c[other]!.1
-    modify fun s => { s with
-      covers := s.covers.set! j (c.swapIfInBounds 1 other)
-      watches := s.watches.modify u (·.push (j, c[other]!.2)) }
-    return false
-  if moved then modify fun s => { s with covers := s.covers.set! j c }
-  if excluded first then
-    modify fun s => { s with conflict := some {
-      facts := c.toList.map fun (t, d) => (t, (doms.getD t .any).complement d)
-      hint := some (.cover j) } }
-    if (← level) == 0 then record (.cover j)
-  else if ← assign first.1 first.2 (some (.cover j)) then record (.cover j)
-  return true
+/-- All members of the cover at `o` are ruled out. -/
+def refuteCover (o : Nat) : SearchM Unit := do
+  let r := .cover (← get).lits[o - 2]!
+  modify fun s => { s with
+    conflict := some { facts := s.coverFacts o 0 s.trail.size, hint := some r } }
+  record r
 
-/-- Look at a cover with fewer than two members. -/
-def visitUnit (j : Nat) : SearchM Unit := do
+/-- Apply the gates and covers, until nothing follows for Booleans. -/
+def runCore : SearchM Unit := do
+  let gates := (← read).gates
+  let clash ← modifyGet fun s =>
+    let c := s.toCore
+    let s := { s with toCore := {} }
+    let c := c.run gates
+    (c.clash, { s with toCore := { c with clash := .none } })
+  match clash with
+  | .none => return
+  | .cover o => refuteCover o
+  | .gate i l =>
+    let t := l / 2
+    modify fun s =>
+      let facts := s.gateFacts i gates.gates[i]! t (if l % 2 == 1 then 1 else 0) s.trail.size
+      { s with conflict := some {
+        facts := (t, if l % 2 == 1 then falseDom else trueDom) :: facts, hint := some (.node i) } }
+    record (.node i)
+
+/-- Look at a cover that implies something about a term that is not a Boolean, unless that has changed. -/
+def visitImplied (o : Nat) : SearchM Unit := do
   let s ← get
-  let c := s.covers[j]!.toList
-  if c.all fun (t, d) => s.doms[t]!.disjoint d then
-    modify fun s => { s with conflict := some {
-      facts := c.map fun (t, d) => (t, s.doms[t]!.complement d), hint := some (.cover j) } }
-    if s.levels.isEmpty then record (.cover j)
-  else for (t, d) in c do
-    if ← assign t d (some (.cover j)) then record (.cover j)
+  let l := s.lits[o]!
+  if s.isExcluded l then refuteCover o
+  else
+    let (t, d) := s.member l
+    let r := .cover s.lits[o - 2]!
+    if ← assign t d (some r) then record r
 
-def visitCovers (t : Nat) : SearchM Unit := do
-  let watching := (← get).watches[t]!
-  modify fun s => { s with watches := s.watches.set! t #[], work := s.work + watching.size }
-  let mut kept := #[]
-  for (j, d) in watching do
-    if (← get).conflict.isSome || !(← dom t).disjoint d then kept := kept.push (j, d)
-    else if ← visitCover j t then kept := kept.push (j, d)
-  modify fun s => { s with watches := s.watches.modify t (kept ++ ·) }
+/-- Look at the covers of a term that is not a Boolean. -/
+def visitCovers (t : Nat) : SearchM Unit := modify fun s =>
+  let c := s.toCore
+  let s := { s with toCore := {} }
+  { s with toCore := c.visitTerm t }
 
 /-- Apply every rule and cover until nothing changes or there is a conflict. -/
 partial def propagate : SearchM Unit := do
+  if (← get).conflict.isNone then runCore
   let s ← get
   if s.conflict.isSome then
     modify fun s => { s with
       waiting := s.nodes.foldl (·.set! · false) s.waiting
-      nodes := #[], terms := #[], units := #[] }
-  else if let some j := s.units.back? then
-    modify fun s => { s with units := s.units.pop }
-    visitUnit j
+      nodes := #[], terms := #[], again := #[], implied := #[] }
+  else if let some o := s.implied.back? then
+    modify fun s => { s with implied := s.implied.pop }
+    visitImplied o
     propagate
   else if let some t := s.terms.back? then
     modify fun s => { s with terms := s.terms.pop }
@@ -796,17 +650,8 @@ def bumpTerm (t : Nat) : SearchM Unit :=
 def Search.look (ctx : Context) (s : Search) (b : Batch) : Search := Id.run do
   let mut s := s
   for i in b.nodes do
-    unless s.waiting[i]! do
-      s := { s with nodes := s.nodes.push i, waiting := s.waiting.set! i true }
-  let mut seen : Std.HashSet Nat := {}
-  for j in b.covers do
-    let c := s.covers[j]!
-    if c.size < 2 then s := { s with units := s.units.push j }
-    else
-      for t in [c[0]!.1, c[1]!.1] do
-        unless seen.contains t do
-          seen := seen.insert t
-          s := { s with terms := s.terms.push t }
+    if Gate.kind ctx.gates.gates[i]! != 0 then s := { s with toCore := s.wait i }
+  s := { s with again := s.again ++ b.covers }
   -- Take these out of the state, so that they are updated in place.
   let (bounds, classes) := (s.bounds, s.classes)
   s := { s with bounds := {}, classes := {} }
@@ -821,13 +666,16 @@ def backtrack (target : Nat) : SearchM Unit := do
   modify fun s => Id.run do
     let start := s.levels[target]!
     -- Take the arrays out of the state, so that they are updated in place.
-    let mut (doms, trail, last) := (s.doms, s.trail, s.last)
-    let mut s := { s with doms := #[], trail := #[], last := #[], followed := false, late := true }
+    let mut (doms, trail, last, truth) := (s.doms, s.trail, s.last, s.truth)
+    let mut s := { s with
+      doms := #[], trail := #[], last := #[], truth := .empty, followed := false, late := true }
     while trail.size > start do
       let entry := trail.back!
       let t := entry.term
-      if ctx.sorts.getD t none == some .bool then
-        s := { s with phase := s.phase.set! t ((doms.getD t .any).itv.isTrue) }
+      let x := truth.get! t
+      if x != isOther then
+        truth := truth.set! t isOpen
+        s := { s with phase := s.phase.set! t (x == isTrue) }
         if !ctx.justify && t < ctx.added then s := { s with heap := s.heap.insert t }
       trail := trail.pop
       doms := doms.set! t entry.old
@@ -842,7 +690,7 @@ def backtrack (target : Nat) : SearchM Unit := do
     let (bounds, classes) := (s.bounds, s.classes)
     s := { s with bounds := {}, classes := {} }
     s := { s with
-      doms, trail, last
+      doms, trail, last, truth, head := start
       levels := s.levels.take target, bounds := bounds.backtrack start
       classes := { classes.backtrack start with pending := #[] } }
     -- What was added and looked at above the level has to be looked at again.
@@ -853,30 +701,20 @@ def backtrack (target : Nat) : SearchM Unit := do
       s := { s with batches := s.batches.pop }
     -- A cover is watched from here on if neither of the members that it is watched by is excluded.
     again := { again with covers := again.covers.filter fun j =>
-      let c := s.covers[j]!
-      let excluded (l : Nat × Dom) : Bool := s.doms[l.1]!.disjoint l.2
-      c.size < 2 || excluded c[0]! || excluded c[1]! }
+      let o := s.starts[j]!
+      s.lits[o - 1]! < 2 || s.isExcluded s.lits[o]! || s.isExcluded s.lits[o + 1]! }
     s := s.look ctx again
     return if target == 0 then s else { s with batches := s.batches.push again }
 
-/-- Add a cover to the search and to the steps. -/
-def addCover (c : List (Nat × Dom)) (hints : List Reason) : SearchM Nat := do
-  let j := (← get).covers.size
-  modify fun s => { s with
-    covers := s.covers.push c.toArray, steps := s.steps.push (.learn c hints) }
-  if let (t, d) :: (u, e) :: _ := c then
-    modify fun s => { s with
-      watches := (s.watches.modify t (·.push (j, d))).modify u (·.push (j, e)) }
-  return j
+/-- Add a cover and the step for it. It has to be looked at (`Search.look`). Returns its number. -/
+def Search.push (s : Search) (cover : List (Nat × Dom)) (step : Step) : Nat × Search :=
+  let c := s.toCore
+  let s := { s with toCore := {} }
+  let c := { c with steps := c.steps.push step }
+  (c.starts.size, { s with toCore := c.add cover })
 
-/-- Add an axiom to the search and to the steps. It has to be looked at (`Search.look`). -/
-def Search.addAxiom (s : Search) (c : Cover) (a : Axiom) : Search :=
-  let j := s.covers.size
-  let s := { s with covers := s.covers.push c.toArray, steps := s.steps.push (.assume c a) }
-  match c with
-  | (t, d) :: (u, e) :: _ =>
-    { s with watches := (s.watches.modify t (·.push (j, d))).modify u (·.push (j, e)) }
-  | _ => s
+/-- Add an axiom to the search and to the steps. -/
+def Search.addAxiom (s : Search) (c : Cover) (a : Axiom) : Search := (s.push c (.assume c a)).2
 
 /-- How many levels to undo at most, beyond the one that a conflict depends on, to get to the lowest
 one where the learned cover implies something. That is often much lower. But most of what is between
@@ -921,7 +759,7 @@ partial def follows (facts : Std.HashMap Nat (List Needed)) (bases : Std.HashSet
   let mut open_ : List Needed := []
   for (t, d) in ← explain reason f.entry.term f.fact f.place do
     for fact in d.facts do
-      let place := established s fact (before s t f.place).2
+      let place := established s fact (s.before t f.place).2
       if place == 0 then continue
       let entry := s.trail[place - 1]!
       if entry.level == 0 then continue
@@ -946,7 +784,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
     let mut left := left
     for fact in d.facts do
       let s ← get
-      let i := established s fact (before s t e).2
+      let i := established s fact (s.before t e).2
       if i == 0 then continue
       let entry := s.trail[i - 1]!
       if entry.level == 0 then continue
@@ -1005,7 +843,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
   match unique with
   | none =>
     -- The facts hold at level 0.
-    let j ← addCover [] reasons
+    let j ← modifyGet (·.push [] (.learn [] reasons))
     modify fun s => { s with steps := s.steps.push (.shrink (.cover j)) }
     return true
   | some (entry, fact) =>
@@ -1015,7 +853,7 @@ def learn (conflict : Conflict) : SearchM Bool := do
     let target := if implied + maxJump < entry.basis then entry.basis - 1
       else min implied (entry.basis - 1)
     backtrack target
-    let j ← addCover c reasons
+    let j ← modifyGet (·.push c (.learn c reasons))
     -- It may imply the same at lower levels, so it is looked at again there.
     let ctx ← read
     let batch := { level := target, covers := #[j] }
@@ -2381,7 +2219,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     let s ← get
     if let some (c, a) := combine ctx s then
       modify fun s => Id.run do
-        let batch := { level := s.levels.size, covers := #[s.covers.size] }
+        let batch := { level := s.levels.size, covers := #[s.starts.size] }
         let s := (s.addAxiom c a).look ctx batch
         return if s.levels.isEmpty then s else { s with batches := s.batches.push batch }
       return ← loop limit restarts nextRestart
@@ -2591,10 +2429,16 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   -- Next to strings, bit-vectors have auxiliary terms, but no value is tried for them alone.
   let justify := ctx.justify || (!g.defined.isEmpty && !u.words.isEmpty) ||
     (Array.range' start (n - start)).any (g.nodes[·]!.op matches .forall ..)
+  let isBool (i : Nat) : Bool := g.sorts.getD i none == some .bool
+  let gates : Gates := {
+    users := u.ruled
+    gates := (Array.range' start (n - start)).foldl (init := ctx.gates.gates) fun gates i =>
+      let node := g.nodes[i]!
+      gates.push (gateOf isBool (quiet node.op g.sorts[i]!) i node) }
   let mut ctx := { ctx with
     graph := g, problem, sorts := g.sorts, linears := g.linears, equations
     comparisons := ctx.comparisons ++ comparisons
-    structural := u.structural, divisions := u.divisions, words := u.words, users := u.ruled
+    structural := u.structural, divisions := u.divisions, words := u.words, gates
     numbers := u.constants, linear := u.linear
     enumerated := ctx.enumerated ++ nodes.filter fun i => match g.sorts[i]! with
       | some (.datatype d) => (List.range d.size).all fun c => d.fields c == some []
@@ -2610,10 +2454,13 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   s := { s with heap := .ofSize 0 }
   let splits := if ctx.justify then #[]
     else nodes.filter fun t => t < ctx.added && g.sorts[t]! == some .bool
+  let doms := if start == 0 then (initial problem).doms else s.doms ++ fresh
   s := { s with
-    doms := if start == 0 then (initial problem).doms else s.doms ++ fresh
-    root := if start == 0 then (initial problem).doms else s.root ++ fresh
-    last := grow s.last 0, watches := grow s.watches #[], waiting := grow s.waiting false
+    doms, root := if start == 0 then doms else s.root ++ fresh
+    truth := (Array.range' start (n - start)).foldl (init := s.truth) fun truth i =>
+      truth.push (if isBool i then truthOf doms[i]! else isOther)
+    last := grow s.last 0, waiting := grow s.waiting false
+    watches := grow (grow s.watches #[]) #[], others := grow s.others #[]
     changes := grow s.changes 0, phase := grow s.phase false
     relevant := grow s.relevant false, followed := false, examined := s.examined && start == n
     byHead := grow s.byHead #[]
@@ -2622,7 +2469,7 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   -- The rules for open nodes say nothing, nor do those for nodes with values.
   for i in [start:n] do
     if g.isOpen i || (g.value i).isSome then s := { s with waiting := s.waiting.set! i true }
-  let covers := Array.range' s.covers.size new.size
+  let covers := Array.range' s.starts.size new.size
   for (c, a) in new do s := s.addAxiom c a
   -- The classes start when there is a function.
   let mut terms := #[]
@@ -2858,7 +2705,8 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
       Verdict × Graph × Search :=
     -- Forget the graph in the context, so that it is updated in place.
     let ctx := { ctx with
-      graph := {}, problem := { p with nodes := #[] }, sorts := #[], linears := #[], users := #[]
+      graph := {}, problem := { p with nodes := #[] }, sorts := #[], linears := #[]
+      gates := { ctx.gates with users := #[] }
       equations := { numbers := ctx.equations.numbers, joined := ctx.equations.joined }
       structural := #[], divisions := #[], words := #[], numbers := #[] }
     let start := g.nodes.size

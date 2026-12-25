@@ -32,8 +32,9 @@ GROUPS = {
             "Eremos/Cover/Axioms Eremos/Cover/Check Eremos/Cover/TextAxioms"
         ),
         "Cover search and model construction": (
-            "Eremos/Cover/Arithmetic Eremos/Cover/Classes Eremos/Cover/Graph Eremos/Cover/Heap "
-            "Eremos/Cover/Match Eremos/Cover/Model Eremos/Cover/Nonlinear Eremos/Cover/Project "
+            "Eremos/Cover/Arithmetic Eremos/Cover/Classes Eremos/Cover/Core Eremos/Cover/Graph "
+            "Eremos/Cover/Heap Eremos/Cover/Match Eremos/Cover/Model Eremos/Cover/Nonlinear "
+            "Eremos/Cover/Project "
             "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex "
                 "Eremos/Cover/Strings"
         ),
