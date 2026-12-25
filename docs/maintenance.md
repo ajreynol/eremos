@@ -201,6 +201,12 @@ That includes a structure that still has the array, and a choice such as `if b t
 inside an update of that structure. Choose first, and then update. In a loop that adds nodes, a
 `let g ← get` that is used later copies the whole graph each time. Read the part that is needed.
 
+A copy can also stay. If a function has read the state and then calls something that goes on for a
+long time, the compiled code can keep the old state until that returns, and time alone does not show
+it. So measure memory too (`/usr/bin/time -f %M`), on problems that run into the time limit. Shared
+arrays are copied by `lean_copy_expand_array_nonlinear`, and a debugger that stops there shows who
+does it. `Cover.choose` returns what to do next, instead of doing it, for this reason.
+
 Lean's `Nat.gcd` is slow for small numbers, and each operation on `Rat` uses it. The functions of
 [`Rational`](../Eremos/Rational.lean) are equal to Lean's and up to 10 times faster.
 

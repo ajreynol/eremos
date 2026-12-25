@@ -1028,6 +1028,8 @@ What did not help:
   problems with 15 seconds, the same number was solved, but it took 24 % more time. With 55 seconds, no
   more were solved either.
 - **Restarts that are 2.5 times as frequent** solved some other problems, but not more.
+- **A loop that also decides** what to do in a cell without conflicts. Its compiled code kept every old
+  state, and problems with bit-vectors took gigabytes. A function that only decides returns first.
 - **Potentials in problems with functions.** Terms have other values than in the simplex, so the search
   splits on other equations. That was no better on balance, so these problems use the simplex.
 
@@ -1041,10 +1043,23 @@ What did not help:
 `scripts/benchmark.py` has a fixed sample, and holds out a quarter of the files. Only
 look at the totals for those.
 
-**Compared with cvc5 over all of SMT-LIB in scope, without strings.** cvc5 runs in its safe mode,
-which only has the features that it can prove and is as reliable as it gets. These are 5,263 held-out
-files, 16 at a time and with 5 seconds for each, from 64 logics. Scaled to the sizes of the logics,
-that is 263,017 files:
+**Compared with cvc5 over all of SMT-LIB in scope.** cvc5 runs in its safe mode, which only has the
+features that it can prove and is as reliable as it gets. These are 2,000 held-out files, drawn evenly
+from the 369,673 files of all logics without floating point, 16 at a time and with 20 seconds for each:
+
+| | Files | Eremos | cvc5 | Only Eremos | Only cvc5 |
+| --- | --- | --- | --- | --- | --- |
+| All | 2,000 | 83.5 % | 80.3 % | 118 | 53 |
+| Without strings | 1,394 | 78.0 % | 74.7 % | 95 | 49 |
+| Strings | 606 | 96.2 % | 93.1 % | 23 | 4 |
+
+The standard error of the difference is 0.7 % of all files, and no answers contradict each other. With 5
+seconds, the two solve 81.6 % and 77.9 %. cvc5 leads in QF_BV (211 to 206 of 233), QF_ABV and AUFDTLIRA,
+and Eremos most in QF_NIA (110 to 81 of 164) and QF_SLIA (470 to 453 of 477). The work of
+[milestone 6](#milestone-6-less-time-for-each-conflict) gains only 8 of these files and loses 1.
+
+**A closer look at the logics without strings,** with 5 seconds and before milestone 6. These are 5,263 held-out
+files from 64 logics. Scaled to the sizes of the logics, that is 263,017 files:
 
 | | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- |
@@ -1057,7 +1072,8 @@ Eremos in QF_NIA (2,400), ABV (1,400), ALIA (1,200), AUFBVDTNIRA, UFNIA and UFDT
 Without its safe mode, cvc5 solves 73.2 %, mostly because of QF_NRA.
 
 **With more time, cvc5 is stronger.** Its portfolio tries several strategies in turn, as in the
-competition. Of 800 held-out files in proportion to the sizes of the logics, solved within:
+competition. Of 800 held-out files without strings, in proportion to the sizes of the logics, solved
+within these times, also before milestone 6:
 
 | | 1 s | 5 s | 20 s | 60 s |
 | --- | --- | --- | --- | --- |
@@ -1067,12 +1083,8 @@ competition. Of 800 held-out files in proportion to the sizes of the logics, sol
 | cvc5 | 552 | 599 | 622 | 632 |
 | cvc5, portfolio | 561 | 621 | 650 | 674 |
 
-So Eremos gains little from time, and two things would change that most:
-
-- **A compact core for Booleans.** Each conflict costs about 10 times what it costs in cvc5, because
-  facts about Booleans are domains like all others. The gaps in QF_UF, QF_BV and QF_IDL come from
-  that.
-- **More than one way to search.** One strategy runs for the whole time, and never a different one.
+So Eremos gains little from time, and less time for each conflict has not changed that much. **The next
+step is more than one way to search:** one strategy runs for the whole time, and never a different one.
 
 ## Known hazards
 
