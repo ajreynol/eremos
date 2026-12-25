@@ -47,6 +47,9 @@ is not proven, so it can change freely. Only the checker has a proof.
 [`Eremos/Repair.lean`](../Eremos/Repair.lean) is an engine that only looks for models. An
 operator that it does not know still works there, but gets no useful moves until
 `Graph.moves` has a case for it.
+[`Eremos/Circuit`](../Eremos/Circuit) builds something from the problem and refutes that. What
+[`Wires.lean`](../Eremos/Circuit/Wires.lean) and [`Clauses.lean`](../Eremos/Circuit/Clauses.lean) say
+is proven, and the rest of it is search.
 
 ## Adding an operator or a sort
 
@@ -104,6 +107,11 @@ a rule must not report a zero bit above the width: use `Dom.narrow`. A rule must
 monotone: smaller domains for the arguments must not give a larger result, because
 explanations repeat the rule with larger ones.
 
+The engine for circuits needs a case of `circuit` in [`Wires.lean`](../Eremos/Circuit/Wires.lean) for
+an operator on words, its proof in `circuit_reads` in
+[its counterpart](../verification/EremosProofs/Circuit/Wires.lean), and the operator in `handles` in
+[`Engine.lean`](../Eremos/Circuit/Engine.lean). Without them it leaves these problems to the others.
+
 If an operator does something simple to each bit, also say what its bit at a position is, for
 positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)
 adds the nodes, and one of `bitCovers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean) has the
@@ -148,6 +156,9 @@ scripts/compare.py --reference cvc5 --reference-option=--tlimit-per=2000 \
   --reference-option=--safe-mode=safe --count 2000
 ```
 
+Add `--engine NAME` to test one engine, since the others can hide what it does. It needs more steps
+than the default if it is the one for circuits, such as `--steps 3000000`.
+
 CI does not run this, because it needs the other solver. **When the reader accepts
 something new, add it to the generator in that script**, and check that the
 comparison fails when the new code is wrong.
@@ -155,7 +166,8 @@ comparison fails when the new code is wrong.
 ### Testing the search
 
 `unknown` with "the refutation was rejected" is a bug in the search or in a rule that
-is not monotone. It is not a wrong answer, but `scripts/compare.py` counts it as
+is not monotone, and "the model it found is wrong" from the engine for circuits means that its clauses
+say less than the problem. These are not wrong answers, but `scripts/compare.py` counts them as
 unknown, so look at the reasons that Eremos prints.
 
 When the search asks for instances, no deduction may be left in its cell, and the facts of the
@@ -192,6 +204,9 @@ is stopped, so is everything that it started.
 
 A machine that does something else at the same time makes the results worthless, and nothing in
 them shows it. Look at the load now and then, which should be close to the number of `--jobs`.
+
+Compare with a build that runs at the same time, and not with results from another day. The same
+build can take half as long again, and then loses files that are close to the time limit.
 
 For small differences, run both builds on each file in turn and compare CPU time. If one runs after
 the other, a busy or hot machine can differ by more than the change does.

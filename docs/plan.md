@@ -7,7 +7,7 @@ open, and work that differs from existing solvers is preferred.
 
 **Current milestone: [5, combination and breadth](#milestones).** The solver works end to
 end for Booleans, integers, real numbers, bit-vectors, arrays, functions, quantifiers and
-datatypes, with two unrelated engines.
+datatypes, with three unrelated engines.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
@@ -231,6 +231,24 @@ What differs here is that it works on the graph of terms and not on clauses:
 It never answers `unsat`, so its proof takes a few lines. It declines problems without
 integers, because covers find all models of bit-vectors that it finds.
 
+### Third engine: circuits and clauses
+
+The [circuit engine](../Eremos/Circuit/Engine.lean) handles problems with only Booleans and
+bit-vectors. It turns them into a circuit of `and` gates, that into clauses, and searches for a model of
+these by clause learning. This is what most solvers for bit-vectors do, and here it is the exception to
+the preference for new ideas: covers reason about words as numbers, and say little about problems that
+mix their bits.
+
+- **The circuits are not trusted, and neither is the order in which they are built.** Lean's library
+  has circuits for the operators with proofs, for its tactic `bv_decide`.
+  [`Wires`](../verification/EremosProofs/Circuit/Wires.lean) proves that the wires of a term read the
+  value that Logos gives it, for any list of steps that a search may choose.
+- **The search writes down each clause that it learns,** with the clauses that it follows from. The
+  checker is the one of `bv_decide`, which is also proven. Only the steps that the refutation needs
+  are given to it.
+- **A term that the circuit does not know is an input.** So the circuit says less than the problem,
+  and nothing wrong. A model of the clauses is only suggested, like one of the repair engine.
+
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
 ## Milestones
@@ -333,6 +351,40 @@ refute 20 that cvc5 refutes, and 32 without it.
 
 **Still to do:** engines that prove more than covers do. Of the 35 files of QF_NIA that the
 rounds solve, 9 are `unsat`.
+
+**Circuits prove more about bit-vectors.** These are the 390 files of QF_BV in a sample of
+development files, with 8 seconds for each:
+
+| | Solved |
+| --- | --- |
+| Covers | 322 |
+| Circuits | 333 |
+| Rounds | 344 |
+
+Of the 233 held-out files with 20 seconds for each, the rounds solve 213, covers 202 and cvc5 205,
+measured one after the other on a machine with other work. On another day covers solved 206 and cvc5
+211, so the lead over cvc5 is small. No answers contradict each other.
+
+What was learned on the way:
+
+- **The order in which a conflict changes the choice of variables decides everything on some families.**
+  With scores that decay, none of the settings of decay, phases and first order that were tried refutes
+  `ext_con_036_001_0064` in 100,000 conflicts. With a queue in which the variables of a conflict move to
+  the end, also those that nearly made it into the learned clause, it takes 1,200. The search changes
+  between both, because each is better on some problems.
+- **One pass of eliminating variables is better than three.** More passes with more clauses allowed take
+  three times as long, and the search does not get faster. Clauses that define a gate must be
+  recognized, since only their resolvents with others are needed.
+- **Copies hide in functional code.** A step that builds a gate had the old circuit in its hands, so the
+  time was quadratic: 4.9 seconds instead of 0.2 for 360,000 gates.
+- **A shift by a constant must only move wires.** The library's circuit for shifts makes and drops a
+  thousand gates for each, which took 10 of 13 seconds on files with 25,000 such shifts.
+- **A wrong model is a sign of a lost constraint.** Twice the clauses said less than the problem: a term
+  that has a known value was built as a constant and never again, and constants that replace each other
+  in a cycle left a term without its arguments.
+
+**Still to do:** functions and arrays next to bit-vectors, `distinct` with many arguments, and
+simplification that goes on during the search.
 
 ### Milestone 4: verification conditions
 
@@ -1082,7 +1134,9 @@ seconds, the two solve 81.6 % and 77.9 %. cvc5 leads in QF_BV (211 to 206 of 233
 and Eremos most in QF_NIA (110 to 81 of 164) and QF_SLIA (470 to 453 of 477). The work of
 [milestone 6](#milestone-6-less-time-for-each-conflict) gains only 8 of these files and loses 1.
 The table is from before the [models of arrays](#milestone-5-arrays) next to quantifiers. With these,
-Eremos solves 238 instead of 224 of the 288 files that have both, and cvc5 211.
+Eremos solves 238 instead of 224 of the 288 files that have both, and cvc5 211. It is also from before
+the [engine for circuits](#third-engine-circuits-and-clauses), with which Eremos solves about as many files of
+QF_BV [as cvc5](#milestone-3-engines-that-differ).
 
 **A closer look at the logics without strings,** with 5 seconds and before milestone 6. These are 5,263 held-out
 files from 64 logics. Scaled to the sizes of the logics, that is 263,017 files:

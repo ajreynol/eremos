@@ -11,6 +11,7 @@ structure Heap where
   heap : Array Nat := #[]
   /-- The position of each term in `heap` plus one, or `0` if it is not there. -/
   place : Array Nat
+deriving Inhabited
 
 namespace Heap
 

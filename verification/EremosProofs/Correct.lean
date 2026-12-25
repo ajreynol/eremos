@@ -1,5 +1,6 @@
 import Eremos.Solve
 import EremosProofs.Bridge
+import EremosProofs.Circuit.Engine
 import EremosProofs.Cover.Check
 
 /-!
@@ -84,10 +85,22 @@ theorem Repair.engine_sound : Repair.engine.Sound := by
   exact ⟨fun p limits _ h => absurd h (never p limits).1,
     fun p limits m _ h => absurd h ((never p limits).2 m)⟩
 
+theorem Circuit.engine_sound : Circuit.engine.Sound where
+  unsat p limits hp h := by
+    unfold Circuit.engine at h
+    dsimp only at h
+    repeat' split at h
+    all_goals first | exact run_unsat hp h | cases h
+  sat p limits m _ h := by
+    unfold Circuit.engine at h
+    dsimp only at h
+    repeat' split at h
+    all_goals first | exact absurd h run_ne_sat | cases h
+
 /-- Every engine is sound. This is where a new engine's proof goes. -/
 theorem engines_sound : ∀ e ∈ engines, e.Sound := by
   simp only [engines, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  exact ⟨Repair.engine_sound, Cover.engine_sound⟩
+  exact ⟨Repair.engine_sound, Cover.engine_sound, Circuit.engine_sound⟩
 
 theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
     {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons : List String}

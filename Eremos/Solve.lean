@@ -1,3 +1,4 @@
+import Eremos.Circuit.Engine
 import Eremos.Cover.Search
 import Eremos.Repair
 
@@ -26,7 +27,7 @@ def runEngines (p : Problem) (limits : Limits) : List Engine → (reasons : List
 
 /-- The engines, in the order they run. To add one, also prove it sound in
 `verification/EremosProofs/Correct.lean`. -/
-def engines : List Engine := [Repair.engine, Cover.engine]
+def engines : List Engine := [Repair.engine, Cover.engine, Circuit.engine]
 
 /-- The engine with a share of the steps: 8 times as many in each round. It starts again
 in each one, so the earlier rounds hardly count. -/

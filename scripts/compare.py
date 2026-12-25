@@ -1069,7 +1069,8 @@ def answers(command, script, timeout=60):
 def compare(seed, options):
     """Compare on the script for a seed, or on tables, which are given by their function."""
     script = seed() if callable(seed) else Generator(seed).script()
-    ours = answers([EREMOS, "--steps", str(options.steps)], script)
+    engine = ["--engine", options.engine] if options.engine else []
+    ours = answers([EREMOS, "--steps", str(options.steps), *engine], script)
     theirs = answers([options.reference, *options.reference_option], script, options.timeout)
     counts = collections.Counter()
     problem = None
@@ -1108,6 +1109,7 @@ def main():
     parser.add_argument("--count", type=int, default=200, help="the number of scripts")
     parser.add_argument("--seed", type=int, default=1, help="the seed of the first script")
     parser.add_argument("--steps", type=int, default=2000, help="the step limit for Eremos")
+    parser.add_argument("--engine", help="the only engine that Eremos may use")
     parser.add_argument("--timeout", type=float, default=10,
                         help="seconds for the other solver on a script")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))

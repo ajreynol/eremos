@@ -29,7 +29,8 @@ GROUPS = {
             "Eremos/Bits Eremos/Dom Eremos/Equality Eremos/Itv Eremos/Linear Eremos/LinearReal "
             "Eremos/Polynomial Eremos/Products Eremos/Quantifier Eremos/Rational Eremos/Rules "
             "Eremos/Span Eremos/WordRules "
-            "Eremos/Cover/Axioms Eremos/Cover/Check Eremos/Cover/TextAxioms"
+            "Eremos/Cover/Axioms Eremos/Cover/Check Eremos/Cover/TextAxioms "
+            "Eremos/Circuit/Clauses Eremos/Circuit/Wires"
         ),
         "Cover search and model construction": (
             "Eremos/Cover/Arithmetic Eremos/Cover/Classes Eremos/Cover/Core "
@@ -37,6 +38,10 @@ GROUPS = {
             "Eremos/Cover/Project "
             "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex "
                 "Eremos/Cover/Strings"
+        ),
+        "Circuit search": (
+            "Eremos/Circuit/Engine Eremos/Circuit/Log Eremos/Circuit/Queue Eremos/Circuit/Sat "
+            "Eremos/Circuit/Simplify"
         ),
         "Repair search": "Eremos/Repair",
     },
