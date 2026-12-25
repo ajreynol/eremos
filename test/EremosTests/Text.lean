@@ -189,6 +189,11 @@ def abc (rest : String) : String := s!"(assert (str.in_re x (re.* (re.range \"a\
   (assert (or (str.in_re (str.substr (str.replace_all x \"b\" y) 0 (str.len y)) (str.to_re \"b\"))
     (distinct \"a\" z)))" == ["unsat"]
 
+-- Bit-vectors next to strings, which have nothing to do with each other.
+#guard answer "(declare-const u (_ BitVec 64)) (declare-const v (_ BitVec 64))
+  (assert (distinct (bvadd u v) (bvor u v)))
+  (assert (str.in_re x (re.+ (str.to_re \"ab\"))))" == ["sat"]
+
 -- An expression that is matched part by part, and ones that only derivatives match.
 open Regex in
 #guard fits (.append (.loop 2 5 (.union (.text [1, 2]) (.text [1]))) (.text [3])) [1, 1, 2, 3] &&

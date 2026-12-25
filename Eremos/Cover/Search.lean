@@ -2588,7 +2588,9 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   let problem := { ctx.problem with nodes := g.nodes }
   let (equations, joined) := ctx.equations.extend g
   let u := g.uses
-  let quantified := ctx.justify || (Array.range' start (n - start)).any (g.nodes[·]!.op matches .forall ..)
+  -- Next to strings, bit-vectors have auxiliary terms, but no value is tried for them alone.
+  let justify := ctx.justify || (!g.defined.isEmpty && !u.words.isEmpty) ||
+    (Array.range' start (n - start)).any (g.nodes[·]!.op matches .forall ..)
   let mut ctx := { ctx with
     graph := g, problem, sorts := g.sorts, linears := g.linears, equations
     comparisons := ctx.comparisons ++ comparisons
@@ -2598,9 +2600,9 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
       | some (.datatype d) => (List.range d.size).all fun c => d.fields c == some []
       | _ => false
     greatest := 2 ^ 64 * g.greatest
-    justify := quantified
+    justify
     grows := ctx.grows &&
-      (equations.enabled || quantified || !g.powers.isEmpty || !g.defined.isEmpty) }
+      (equations.enabled || justify || !g.powers.isEmpty || !g.defined.isEmpty) }
   let grow {α : Type} (a : Array α) (x : α) : Array α := a ++ Array.replicate (n - start) x
   let fresh := (Array.range' start (n - start)).map fun i => domOfSort g.sorts[i]!
   let mut s := s
