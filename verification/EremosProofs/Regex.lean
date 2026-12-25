@@ -431,6 +431,114 @@ theorem accepts_iff : ∀ {s : Text} {r : Regex}, Text.valid s = true →
     rw [Text.valid_cons] at h
     rw [accepts, accepts_iff h.2, mem_deriv h.1]
 
+/-! ### Matching part by part -/
+
+theorem mem_of_shortest : ∀ {s : Text} {r : Regex} {n : Nat}, Text.valid s = true →
+    r.shortest s = some n → s.take n ∈ r.language
+  | [], r, n, _, h => by
+    rw [shortest] at h
+    split at h
+    · next hr => rw [List.take_nil]; exact nullable_iff.1 hr
+    · simp at h
+  | c :: s, r, n, hs, h => by
+    rw [Text.valid_cons] at hs
+    rw [shortest] at h
+    split at h
+    · next hr =>
+      obtain rfl := Option.some.inj h
+      exact nullable_iff.1 hr
+    · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 h
+      exact (mem_deriv hs.1).1 (mem_of_shortest hs.2 hm)
+
+/-- What `first` returns: a string that is matched, and the rest. -/
+def Splits (s : Text) (L : Language Nat) (x : Nat × Text) : Prop :=
+  ∃ u ∈ L, s = u ++ x.2
+
+theorem takeMany_spec {L : Language Nat} {first : Text → Option (Nat × Text)}
+    (h : ∀ s x, Text.valid s = true → first s = some x → Splits s L x) :
+    ∀ (k n : Nat) (s : Text) (x : Nat × Text), Text.valid s = true →
+      takeMany first k n s = some x → Splits s (L ^ k) x
+  | 0, n, s, x, _, hx => by
+    obtain rfl := Option.some.inj hx
+    exact ⟨[], (Language.mem_one _).2 rfl, rfl⟩
+  | k + 1, n, s, x, hs, hx => by
+    rw [takeMany] at hx
+    split at hx
+    · next m rest hm =>
+      obtain ⟨u, hu, rfl⟩ := h s _ hs hm
+      obtain ⟨w, hw, hrest⟩ := takeMany_spec h k _ _ x (Text.valid_append.1 hs).2 hx
+      refine ⟨u ++ w, ?_, by rw [List.append_assoc, ← hrest]⟩
+      rw [pow_succ']
+      exact Language.mem_mul.2 ⟨u, hu, w, hw, rfl⟩
+    · simp at hx
+
+theorem first_spec : ∀ {r : Regex} {s : Text} {x : Nat × Text}, Text.valid s = true →
+    r.first s = some x → Splits s r.language x
+  | none, _, _, _, h => by simp [first] at h
+  | text t, s, x, hs, h => by
+    rw [first] at h
+    split at h
+    · next ht =>
+      obtain rfl := Option.some.inj h
+      obtain ⟨u, rfl⟩ := List.isPrefixOf_iff_prefix.1 ht
+      exact ⟨t, mem_text.2 ⟨rfl, (Text.valid_append.1 hs).1⟩, by rw [List.drop_left' rfl]⟩
+    · simp at h
+  | range _ _, [], _, _, h => by simp [first] at h
+  | range lo hi, c :: s, x, hs, h => by
+    rw [first] at h
+    split at h
+    · next hc =>
+      obtain rfl := Option.some.inj h
+      exact ⟨[c], mem_range.2 ⟨c, rfl, hc.1, hc.2, (Text.valid_cons.1 hs).1⟩, rfl⟩
+    · simp at h
+  | append r t, s, x, hs, h => by
+    rw [first] at h
+    split at h
+    · next n rest hr =>
+      obtain ⟨⟨m, rest'⟩, ht, rfl⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨u, hu, rfl⟩ := first_spec hs hr
+      obtain ⟨w, hw, hrest⟩ := first_spec (Text.valid_append.1 hs).2 ht
+      exact ⟨u ++ w, Language.mem_mul.2 ⟨u, hu, w, hw, rfl⟩, by rw [List.append_assoc, ← hrest]⟩
+    · simp at h
+  | union r t, s, x, hs, h => by
+    have left {y} (hy : r.first s = some y) : Splits s (union r t).language y :=
+      (first_spec hs hy).imp fun _ hu => ⟨mem_union.2 (.inl hu.1), hu.2⟩
+    have right {y} (hy : t.first s = some y) : Splits s (union r t).language y :=
+      (first_spec hs hy).imp fun _ hu => ⟨mem_union.2 (.inr hu.1), hu.2⟩
+    rw [first] at h
+    split at h
+    · next hr ht =>
+      split at h <;> obtain rfl := Option.some.inj h
+      exacts [left hr, right ht]
+    · next hr _ => obtain rfl := Option.some.inj h; exact left hr
+    · next _ ht => obtain rfl := Option.some.inj h; exact right ht
+    · simp at h
+  | star r, s, x, _, h => by
+    obtain rfl := Option.some.inj h
+    exact ⟨[], Language.nil_mem_kstar _, rfl⟩
+  | loop lo hi r, s, x, hs, h => by
+    rw [first] at h
+    split at h
+    · next hle =>
+      obtain ⟨u, hu, h⟩ := takeMany_spec (fun s x hs h => first_spec hs h) lo 0 s x hs h
+      exact ⟨u, mem_loop.2 ⟨lo, le_rfl, hle, hu⟩, h⟩
+    · simp at h
+  | inter r t, s, x, hs, h => by
+    obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact ⟨_, mem_of_shortest hs hn, (List.take_append_drop _ _).symm⟩
+  | comp r, s, x, hs, h => by
+    obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact ⟨_, mem_of_shortest hs hn, (List.take_append_drop _ _).symm⟩
+
+theorem fits_eq {r : Regex} {s : Text} (hs : Text.valid s = true) : r.fits s = r.accepts s := by
+  rw [fits]
+  split
+  · next h =>
+    obtain ⟨u, hu, h⟩ := first_spec hs h
+    rw [List.append_nil] at h
+    rw [Bool.true_or, ((accepts_iff hs).2 (h ▸ hu))]
+  · rw [Bool.false_or]
+
 /-! ### All characters at once -/
 
 namespace Cases
@@ -582,53 +690,46 @@ theorem Cases.exists_of_find {c : ℕ} : ∀ {cs : Cases}, Cases.Reaches c cs �
       exact ⟨k, by simp [hk]⟩
 
 theorem mem_successors {rs : List Regex} {r : Regex} (hr : r ∈ rs) {c : ℕ} (hc : c ≤ Text.maxChar)
-    (hne : r.deriv c ≠ none) : r.deriv c ∈ successors rs := by
-  have inner : ∀ (cs : Cases) (found : Std.HashSet Regex) (s : Regex),
-      (s ∈ found ∨ s ≠ none ∧ ∃ h, (h, s) ∈ cs) →
-        s ∈ cs.foldl (init := found) fun found (_, s) => if s = none then found else found.insert s := by
+    {t : Regex} (ht : t ∈ (r.deriv c).unionParts) : t ∈ successors rs := by
+  have inner : ∀ (cs : Cases) (found : Std.HashSet Regex) (t : Regex),
+      (t ∈ found ∨ ∃ h s, (h, s) ∈ cs ∧ t ∈ s.unionParts) →
+        t ∈ cs.foldl (init := found) fun found (_, s) => found.insertMany s.unionParts := by
     intro cs
     induction cs with
-    | nil => intro found s h; simpa using h
+    | nil => intro found t h; simpa using h
     | cons x cs ih =>
-      obtain ⟨k, t⟩ := x
-      intro found s h
+      obtain ⟨k, u⟩ := x
+      intro found t h
       simp only [List.foldl_cons]
       refine ih _ _ ?_
-      split
-      · next ht =>
-        rcases h with h | ⟨hs, k', h⟩
-        · exact .inl h
-        · simp only [List.mem_cons, Prod.mk.injEq] at h
-          rcases h with ⟨_, rfl⟩ | h
-          · exact absurd ht hs
-          · exact .inr ⟨hs, k', h⟩
-      · rcases h with h | ⟨hs, k', h⟩
-        · exact .inl (by simp [h])
-        · simp only [List.mem_cons, Prod.mk.injEq] at h
-          rcases h with ⟨_, rfl⟩ | h
-          · exact .inl (by simp)
-          · exact .inr ⟨hs, k', h⟩
-  have outer : ∀ (rs : List Regex) (found : Std.HashSet Regex) (s : Regex),
-      (s ∈ found ∨ s ≠ none ∧ ∃ r ∈ rs, ∃ h, (h, s) ∈ r.derive) →
-        s ∈ rs.foldl (init := found) fun found r => r.derive.foldl (init := found)
-          fun found (_, s) => if s = none then found else found.insert s := by
+      simp only [Std.HashSet.mem_insertMany_list, List.contains_iff_mem]
+      rcases h with h | ⟨k', s, h, ht⟩
+      · exact .inl (.inl h)
+      · rcases List.mem_cons.1 h with h | h
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+          exact .inl (.inr ht)
+        · exact .inr ⟨k', s, h, ht⟩
+  have outer : ∀ (rs : List Regex) (found : Std.HashSet Regex) (t : Regex),
+      (t ∈ found ∨ ∃ r ∈ rs, ∃ h s, (h, s) ∈ r.derive ∧ t ∈ s.unionParts) →
+        t ∈ rs.foldl (init := found) fun found r => r.derive.foldl (init := found)
+          fun found (_, s) => found.insertMany s.unionParts := by
     intro rs
     induction rs with
-    | nil => intro found s h; simpa using h
+    | nil => intro found t h; simpa using h
     | cons r rs ih =>
-      intro found s h
+      intro found t h
       simp only [List.foldl_cons]
       refine ih _ _ ?_
-      rcases h with h | ⟨hs, r', hr', h⟩
+      rcases h with h | ⟨r', hr', h⟩
       · exact .inl (inner _ _ _ (.inl h))
       · rcases List.mem_cons.1 hr' with rfl | hr'
-        · exact .inl (inner _ _ _ (.inr ⟨hs, h⟩))
-        · exact .inr ⟨hs, r', hr', h⟩
+        · exact .inl (inner _ _ _ (.inr h))
+        · exact .inr ⟨r', hr', h⟩
   have hspec := derive_spec hc r
   obtain ⟨h, hmem⟩ := Cases.exists_of_find hspec.1
   rw [hspec.2] at hmem
   rw [successors, Std.HashSet.mem_toList]
-  exact outer _ _ _ (.inr ⟨hne, r, hr, h, hmem⟩)
+  exact outer _ _ _ (.inr ⟨r, hr, h, _, hmem, ht⟩)
 
 theorem mem_after : ∀ {n : ℕ} {rs : List Regex} {u v : Text}, u.length = n → (∃ r ∈ rs, u ++ v ∈ r.language) →
     ∃ s ∈ after n rs, v ∈ s.language
@@ -641,15 +742,13 @@ theorem mem_after : ∀ {n : ℕ} {rs : List Regex} {u v : Text}, u.length = n �
     have hmem : u ++ v ∈ (r.deriv c).language := (mem_deriv hc).2 h
     split
     · next h0 => rw [List.isEmpty_iff.1 h0] at hr; simp at hr
-    · refine mem_after (by simpa using hu) ⟨r.deriv c, mem_successors hr hc ?_, hmem⟩
-      intro h0
-      rw [h0] at hmem
-      exact not_mem_none hmem
+    · obtain ⟨t, ht, hmem⟩ := mem_unionParts.1 hmem
+      exact mem_after (by simpa using hu) ⟨t, mem_successors hr hc ht, hmem⟩
 
 /-- The derivatives of these expressions are among others, and none matches the empty string. -/
 def Explored (seen : Std.HashSet Regex) (new : List Regex) : Prop :=
   ∀ s ∈ seen, s.nullable = false ∧
-    ∀ c ≤ Text.maxChar, s.deriv c = none ∨ s.deriv c ∈ seen ∨ s.deriv c ∈ new
+    ∀ c ≤ Text.maxChar, ∀ t ∈ (s.deriv c).unionParts, t ∈ seen ∨ t ∈ new
 
 theorem not_mem_of_explored {seen : Std.HashSet Regex} (h : Explored seen []) :
     ∀ {w : Text} {s : Regex}, s ∈ seen → w ∉ s.language
@@ -659,9 +758,8 @@ theorem not_mem_of_explored {seen : Std.HashSet Regex} (h : Explored seen []) :
     simp at this
   | c :: w, s, hs, hw => by
     have hc : c ≤ Text.maxChar := (Text.valid_cons.1 (valid_of_mem hw)).1
-    have hw := (mem_deriv hc).2 hw
-    rcases (h s hs).2 c hc with h0 | h0 | h0
-    · rw [h0] at hw; exact not_mem_none hw
+    obtain ⟨t, ht, hw⟩ := mem_unionParts.1 ((mem_deriv hc).2 hw)
+    rcases (h s hs).2 c hc t ht with h0 | h0
     · exact not_mem_of_explored h h0 hw
     · simp at h0
 
@@ -701,17 +799,12 @@ theorem explore_spec {short : Bool} : ∀ {n : ℕ} {seen : Std.HashSet Regex} {
         intro s hs
         rw [hmem] at hs
         rcases hs with hs | hs
-        · refine ⟨(hseen s hs).1, fun c hc => ?_⟩
-          rcases (hseen s hs).2 c hc with h | h
-          · exact .inl h
-          · exact .inr (.inl ((hmem _).2 h))
+        · exact ⟨(hseen s hs).1, fun c hc t ht => .inl ((hmem _).2 ((hseen s hs).2 c hc t ht))⟩
         · refine ⟨by_contra fun h => hnew (List.any_eq_true.2 ⟨s, hs, by simpa using h⟩), ?_⟩
-          intro c hc
-          by_cases h0 : s.deriv c = none
-          · exact .inl h0
-          · by_cases h1 : s.deriv c ∈ seen'
-            · exact .inr (.inl h1)
-            · exact .inr (.inr (List.mem_filter.2 ⟨mem_successors hs hc h0, by simpa using h1⟩))
+          intro c hc t ht
+          by_cases h1 : t ∈ seen'
+          · exact .inl h1
+          · exact .inr (List.mem_filter.2 ⟨mem_successors hs hc ht, by simpa using h1⟩)
       have hs' := (hmem s).2 hs
       simp only [Bool.or_eq_true, List.isEmpty_iff] at h
       rcases h with h | h
@@ -724,11 +817,8 @@ theorem explore_spec {short : Bool} : ∀ {n : ℕ} {seen : Std.HashSet Regex} {
           simp at this
         | cons c w =>
           have hc : c ≤ Text.maxChar := (Text.valid_cons.1 (valid_of_mem hw)).1
-          have hw := (mem_deriv hc).2 hw
-          have hlen : short = true → w.length ≤ n := fun h => by simpa using hlen h
-          rcases (hexplored s hs').2 c hc with h0 | h0
-          · rw [h0] at hw; exact not_mem_none hw
-          · exact ih hexplored h hlen _ h0 hw
+          obtain ⟨t, ht, hw⟩ := mem_unionParts.1 ((mem_deriv hc).2 hw)
+          exact ih hexplored h (fun h => by simpa using hlen h) t ((hexplored s hs').2 c hc t ht) hw
 
 theorem le_of_mem_pow {L : Language ℕ} {k : ℕ} (h : ∀ w ∈ L, k ≤ w.length) :
     ∀ (n : ℕ) {w : List ℕ}, w ∈ L ^ n → n * k ≤ w.length

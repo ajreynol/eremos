@@ -119,7 +119,7 @@ def value : TextOp → List Val → Option Val
   | toInt, [.text s] => some (.int s.toInt)
   | ofInt, [.int n] => some (.text (.ofInt n))
   | less, [.text s, .text t] => some (.bool (s.less t))
-  | member r, [.text s] => some (.bool (r.accepts s))
+  | member r, [.text s] => some (.bool (r.fits s))
   | indexIn r, [.text s, .int i] => some (.int (r.indexIn s i))
   | replaceIn r, [.text s, .text t] => some (.text (r.replaceIn s t))
   | replaceAllIn r, [.text s, .text t] => some (.text (r.replaceFrom t 0 s))

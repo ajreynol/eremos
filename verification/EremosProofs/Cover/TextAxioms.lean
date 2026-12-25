@@ -292,7 +292,9 @@ theorem of_toInt {i a : ℕ} (h : t.node i = some ⟨.text .toInt, [a]⟩) :
 theorem of_member {i a : ℕ} {r : Regex} (h : t.node i = some ⟨.text (.member r), [a]⟩) :
     ∃ s : Text, v a = textValue s ∧ v i = .Boolean (r.accepts s) := by
   obtain ⟨s, u, ha, hm, hi⟩ := spec_text_one rfl (ht.node _ _ h)
-  cases hm with | value h => obtain rfl := Option.some.inj h; exact ⟨s, ha, hi⟩
+  cases hm with | value h =>
+  obtain rfl := Option.some.inj h
+  exact ⟨s, ha, by rw [← Regex.fits_eq (ht.valid _ _ ha)]; exact hi⟩
 
 theorem of_ofCode {i a : ℕ} (h : t.node i = some ⟨.text .ofCode, [a]⟩) :
     ∃ n : ℤ, v a = .Numeral n ∧ v i = textValue (.ofCode n) := by

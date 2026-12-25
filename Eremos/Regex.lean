@@ -175,6 +175,44 @@ def shortestPositive (r : Regex) : Text → Option Nat
   | [] => .none
   | c :: s => ((r.deriv c).shortest s).map (· + 1)
 
+/-! ### Matching part by part
+
+The derivatives of an expression with a repetition can be long: in `.+a{1000}`, each character can
+be the first one of the repetition. If each part takes the first characters that it can, there is
+nothing to remember. That does not find every match, but a string that is made of shortest strings for
+the parts has such a match. -/
+
+/-- Take `k` pieces from the beginning of a string, and add up their lengths. -/
+def takeMany (first : Text → Option (Nat × Text)) : Nat → Nat → Text → Option (Nat × Text)
+  | 0, n, s => some (n, s)
+  | k + 1, n, s => match first s with
+    | some (m, rest) => takeMany first k (n + m) rest
+    | .none => .none
+
+/-- A string at the beginning that is matched: its length, and what is behind it. -/
+def first : Regex → Text → Option (Nat × Text)
+  | none, _ => .none
+  | text t, s => if t.isPrefixOf s then some (t.length, s.drop t.length) else .none
+  | range _ _, [] => .none
+  | range lo hi, c :: s => if lo ≤ c ∧ c ≤ hi then some (1, s) else .none
+  | append r t, s => match r.first s with
+    | some (n, rest) => (t.first rest).map fun (m, rest) => (n + m, rest)
+    | .none => .none
+  | union r t, s => match r.first s, t.first s with
+    | some a, some b => some (if a.1 ≤ b.1 then a else b)
+    | some a, .none | .none, some a => some a
+    | .none, .none => .none
+  | star _, s => some (0, s)
+  | loop lo hi r, s => if lo ≤ hi then takeMany r.first lo 0 s else .none
+  | inter r t, s => ((inter r t).shortest s).map fun n => (n, s.drop n)
+  | comp r, s => ((comp r).shortest s).map fun n => (n, s.drop n)
+
+/-- Whether it matches a string, which is the same as `accepts`. -/
+def fits (r : Regex) (s : Text) : Bool :=
+  (match r.first s with
+    | some (_, []) => true
+    | _ => false) || r.accepts s
+
 /-! ### All characters at once -/
 
 /-- An expression for every character: the first one is for the characters up to the number with
@@ -237,8 +275,9 @@ def derive : Regex → Cases
 
 /-- The derivatives of these expressions, without `none`. -/
 def successors (rs : List Regex) : List Regex :=
+  -- The members of a union stay apart. All of them together have more combinations.
   (rs.foldl (init := (∅ : Std.HashSet Regex)) fun found r =>
-    r.derive.foldl (init := found) fun found (_, s) => if s = none then found else found.insert s).toList
+    r.derive.foldl (init := found) fun found (_, s) => found.insertMany s.unionParts).toList
 
 /-- What is left to match after `n` characters. -/
 def after : Nat → List Regex → List Regex

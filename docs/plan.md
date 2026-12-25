@@ -966,15 +966,23 @@ by merging. What is left is a choice of characters, for which an automaton of de
 ones can still end in a word. It looks at short strings first. None of this is trusted: a conflict is
 turned into the axiom that explains it, and a model is evaluated.
 
-**Results.** At 5 seconds and 16 files at a time, on 618 held-out files from 26 families, where cvc5
+**Long strings.** An attack on a regular expression needs a word such as `.+(…){5000}@`. An automaton
+that reads it has to remember all the places where the repetition can have started. Two ideas avoid
+that. The search first tries a word that is made of shortest words for the parts, which it can read off
+the expression. The [evaluator](../Eremos/Regex.lean) first matches part by part, where each part takes
+the first characters that it can. This finds exactly such words, and has a proof that it is never wrong.
+On 240 files of that family, 236 are solved. About one in eight were before.
+
+**Results.** At 5 seconds and 16 files at a time, on 741 held-out files from 26 families, where cvc5
 runs in its safe mode:
 
 | | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | ---: | ---: | ---: | ---: |
-| Sample | 506 | 496 | 25 | 15 |
-| Estimate for all 106,653 files | 93.6 % | 91.6 % | | |
+| Sample | 647 | 616 | 53 | 22 |
+| Estimate for all 106,653 files | 95.9 % | 91.9 % | | |
 
-The standard error of the difference is 0.6 % of all files. No answers contradict each other.
+The standard error of the difference is 0.8 % of all files. No answers contradict each other. By
+estimated files, Eremos leads most in `redos_attack_detection` (2,500) and `stringfuzz-lu` (1,500).
 
 **What is missing:**
 
@@ -983,9 +991,12 @@ The standard error of the difference is 0.6 % of all files. No answers contradic
 - Regular expressions that several strings have to match together. The search gives up if its first
   choice of characters for them fails.
 - Axioms for `str.replace_re` and `str.replace_re_all`, which are in 98 and 97 files of SMT-LIB.
-- Neither solver solves any of the 52 sampled files from `pcp-string`, `rna`, `transducer-plus`,
-  `omark` and `negated-predicates`. Most of these replace all occurrences many times in a row. The
-  last family asks whether different words made from the same repeated pieces can be equal.
+- A clause that bounds the length of one side of `++`, when an expression for both sides and one for
+  that side only fit together for some lengths. Without it, the search asks for every character.
+- Of the 62 sampled files from `pcp-string`, `rna`, `transducer-plus`, `omark` and
+  `negated-predicates`, Eremos solves two and cvc5 none. Most of these replace all occurrences many
+  times in a row. The last family asks whether different words made from the same repeated pieces can be
+  equal.
 
 ## Measuring success
 

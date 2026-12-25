@@ -74,8 +74,8 @@ end Chars
 structure Automata where
   states : Array Regex := #[]
   index : Std.HashMap Regex Nat := {}
-  /-- For each state, the next one for the characters of each range. States that match nothing are
-  left out. -/
+  /-- For each state, the next ones with the characters that lead there. A string can be read in
+  several ways, since the members of a union are different states. -/
   steps : Array (Option (List ((Nat × Nat) × Nat))) := #[]
 deriving Inhabited
 
@@ -98,7 +98,7 @@ def step (i : Nat) : AutomataM (List ((Nat × Nat) × Nat)) := do
   let mut found := []
   let mut lo := 0
   for (h, r) in cases do
-    if r != .none then found := ((lo, h), ← state r) :: found
+    for s in r.unionParts do found := ((lo, h), ← state s) :: found
     lo := h + 1
   let s := found.reverse
   modify fun a => { a with steps := a.steps.set! i (some s) }
@@ -410,6 +410,11 @@ def digitsOf (n : Int) (length : Nat) : Option Text :=
   let s := Text.ofInt n
   if s.length ≤ length then some (List.replicate (length - s.length) 48 ++ s) else none
 
+/-- Whether the text that a node replaces has the occurrences before it. -/
+partial def isReached (v : TextView) (i : Nat) : Bool := match v.graph.after[i]? with
+  | some (k, r) => 0 ≤ v.value (.term k) && v.isReached r
+  | none => true
+
 /-- The strings that matter. -/
 def strings (v : TextView) : Array Nat :=
   -- What only occurs below a quantifier has no length until an instance needs it.
@@ -475,7 +480,8 @@ def cells (v : TextView) (strings : Array Nat) : Except (List TextNeed) Cells :=
         let digits := (Text.ofInt k).length
         if digits < v.lengthOf i then throw [.say (.meaning (.long i digits))]
     | ⟨.text .replaceAll, [s, u, _]⟩ =>
-      if 0 < v.lengthOf u && !g.unfolded.contains i then
+      -- Without an occurrence, what is behind it is not shorter, and nothing depends on it.
+      if 0 < v.lengthOf u && !g.unfolded.contains i && v.isReached i then
         let start := (g.index[(⟨.int 0, []⟩ : Node)]?).getD 0
         if let some k := g.index[(⟨.text .indexOf, [s, u, start]⟩ : Node)]? then
           if 0 ≤ v.value (.term k) then throw [.expand i 0]
@@ -647,6 +653,79 @@ def walk (row : Row) (allowed : Array Chars) (used : Std.HashSet Nat) :
     used := used.insert c
     q := ((steps.find? fun ((lo, hi), _) => lo ≤ c && c ≤ hi).map (·.2)).getD q
   return (allowed, used)
+
+/-! ### Long strings
+
+A string of thousands of characters has too many states, but its expression has a shortest string that
+is easy to find. -/
+
+/-- The least length for which this is tried first, and the greatest one. -/
+def longWord : Nat := 64
+def longestWord : Nat := 200000
+
+/-- The most states to look at for a part of an expression. -/
+def maxPart : Nat := 300
+
+/-- A shortest string from a state, by breadth-first search. -/
+def search (r : Regex) : AutomataM (Option Text) := do
+  let start ← Automata.state r
+  let mut seen : Std.HashSet Nat := {start}
+  let mut layer : List (Nat × Text) := [(start, [])]
+  while !layer.isEmpty do
+    let mut next := []
+    for (q, w) in layer do
+      if (← get).nullable q then return some w.reverse
+      for (range, r) in ← Automata.step q do
+        unless seen.contains r do
+          if seen.size > maxPart then return none
+          seen := seen.insert r
+          next := (r, Chars.pick [range] {} 0 :: w) :: next
+    layer := next.reverse
+  return none
+
+/-- A string of the expression that is made of shortest ones for its parts. -/
+def wordOf : Regex → AutomataM (Option Text)
+  | .none => return none
+  | .text s => return some s
+  | .range lo hi => return if lo ≤ hi then some [Chars.pick [(lo, hi)] {} 0] else none
+  | .append r s => do
+    let some u ← wordOf r | return none
+    let some w ← wordOf s | return none
+    return some (u ++ w)
+  | .union r s => do match ← wordOf r, ← wordOf s with
+    | some u, some w => return some (if u.length ≤ w.length then u else w)
+    | u, w => return u <|> w
+  | .star _ => return some []
+  | .loop lo hi r => do
+    if hi < lo then return none
+    if lo == 0 then return some []
+    let some w ← wordOf r | return none
+    return if lo * w.length ≤ longestWord then some (List.replicate lo w).flatten else none
+  | r => search r
+
+/-- Give each row such a string. If one has another length, return the row and that length. -/
+def propose (rows : Array Row) (allowed : Array Chars) :
+    AutomataM (Option (Array Chars) × Option (Nat × Nat)) := do
+  let mut allowed := allowed
+  for h : j in [0:rows.size] do
+    let some w ← wordOf rows[j].regex | return (none, none)
+    if w.length != rows[j].cells.size then return (none, some (j, w.length))
+    for (c, i) in w.zip rows[j].cells.toList do
+      unless allowed[i]!.has c do return (none, none)
+      allowed := allowed.set! i [(c, c)]
+  return (some allowed, none)
+
+/-- Ask for a string of the length `n` for a row, if that is about a whole string and possible. -/
+def ofLength (v : TextView) (c : Cells) (row : Row) (n : Nat) : Option TextNeed := do
+  let m := v.lengthOf row.term
+  guard ((c.row (v.root row.term)).size == row.cells.size && row.cells.size == m && m != n)
+  -- The length can be a sum. Then change the first of its terms that can make the difference.
+  let length ← v.graph.lengths.getD row.term none
+  length.terms.findSome? fun (l, k) => do
+    let ⟨lo, hi⟩ := v.doms[l]!.itv
+    let wanted := v.value (.term l) + ((n : Int) - m)
+    guard (k == 1 && lo.all (· ≤ wanted) && hi.all (wanted ≤ ·))
+    return .split l (.num (if m < n then .atLeast wanted else .atMost wanted))
 
 /-! ### Regular expressions for terms -/
 
@@ -991,55 +1070,67 @@ partial def solve (v : TextView) (merge : Bool := true) : TextResult := Id.run d
           unless (v.literalAt t).isSome || v.hasCode t i do needs := .character t i :: needs
     if needs.isEmpty then return .unknown "regular expressions for several strings"
     return .needs needs
-  let mut failed := false
-  let (narrowed, automata) := (narrowAll rows users (List.range rows.size) allowed).run {}
-  match narrowed with
-  | .ok all => allowed := all
-  | .error j =>
-    let answer := explain [j] false automata
-    -- If all characters have codes, there is one string for which this cannot be.
-    if !(answer matches .unknown _) then return answer
-    failed := true
-  if automata.states.size > maxStates then
-    return if merge then v.solve false else .unknown "regular expressions with many states"
-  -- The codes are numbers that the simplex has chosen.
-  for (i, n) in cells.codes do
-    let value := (v.value (.term n)).toNat
-    unless allowed[i]!.has value do
-      match allowed[i]!.find? (value < ·.1), allowed[i]!.reverse.find? (·.2 < value) with
-      | some (lo, _), _ => return .needs [.split n (.num (.atLeast lo))]
-      | none, some (_, hi) => return .needs [.split n (.num (.atMost hi))]
-      | none, none => pure ()
-  let coded := (cells.codes.map (·.1)).eraseDups
-  for i in coded do
-    if let some c := known i then allowed := allowed.set! i [(c, c)]
-  let (narrowed, automata) :=
-    (narrowAll rows users (if failed then List.range rows.size
-      else (coded.flatMap (users.getD · [])).eraseDups) allowed).run automata
-  match narrowed with
-  | .ok all => allowed := all
-  | .error j => return explain [j] true automata
-  -- Rows that have their cells alone come first.
-  let used : Std.HashSet Nat := cells.known.foldl (init := {}) fun s x => match x with
-    | some (c, _) => s.insert c
-    | none => s
-  let alone (j : Nat) : Bool :=
-    let row := rows[j]!
-    (Std.HashSet.ofArray row.cells).size == row.cells.size && row.cells.all fun i =>
-      (users.getD i []).length ≤ 1 || allowed[i]!.single?.isSome
-  let (single, shared) := (List.range rows.size).partition alone
-  let start := allowed
-  let run : AutomataM (Option (Array Chars) × Std.HashSet Nat) := do
-    let mut (allowed, used) := (start, used)
-    for j in single do (allowed, used) ← walk rows[j]! allowed used
-    let order := (shared.flatMap fun j => rows[j]!.cells.toList).eraseDups
-    let (found, _) ← choose rows users order allowed used maxTried
-    return (found, used)
-  let ((found, used), automata) := run.run automata
-  let some characters := found
-    | return explain shared true automata
-  let mut words := characters
-  let mut used := used
+  -- For long strings, try the shortest ones that the expressions have before all others.
+  let long := cells.codes.isEmpty && rows.any (·.cells.size ≥ longWord)
+  let (proposed, wanted) := if long then ((propose rows allowed).run {}).1 else (none, none)
+  if let some (j, n) := wanted then
+    if let some need := v.ofLength cells rows[j]! n then return .needs [need]
+  let mut characters := proposed
+  let mut taken : Std.HashSet Nat := {}
+  if characters.isNone then
+      -- If there is no string for a row, that is easier to see for a short one.
+    let every := (List.range rows.size).mergeSort fun j k => rows[j]!.cells.size ≤ rows[k]!.cells.size
+    let mut failed := false
+    let (narrowed, automata) := (narrowAll rows users every allowed).run {}
+    match narrowed with
+    | .ok all => allowed := all
+    | .error j =>
+      let answer := explain [j] false automata
+      -- If all characters have codes, there is one string for which this cannot be.
+      if !(answer matches .unknown _) then return answer
+      failed := true
+    if automata.states.size > maxStates then
+      return if merge then v.solve false else .unknown "regular expressions with many states"
+    -- The codes are numbers that the simplex has chosen.
+    for (i, n) in cells.codes do
+      let value := (v.value (.term n)).toNat
+      unless allowed[i]!.has value do
+        match allowed[i]!.find? (value < ·.1), allowed[i]!.reverse.find? (·.2 < value) with
+        | some (lo, _), _ => return .needs [.split n (.num (.atLeast lo))]
+        | none, some (_, hi) => return .needs [.split n (.num (.atMost hi))]
+        | none, none => pure ()
+    let coded := (cells.codes.map (·.1)).eraseDups
+    for i in coded do
+      if let some c := known i then allowed := allowed.set! i [(c, c)]
+    let (narrowed, automata) :=
+      (narrowAll rows users (if failed then every
+        else (coded.flatMap (users.getD · [])).eraseDups) allowed).run automata
+    match narrowed with
+    | .ok all => allowed := all
+    | .error j => return explain [j] true automata
+    -- Rows that have their cells alone come first.
+    let used : Std.HashSet Nat := cells.known.foldl (init := {}) fun s x => match x with
+      | some (c, _) => s.insert c
+      | none => s
+    let alone (j : Nat) : Bool :=
+      let row := rows[j]!
+      (Std.HashSet.ofArray row.cells).size == row.cells.size && row.cells.all fun i =>
+        (users.getD i []).length ≤ 1 || allowed[i]!.single?.isSome
+    let (single, shared) := (List.range rows.size).partition alone
+    let start := allowed
+    let run : AutomataM (Option (Array Chars) × Std.HashSet Nat) := do
+      let mut (allowed, used) := (start, used)
+      for j in single do (allowed, used) ← walk rows[j]! allowed used
+      let order := (shared.flatMap fun j => rows[j]!.cells.toList).eraseDups
+      let (found, _) ← choose rows users order allowed used maxTried
+      return (found, used)
+    let ((found, used), automata) := run.run automata
+    let some all := found
+      | return explain shared true automata
+    characters := some all
+    taken := used
+  let mut words := characters.getD #[]
+  let mut used := taken
   for i in [0:words.size] do
     if cells.find i == i && words[i]!.single?.isNone then
       let c := words[i]!.pick used i

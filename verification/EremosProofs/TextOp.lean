@@ -579,7 +579,7 @@ theorem TextOp.eval_toSmt (M : SmtModel) {f : TextOp} (hf : f.valid = true) {ts 
     obtain ⟨l, hl, hr⟩ := Regex.eval_toSmt M (r := r) hf
     exact ⟨_, .value rfl, by
       simp only [toSmt, __smtx_model_eval, ha, hl, Val.plain, textValue,
-        __smtx_model_eval_str_in_re, unpack_text, in_re_eq hr hs], .bool _⟩
+        __smtx_model_eval_str_in_re, unpack_text, in_re_eq hr hs, Regex.fits_eq hs], .bool _⟩
   | ofCode =>
     obtain ⟨_, rfl, h1⟩ := forall₂_one hvs
     obtain ⟨n, rfl⟩ := h1.eq_int

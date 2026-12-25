@@ -282,6 +282,8 @@ structure Graph where
   defined : Std.HashSet Nat := {}
   /-- The nodes whose operator is explained by what it gives for a shorter string. -/
   unfolded : Std.HashSet Nat := {}
+  /-- For a node that only matters after an occurrence, the index of that and the node that it explains. -/
+  after : Std.HashMap Nat (Nat × Nat) := {}
   /-- The axioms about strings that were added, by what they are about, and their covers. -/
   said : Std.HashSet String := {}
   clauses : Array (Cover × Axiom) := #[]
@@ -874,7 +876,9 @@ def expand (r length : Nat) : GraphM Unit := do
     let next := k'.add y
     let before ← addPart s {} k'
     let after ← addPart s next (x.sub next)
+    let known := (← get).index.contains ⟨.text .replaceAll, [after, u, v]⟩
     let rest ← add ⟨.text .replaceAll, [after, u, v]⟩
+    modify fun g => { g with after := if known then g.after.erase rest else g.after.insert rest (k, r) }
     let w ← add ⟨.text .append, [before, ← add ⟨.text .append, [v, rest]⟩]⟩
     let other ← add ⟨.eq, [r, w]⟩
     for t in [before, rest, w, other] do define t

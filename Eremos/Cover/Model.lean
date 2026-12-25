@@ -590,7 +590,7 @@ def Graph.given (g : Graph) (m : Model) (values : Array (Option Val)) : Graph :=
   return { g with
     model := some m, values := all, elements, told := {}, tests := {}, choices := {}, loose := true
     instances := {}, shared := {}, bits := {}, positions := {}, synthetic := {}, roots := #[]
-    said := {}, clauses := #[], stated := 0, defined := {}
+    said := {}, clauses := #[], stated := 0, defined := {}, unfolded := {}, after := {}
     asked := {}, same := {}, overlaps := {}, compared := {}, kept := {}, wanted := #[]
     pending := #[], current := 0 }
 

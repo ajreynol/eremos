@@ -158,6 +158,20 @@ def answer (asserts : String) : List String :=
   (assert (exists ((u String) (v String)) (exists ((u String)) (=> (= v \"ba\") (= u \"b\")))))
   (assert (or b (forall ((u String)) b)))" == ["sat"]
 
+-- Long strings are made of shortest ones for the parts of their expression.
+def repeated (rest : String) : String := s!"(assert (= z (str.++ x y))) (assert (str.in_re x (re.++
+  (re.+ re.allchar) ((_ re.loop 400 400) (re.inter (re.+ re.allchar) (re.* (str.to_re \" \"))))
+  (str.to_re \"@\")))) {rest}"
+#guard answer (repeated "(assert (str.in_re y (re.+ (str.to_re \"@\"))))") == ["sat"]
+#guard answer (repeated "(assert (str.in_re y (re.inter (str.to_re \"@\") (re.* (str.to_re \"ab\")))))
+  (assert (<= 1 (str.len y)))") == ["unsat"]
+
+-- An expression that is matched part by part, and ones that only derivatives match.
+open Regex in
+#guard fits (.append (.loop 2 5 (.union (.text [1, 2]) (.text [1]))) (.text [3])) [1, 1, 2, 3] &&
+  fits (.append (.star (.text [1])) (.text [1])) [1, 1] && fits (.loop 0 1 (.text [1])) [1] &&
+  !fits (.append (.star (.text [1])) (.text [1])) [1, 2] && !fits (.loop 2 1 .char) [1, 1]
+
 /-! ## Declarations of regular expressions -/
 
 -- An assertion says later what the expression is, but before anything is asked.
