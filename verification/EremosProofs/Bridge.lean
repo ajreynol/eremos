@@ -50,6 +50,9 @@ theorem unsat_of_den {p : Problem} (hp : p.wellFormed = true)
 
 /-! ## Evaluation -/
 
+theorem Val.IsPlain.toSmt_eq {v : Val} {s : Srt} (h : v.IsPlain s) : v.toSmt = v.plain := by
+  cases h <;> simp only [toSmt, plain, textValue]
+
 theorem Val.toSmt_iff {u v : Val} : u.toSmt = v.toSmt ↔ u = v :=
   ⟨Val.toSmt_inj, congrArg _⟩
 
@@ -309,6 +312,14 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
     obtain ⟨hmap, hwrite⟩ := Val.write_sound h
     rw [Op.toSmt, __smtx_model_eval, ha, hb, hc, hmap, hwrite]
     rfl
+  · next f =>
+    obtain ⟨hf, hvs, huniq⟩ := TextOp.eval_spec h
+    have hplain : vs.map Val.toSmt = vs.map Val.plain := by
+      refine List.map_congr_left fun u hu => ?_
+      obtain ⟨_, _, h⟩ := Problem.exists_of_mem hvs u hu
+      exact h.toSmt_eq
+    obtain ⟨w, hw, heval, hresult⟩ := f.eval_toSmt M hf (hmap.trans hplain) hvs
+    rw [Op.toSmt, heval, ← huniq w hw, hresult.toSmt_eq]
   · simp at h
 
 theorem den_of_valueOf {p : Problem} {M : SmtModel} {m : Model} (hm : Agree M m) (i : Nat)

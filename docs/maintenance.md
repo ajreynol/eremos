@@ -137,7 +137,8 @@ No theorem covers the reader or the command loop. After changing them, compare
 Eremos with another solver on random scripts:
 
 ```sh
-scripts/compare.py --reference cvc5 --reference-option=--tlimit-per=2000 --count 2000
+scripts/compare.py --reference cvc5 --reference-option=--tlimit-per=2000 \
+  --reference-option=--safe-mode=safe --count 2000
 ```
 
 CI does not run this, because it needs the other solver. **When the reader accepts
@@ -162,7 +163,7 @@ scripts/benchmark.py DIR --solver OLD --solver NEW
 ```
 
 To run all of SMT-LIB that is in scope, or a sample of it, use patterns for the logics. Logos has
-no floating point, and Eremos has no strings:
+no floating point, and the search does little for strings:
 
 ```sh
 scripts/benchmark.py DIR --logic '*' --without '*FP*' --without 'QF_S*' \
@@ -172,6 +173,10 @@ scripts/benchmark.py DIR --logic '*' --without '*FP*' --without 'QF_S*' \
 Start the same command again to continue a run that was stopped. `--all --count 0` runs every
 file, which are about 263,000. An answer that contradicts the status in a file is listed at the
 end.
+
+Compare with cvc5 in its safe mode, with `--safe-mode=safe` as the last option. It rejects some
+options, also ones that its portfolio uses, so a script for the portfolio has to try again without
+them.
 
 With `--solver FILE` twice, both run on each file under the same load, and the end of the report
 says what each solves alone and where they disagree. A solver gets only the name of the file, so

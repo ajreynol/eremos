@@ -1,4 +1,5 @@
 import Eremos.Sort
+import Eremos.Text
 import Std.Data.HashMap
 
 /-!
@@ -22,6 +23,7 @@ inductive Val where
   | int (n : Int)
   /-- A rational number. No other real number is a value here. -/
   | real (q : Rat)
+  | text (s : Text)
   | word (width : Nat) (x : BitVec width)
   /-- One of the values of a declared sort. Different numbers are different values. -/
   | element (sort n : Nat)
@@ -42,6 +44,7 @@ def Val.same : Val → Val → Bool
   | .bool a, .bool b => a == b
   | .int m, .int n => m == n
   | .real p, .real q => p == q
+  | .text s, .text t => s == t
   | .word u x, .word v y => u == v && x.toNat == y.toNat
   | .element s m, .element t n => s == t && m == n
   | .built d c us, .built e k vs => c == k && allSame us vs && decide (d = e)
@@ -59,7 +62,8 @@ end
 mutual
 
 theorem Val.same_iff : ∀ (u v : Val), u.same v = true ↔ u = v
-  | .bool _, v | .int _, v | .real _, v | .element _ _, v => by cases v <;> simp [Val.same]
+  | .bool _, v | .int _, v | .real _, v | .text _, v | .element _ _, v => by
+    cases v <;> simp [Val.same]
   | .word u x, v => by
     cases v with
     | word v y =>
@@ -103,6 +107,7 @@ def Val.srt : Val → Srt
   | bool _ => .bool
   | int _ => .int
   | real _ => .real
+  | text _ => .string
   | word w _ => .word w
   | element s _ => .declared s
   | built d _ _ => .datatype d
@@ -115,6 +120,7 @@ def Srt.default : Srt → Option Val
   | .bool => some (.bool false)
   | .int => some (.int 0)
   | .real => some (.real 0)
+  | .string => some (.text [])
   | .word w => some (.word w 0)
   | .declared s => some (.element s 0)
   | .datatype _ => none
@@ -183,12 +189,14 @@ def Srt.infinite (sizes : Std.HashMap Nat Nat) : Srt → Bool
 mutual
 
 /-- Whether each constructor in the value is applied to fields of the right sorts, the declared
-sorts have the values in it, and arrays are described as they should be. If their indices have
+sorts have the values in it, its characters are ones of SMT-LIB, and arrays are described as they
+should be. If their indices have
 finitely many values, then the element at those that are not listed has to be the default of the
 sort. `sizes` has how many values the declared sorts have, where that is finite. -/
 def Val.proper (sizes : Std.HashMap Nat Nat) : Val → Bool
   | .built d c us => d.fields c == some (us.map srt) && allProper sizes us
   | .element s n => sizes[s]?.all (n < ·)
+  | .text s => s.valid
   | .array s e => (s.infinite sizes || e.srt.default == some e) && e.proper sizes
   | .updated i e r => i.proper sizes && e.proper sizes && r.proper sizes &&
     r.srt == .array i.srt e.srt && i.fits r && r.base != some e

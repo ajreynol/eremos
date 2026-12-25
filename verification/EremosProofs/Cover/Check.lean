@@ -227,7 +227,7 @@ theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
           obtain ⟨x, hx⟩ := eq_real_of_typeof ht
           rw [hx]
           exact Dom.mem_real_of (Span.mem_top x)
-        | declared _ | array _ _ => exact Dom.mem_any _
+        | string | declared _ | array _ _ => exact Dom.mem_any _
         | datatype d =>
           obtain ⟨c, us, ss, hf, _, hv⟩ := d.exists_built ht
           rw [hv]

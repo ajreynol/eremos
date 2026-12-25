@@ -15,8 +15,11 @@ import EremosProofs.Problem
 import EremosProofs.Polynomial
 import EremosProofs.Products
 import EremosProofs.Quantifier
+import EremosProofs.Regex
 import EremosProofs.Rules
 import EremosProofs.Semantics
+import EremosProofs.Text
+import EremosProofs.TextOp
 import EremosProofs.Value
 import EremosProofs.Word
 import EremosProofs.WordRules

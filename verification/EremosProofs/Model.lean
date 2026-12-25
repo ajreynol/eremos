@@ -43,6 +43,7 @@ noncomputable def Val.toSmt : Val → SmtValue
   | .bool b => .Boolean b
   | .int n => .Numeral n
   | .real q => .Real q
+  | .text s => .Seq (native_pack_string s)
   | .word w x => wordValue w x.toNat
   | .element s n => .UValue s (n : ℝ)
   | .built d c us => d.built c (Val.allToSmt us)
@@ -103,6 +104,13 @@ theorem Val.toSmt_inj : ∀ {u v : Val}, u.toSmt = v.toSmt → u = v
     | built d c us =>
       rcases d.built_cases c (allToSmt us) with ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> simp [toSmt, h'] at h
     | _ => simp_all [toSmt]
+  | .text s, v, h => by
+    cases v with
+    | text t => rw [textValue_inj h]
+    | built d c us =>
+      rcases d.built_cases c (allToSmt us) with ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;>
+        simp [toSmt, h'] at h
+    | _ => simp [toSmt] at h
   | .word w x, v, h => by
     cases v with
     | word w' y =>
@@ -204,7 +212,8 @@ theorem Val.base_sound {d : Val} : ∀ {v : Val}, v.base = some d →
   | .updated _ _ r, h => by
     simp only [toSmt, mapOf, __smtx_map_get_default, true_and]
     exact (base_sound (v := r) h).2
-  | .bool _, h | .int _, h | .real _, h | .word _ _, h | .element _ _, h | .built _ _ _, h => by
+  | .bool _, h | .int _, h | .real _, h | .text _, h | .word _ _, h | .element _ _, h
+  | .built _ _ _, h => by
     simp [base] at h
 
 theorem Val.read_sound {i e : Val} : ∀ {a : Val}, a.read i = some e →
@@ -218,7 +227,8 @@ theorem Val.read_sound {i e : Val} : ∀ {a : Val}, a.read i = some e →
     · next hj =>
       rw [ite_eq_right fun h => hj (Val.toSmt_inj h)]
       exact (read_sound (a := r) h).2
-  | .bool _, h | .int _, h | .real _, h | .word _ _, h | .element _ _, h | .built _ _ _, h => by
+  | .bool _, h | .int _, h | .real _, h | .text _, h | .word _ _, h | .element _ _, h
+  | .built _ _ _, h => by
     simp [read] at h
 
 /-- An index that is not listed has the element of the others. -/
@@ -231,8 +241,8 @@ theorem Val.lookup_of_entries {d : Val} {x : SmtValue} : ∀ {v : Val}, v.base =
     split
     · next hi => rw [hall.1 hi]
     · exact lookup_of_entries (v := r) h hall.2
-  | .bool _, h, _ | .int _, h, _ | .real _, h, _ | .word _ _, h, _ | .element _ _, h, _
-  | .built _ _ _, h, _ => by simp [base] at h
+  | .bool _, h, _ | .int _, h, _ | .real _, h, _ | .text _, h, _ | .word _ _, h, _
+  | .element _ _, h, _ | .built _ _ _, h, _ => by simp [base] at h
 
 theorem Val.writeWith_sound {d i e : Val} : ∀ {a b : Val}, a.base = some d →
     a.writeWith d i e = some b →
@@ -278,7 +288,7 @@ theorem Val.writeWith_sound {d i e : Val} : ∀ {a b : Val}, a.base = some d →
           rw [toSmt, writeWith_sound (a := r) ha hb]
           rfl
         · simp at h
-  | .bool _, _, h, _ | .int _, _, h, _ | .real _, _, h, _ | .word _ _, _, h, _
+  | .bool _, _, h, _ | .int _, _, h, _ | .real _, _, h, _ | .text _, _, h, _ | .word _ _, _, h, _
   | .element _ _, _, h, _ | .built _ _ _, _, h, _ => by simp [base] at h
 
 theorem Val.write_sound {a i e b : Val} (h : a.write i e = some b) :
@@ -298,6 +308,10 @@ theorem Srt.default_toSmt : ∀ {s : Srt} {v : Val}, s.default = some v →
   | .bool, _, h | .int, _, h | .real, _, h | .declared _, _, h => by
     cases h
     simp [toSmt, Val.toSmt, __smtx_type_default, native_mk_real, native_id_zero]
+  | .string, _, h => by
+    cases h
+    simp only [toSmt, Val.toSmt, __smtx_type_default]
+    rfl
   | .word _, _, h => by
     cases h
     simp [toSmt, Val.toSmt, __smtx_type_default, wordValue, native_nat_to_int]
@@ -320,7 +334,8 @@ theorem Srt.infinite_sound {m : Model} {s : Srt} (h : s.infinite m.sizes = true)
 theorem Val.base_of_srt {s t : Srt} : ∀ {v : Val}, v.srt = .array s t → ∃ d, v.base = some d
   | .array _ e, _ => ⟨e, rfl⟩
   | .updated _ _ r, h => base_of_srt (v := r) h
-  | .bool _, h | .int _, h | .real _, h | .word _ _, h | .element _ _, h | .built _ _ _, h => by
+  | .bool _, h | .int _, h | .real _, h | .text _, h | .word _ _, h | .element _ _, h
+  | .built _ _ _, h => by
     simp [srt] at h
 
 mutual
@@ -337,6 +352,7 @@ theorem Val.isValueOf {m : Model} : ∀ v : Val, v.proper m.sizes = true →
       · exact Set.mem_univ _
     simp [IsValueOf, srt, toSmt, Srt.toSmt, __smtx_typeof_value, __smtx_value_canonical,
       native_usort_mem, this]
+  | .text _, h => ⟨typeof_text h, canonical_text _ h⟩
   | .word w x, _ => by
     refine ⟨typeof_wordValue x.isLt, ?_⟩
     have := Nat.mod_eq_of_lt x.isLt
@@ -442,9 +458,9 @@ theorem Srt.default_spec {m : Model} (hm : m.proper = true) : ∀ {s : Srt} {v :
       simp only [Model.proper, Bool.and_eq_true, List.all_eq_true] at hm
       have := hm.1 (s, n) (Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hn)
       simpa [Val.proper, hn] using Nat.pos_of_ne_zero (by simpa using this)
-  | .bool, _, h | .int, _, h | .real, _, h | .word _, _, h => by
+  | .bool, _, h | .int, _, h | .real, _, h | .string, _, h | .word _, _, h => by
     cases h
-    simp [Val.srt, Val.proper]
+    simp [Val.srt, Val.proper, Text.valid]
   | .datatype _, _, h => by simp [default] at h
 
 theorem Model.table_spec {m : Model} (hm : m.proper = true) {f : Symbol} {t : Table}

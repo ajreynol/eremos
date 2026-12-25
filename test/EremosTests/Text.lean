@@ -1,0 +1,118 @@
+import Eremos.Script
+
+/-!
+# Tests of strings and regular expressions
+
+Each operator of SMT-LIB has a value for some literals, also at the ends of a string.
+-/
+
+namespace EremosTests.Text
+
+open Eremos
+
+/-- Evaluation shows that each of these is true. -/
+def holds (assertions : List String) : Bool :=
+  Script.output (String.join (assertions.map ("(assert " ++ · ++ ")")) ++ "(check-sat)") == ["sat"]
+
+/-! ## Escapes, lengths and parts -/
+
+#guard holds [
+  "(= (str.++ \"ab\" \"\" \"c\") \"abc\")",
+  "(= (str.len \"a\\u{62}\\u0063\\u{1F600}\\x\") 6)",
+  "(= (str.len \"\\u{2FFFF}\\u{30000}\") 10)",
+  "(= \"a\"\"b\" (str.++ \"a\" (str.++ \"\\u{22}\" \"b\")))",
+  "(= (str.substr \"hello\" 1 3) \"ell\")",
+  "(= (str.substr \"hello\" 3 10) \"lo\")",
+  "(= (str.substr \"hello\" (- 1) 3) \"\")",
+  "(= (str.substr \"hello\" 5 1) (str.substr \"hello\" 1 0) \"\")",
+  "(= (str.at \"abc\" 2) \"c\")",
+  "(= (str.at \"abc\" 3) (str.at \"abc\" (- 1)) \"\")"]
+
+/-! ## Finding and replacing -/
+
+#guard holds [
+  "(str.prefixof \"ab\" \"abc\")",
+  "(not (str.prefixof \"abc\" \"ab\"))",
+  "(str.suffixof \"bc\" \"abc\")",
+  "(not (str.suffixof \"ab\" \"abc\"))",
+  "(str.suffixof \"\" \"\")",
+  "(str.contains \"abc\" \"bc\")",
+  "(str.contains \"abc\" \"\")",
+  "(not (str.contains \"\" \"a\"))",
+  "(= (str.indexof \"abcabc\" \"c\" 0) 2)",
+  "(= (str.indexof \"abcabc\" \"c\" 3) 5)",
+  "(= (str.indexof \"abc\" \"\" 3) 3)",
+  "(= (str.indexof \"abc\" \"\" 4) (str.indexof \"abc\" \"a\" (- 1)) (- 1))",
+  "(= (str.indexof \"abc\" \"a\" 1) (- 1))",
+  "(= (str.replace \"abab\" \"b\" \"cc\") \"accab\")",
+  "(= (str.replace \"ab\" \"\" \"x\") \"xab\")",
+  "(= (str.replace \"ab\" \"c\" \"x\") \"ab\")",
+  "(= (str.replace_all \"aaa\" \"aa\" \"b\") \"ba\")",
+  "(= (str.replace_all \"abab\" \"ab\" \"abab\") \"abababab\")",
+  "(= (str.replace_all \"ab\" \"\" \"x\") \"ab\")"]
+
+/-! ## Characters and numbers -/
+
+#guard holds [
+  "(= (str.to_code \"a\") 97)",
+  "(= (str.to_code \"ab\") (str.to_code \"\") (- 1))",
+  "(= (str.from_code 97) \"a\")",
+  "(= (str.from_code 196607) \"\\u{2FFFF}\")",
+  "(= (str.from_code 196608) (str.from_code (- 1)) \"\")",
+  "(= (str.to_int \"0123\") 123)",
+  "(= (str.to_int \"\") (str.to_int \"-1\") (str.to_int \"1a\") (- 1))",
+  "(= (str.from_int 120) \"120\")",
+  "(= (str.from_int (- 5)) \"\")",
+  "(str.is_digit \"7\")",
+  "(not (or (str.is_digit \"a\") (str.is_digit \"77\") (str.is_digit \"\")))",
+  "(str.< \"a\" \"ab\" \"b\")",
+  "(not (or (str.< \"b\" \"ab\") (str.< \"a\" \"a\")))",
+  "(str.<= \"\" \"\" \"a\" \"a\" \"ab\")",
+  "(= (ite (str.< \"a\" \"b\") \"c\" \"d\") \"c\")",
+  "(distinct \"a\" \"b\" \"ab\")",
+  "(= (_ char #x41) \"A\")"]
+
+/-! ## Regular expressions -/
+
+#guard holds [
+  "(str.in_re \"abab\" (re.* (str.to_re \"ab\")))",
+  "(not (str.in_re \"aba\" (re.* (str.to_re \"ab\"))))",
+  "(not (str.in_re \"\" (re.+ (str.to_re \"ab\"))))",
+  "(str.in_re \"\" (re.opt (str.to_re \"ab\")))",
+  "(str.in_re \"b\" (re.range \"a\" \"c\"))",
+  "(not (str.in_re \"b\" (re.range \"c\" \"a\")))",
+  "(not (str.in_re \"b\" (re.range \"ab\" \"c\")))",
+  "(str.in_re \"ac\" (re.++ (re.union (str.to_re \"a\") (str.to_re \"b\")) re.allchar))",
+  "(not (str.in_re \"ab\" re.allchar))",
+  "(str.in_re \"ab\" (re.inter re.all (re.comp (str.to_re \"a\"))))",
+  "(not (str.in_re \"a\" (re.diff re.all (str.to_re \"a\"))))",
+  "(not (str.in_re \"\" re.none))",
+  "(str.in_re \"aaa\" ((_ re.^ 3) (str.to_re \"a\")))",
+  "(str.in_re \"aaa\" ((_ re.loop 2 3) (str.to_re \"a\")))",
+  "(not (str.in_re \"aaaa\" ((_ re.loop 2 3) (str.to_re \"a\"))))",
+  "(not (str.in_re \"aa\" ((_ re.loop 3 2) (str.to_re \"a\"))))",
+  "(= (str.replace_re \"xaab\" (re.+ (str.to_re \"a\")) \"c\") \"xcab\")",
+  "(= (str.replace_re \"xy\" (re.* (str.to_re \"a\")) \"c\") \"cxy\")",
+  "(= (str.replace_re_all \"aabxa\" (re.+ (str.to_re \"a\")) \"c\") \"ccbxc\")",
+  "(= (str.replace_re_all \"xy\" (re.* (str.to_re \"a\")) \"c\") \"xy\")",
+  "(= (str.indexof_re \"xaab\" (re.+ (str.to_re \"a\")) 0) 1)",
+  "(= (str.indexof_re \"xaab\" (re.+ (str.to_re \"a\")) 2) 2)",
+  "(= (str.indexof_re \"xaab\" (re.+ (str.to_re \"a\")) 3) (- 1))",
+  "(= (re.* (re.* (str.to_re \"a\"))) (re.* (str.to_re \"a\")))",
+  "(= (re.inter (re.* (str.to_re \"ab\")) (re.+ (str.to_re \"a\"))) re.none)"]
+
+-- The other way round, some character is one too many.
+#guard Script.output "(assert (= (str.len \"ab\") 3)) (check-sat)" == ["unsat"]
+#guard Script.output "(assert (str.in_re \"ab\" (re.+ (str.to_re \"a\")))) (check-sat)" == ["unsat"]
+
+/-! ## Declarations of regular expressions -/
+
+-- An assertion says later what the expression is, but before anything is asked.
+#guard Script.output "(declare-const r RegLan) (declare-fun s () RegLan)
+  (assert (= r (re.* (str.to_re \"a\")))) (assert (= (re.++ r r) s))
+  (assert (str.in_re \"aa\" s)) (check-sat)" == ["sat"]
+#guard Script.output "(define-fun r () RegLan (re.* (str.to_re \"a\")))
+  (assert (str.in_re \"ab\" r)) (check-sat)" == ["unsat"]
+#guard Script.output "(declare-const r RegLan) (check-sat)" == ["unknown"]
+
+end EremosTests.Text

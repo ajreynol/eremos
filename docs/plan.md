@@ -48,11 +48,16 @@ The solver, the checkers and the proofs are in Lean, on the toolchain Logos uses
 Lean itself, that kernel may move to another language as an untrusted producer of
 evidence. The checkers and theorems stay in Lean.
 
-### Leave out strings to start
+### A regular expression is a part of an operator
 
-Strings, sequences and regular expressions are one theory in Logos, where a
-string is a sequence of characters. Eremos implements none of it to start, and
-answers `unknown` on input that uses it.
+Strings and regular expressions are sorts in Logos. In Eremos a string is a value like all others,
+but [an expression](../Eremos/Regex.lean) belongs to the [operator](../Eremos/TextOp.lean) that uses
+it, such as "is matched by `r`". So no term stands for one, no model has to choose one, and the
+search can work with the languages of expressions directly. This excludes a script in which an
+expression is unknown, or made from a string that is. A constant that an assertion says is equal to
+an expression is no exception, since it is that expression from the start.
+
+Sequences of other sorts would be a new sort, and strings could stay as they are.
 
 ### Use Logos's semantics and its CPC-free lemmas
 
@@ -949,18 +954,20 @@ element that differs.
 `scripts/benchmark.py` has a fixed sample, and holds out a quarter of the files. Only
 look at the totals for those.
 
-**Compared with cvc5 over all of SMT-LIB in scope.** These are 5,263 held-out files, 16 at a time
-and with 5 seconds for each, from 64 logics. Scaled to the sizes of the logics, that is 263,017
-files:
+**Compared with cvc5 over all of SMT-LIB in scope, without strings.** cvc5 runs in its safe mode,
+which only has the features that it can prove and is as reliable as it gets. These are 5,263 held-out
+files, 16 at a time and with 5 seconds for each, from 64 logics. Scaled to the sizes of the logics,
+that is 263,017 files:
 
 | | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- |
-| Sample | 3,695 | 3,634 | 330 | 269 |
-| Estimate for all files | 74.5 % | 73.2 % | 16,700 | 13,100 |
+| Sample | 3,695 | 3,559 | 361 | 225 |
+| Estimate for all files | 74.5 % | 71.6 % | 18,700 | 10,900 |
 
 The standard error of the difference is 0.6 % of all files. No answers contradict each other. By
-estimated files, cvc5 leads most in QF_NRA (1,500), QF_UF (1,300), QF_BV (1,000) and QF_IDL (500),
-and Eremos in QF_NIA (2,300), ABV (1,400), ALIA (1,200), AUFBVDTNIRA, UFNIA and UFDTLIRA (800 each).
+estimated files, cvc5 leads most in QF_UF (1,300), QF_IDL (500), QF_BV (400) and UFLIA (300), and
+Eremos in QF_NIA (2,400), ABV (1,400), ALIA (1,200), AUFBVDTNIRA, UFNIA and UFDTLIRA (800 each).
+Without its safe mode, cvc5 solves 73.2 %, mostly because of QF_NRA.
 
 **With more time, cvc5 is stronger.** Its portfolio tries several strategies in turn, as in the
 competition. Of 800 held-out files in proportion to the sizes of the logics, solved within:
@@ -968,7 +975,9 @@ competition. Of 800 held-out files in proportion to the sizes of the logics, sol
 | | 1 s | 5 s | 20 s | 60 s |
 | --- | --- | --- | --- | --- |
 | Eremos | 567 | 607 | 625 | 632 |
-| cvc5, default options | 552 | 599 | 622 | 632 |
+| cvc5, safe mode | 536 | 590 | 611 | 621 |
+| cvc5, safe mode, portfolio | 550 | 608 | 630 | 651 |
+| cvc5 | 552 | 599 | 622 | 632 |
 | cvc5, portfolio | 561 | 621 | 650 | 674 |
 
 So Eremos gains little from time, and two things would change that most:

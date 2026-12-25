@@ -546,13 +546,13 @@ def aligned (formula : String) : String :=
 
 /-! ## What Eremos does not support -/
 
-#guard outputs "(declare-const x String) (check-sat)" ["unknown"]
+#guard outputs "(declare-const x (Seq Int)) (check-sat)" ["unknown"]
 #guard outputs "(declare-sort U 1) (check-sat)" ["unknown"]
 #guard outputs "(declare-const x Int) (assert (= (sin x) 1)) (check-sat)" ["unknown"]
 #guard outputs "(frobnicate) (check-sat)" ["unknown"]
 #guard outputs "(set-option :global-declarations true) (check-sat)" ["unknown"]
 -- It affects every later answer, also those after `pop`, until `reset`.
-#guard outputs "(push) (declare-const r String) (pop) (check-sat) (reset-assertions)
+#guard outputs "(push) (declare-const r (Seq Int)) (pop) (check-sat) (reset-assertions)
   (check-sat) (reset) (check-sat)" ["unknown", "unknown", "sat"]
 #guard outputs "(check-sat-assuming (z)) (check-sat)" ["unknown", "unknown"]
 #guard outputs "(get-value (x)) (check-sat)" ["unsupported", "sat"]

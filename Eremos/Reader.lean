@@ -26,6 +26,13 @@ inductive Failure where
   /-- The input may be SMT-LIB, but Eremos does not handle it. -/
   | unsupported (message : String)
 
+/-- What a name or an argument stands for. Regular expressions are not terms, but parts of the
+operators on strings. -/
+inductive Item where
+  | term (node : Nat)
+  | regex (r : Regex)
+deriving Inhabited
+
 /-- What a name means outside of any `let`. -/
 inductive Global where
   | const (srt : Srt)
@@ -33,6 +40,8 @@ inductive Global where
   | declared (params : List Srt) (result : Srt)
   /-- A defined constant or a term with a `:named` attribute. -/
   | term (node : Nat)
+  /-- A defined regular expression. -/
+  | regex (r : Regex)
   /-- A defined function with parameters. `Builder.scopes` has at the index `scope` what the names
   in its body stand for, which later declarations do not change. -/
   | function (params : List (String × Srt)) (result : Srt) (body : Sexp) (scope : Nat)
@@ -42,7 +51,7 @@ inductive Global where
 
 /-- What the names stand for that `let`, a quantifier or a definition binds. -/
 structure Locals where
-  names : Std.TreeMap String Nat := {}
+  names : Std.TreeMap String Item := {}
   /-- How many variables the quantifiers around a term bind. -/
   depth : Nat := 0
 
@@ -162,6 +171,18 @@ def mkDivMod (byLiteral : Int → Op) (byTerm : Op) (name : String) (a b : Nat) 
   | some k => if k = 0 then mk byTerm [a, b] name else mk (byLiteral k) [a] name
   | none => mk byTerm [a, b] name
 
+/-- Combine terms from the left: `f (f a b) c`. -/
+def leftAssoc (f : Nat → Nat → ReadM Nat) : List Nat → ReadM Nat
+  | [] => malformed "an operator has no arguments"
+  | a :: as => as.foldlM f a
+
+def conjunction (as : List Nat) : ReadM Nat :=
+  if as.isEmpty then mk (.bool true) [] "true" else leftAssoc (fun a b => mk .and [a, b] "and") as
+
+/-- `f a b ∧ f b c ∧ …` -/
+def chain (f : Nat → Nat → ReadM Nat) (as : List Nat) : ReadM Nat := do
+  conjunction (← (as.zip as.tail).mapM fun (a, b) => f a b)
+
 /-! ### Bit-vectors
 
 SMT-LIB defines most operators on bit-vectors as abbreviations of a few others. They are
@@ -260,6 +281,130 @@ def mkRotate (name : String) (a k : Nat) : ReadM Nat := do
   let (low, high) := (← mk (.extract (k - 1) 0) [a] name, ← mk (.extract (w - 1) k) [a] name)
   mk (.concat (w - k)) [low, high] name
 
+/-! ### Strings -/
+
+/-- The value of a node, if it is a literal that operators on strings can have as an argument. -/
+def simpleLiteral? (a : Nat) : ReadM (Option Val) := do
+  match (← get).nodes[a]? with
+  | some ⟨.int n, _⟩ => return some (.int n)
+  | some ⟨.text (.literal s), _⟩ => return some (.text s)
+  | _ => return none
+
+def mkText (s : Text) : ReadM Nat := do
+  unless s.valid do malformed "a character that SMT-LIB does not have"
+  mk (.text (.literal s)) [] "a string"
+
+/-- An operator on strings. If the arguments are literals, then so is the result. -/
+def mkTextOp (f : TextOp) (name : String) (args : List Nat) : ReadM Nat := do
+  if let some vs := (← args.mapM simpleLiteral?).mapM id then
+    match f.eval vs with
+    | some (.text s) => return ← mkText s
+    | some (.int n) => return ← mkInt n
+    | some (.bool b) => return ← mk (.bool b) [] name
+    | _ => pure ()
+  mk (.text f) args name
+
+/-- `s` is what `t` starts with. -/
+def mkPrefix (name : String) (s t : Nat) : ReadM Nat := do
+  mk .eq [s, ← mkTextOp .substr name [t, ← mkInt 0, ← mkTextOp .length name [s]]] name
+
+def mkSuffix (name : String) (s t : Nat) : ReadM Nat := do
+  let n ← mkTextOp .length name [s]
+  let i ← mkSub (← mkTextOp .length name [t]) n
+  mk .eq [s, ← mkTextOp .substr name [t, i, n]] name
+
+/-- The expression for the characters from the only one of `s` to that of `t`. -/
+def mkRange (s t : Text) : Regex :=
+  match s, t with
+  | [c], [d] => .range c d
+  | _, _ => .none
+
+/-- The operators on strings and regular expressions, whose names are also free in other scripts. -/
+def textOperators : List (String × Nat × Option Nat) :=
+  [("str.++", 1, none), ("str.len", 1, some 1), ("str.<", 2, none), ("str.<=", 2, none),
+    ("str.at", 2, some 2), ("str.substr", 3, some 3), ("str.prefixof", 2, some 2),
+    ("str.suffixof", 2, some 2), ("str.contains", 2, some 2), ("str.indexof", 3, some 3),
+    ("str.replace", 3, some 3), ("str.replace_all", 3, some 3), ("str.is_digit", 1, some 1),
+    ("str.to_code", 1, some 1), ("str.from_code", 1, some 1), ("str.to_int", 1, some 1),
+    ("str.from_int", 1, some 1), ("str.to_re", 1, some 1), ("str.in_re", 2, some 2),
+    ("str.replace_re", 3, some 3), ("str.replace_re_all", 3, some 3),
+    ("str.indexof_re", 3, some 3), ("re.++", 1, none),
+    ("re.union", 1, none), ("re.inter", 1, none), ("re.diff", 2, none), ("re.*", 1, some 1),
+    ("re.+", 1, some 1), ("re.opt", 1, some 1), ("re.comp", 1, some 1), ("re.range", 2, some 2)]
+
+/-- The regular expressions that have a name. -/
+def textConstant? : String → Option Regex
+  | "re.none" => some .none
+  | "re.all" => some .all
+  | "re.allchar" => some .char
+  | _ => none
+
+/-- Apply an operator to arguments of which some can be regular expressions. -/
+def applyTextOperator (op : String) (args : List Item) : ReadM Item := do
+  let term (i : ReadM Nat) : ReadM Item := return .term (← i)
+  let regexes : Option (List Regex) := args.mapM fun
+    | .regex r => some r
+    | .term _ => none
+  let terms : Option (List Nat) := args.mapM fun
+    | .term i => some i
+    | .regex _ => none
+  let left (f : Regex → Regex → Regex) : List Regex → ReadM Item
+    | [] => malformed s!"{op} has no arguments"
+    | r :: rs => return .regex (rs.foldl f r)
+  match op, args, terms, regexes with
+  | "str.++", _, some as, _ => term (leftAssoc (fun a b => mkTextOp .append op [a, b]) as)
+  | "str.len", _, some as, _ => term (mkTextOp .length op as)
+  | "str.<", _, some as, _ => term (chain (fun a b => mkTextOp .less op [a, b]) as)
+  | "str.<=", _, some as, _ => term (chain (fun a b => do
+      mk .or [← mk .eq [a, b] op, ← mkTextOp .less op [a, b]] op) as)
+  | "str.at", _, some as, _ => term do mkTextOp .substr op (as ++ [← mkInt 1])
+  | "str.substr", _, some as, _ => term (mkTextOp .substr op as)
+  | "str.prefixof", _, some [a, b], _ => term (mkPrefix op a b)
+  | "str.suffixof", _, some [a, b], _ => term (mkSuffix op a b)
+  | "str.contains", _, some as, _ => term (mkTextOp .contains op as)
+  | "str.indexof", _, some as, _ => term (mkTextOp .indexOf op as)
+  | "str.replace", _, some as, _ => term (mkTextOp .replace op as)
+  | "str.replace_all", _, some as, _ => term (mkTextOp .replaceAll op as)
+  | "str.is_digit", _, some as, _ => term do
+    let c ← mkTextOp .toCode op as
+    mk .and [← mkLe op (← mkInt 48) c, ← mkLe op c (← mkInt 57)] op
+  | "str.to_code", _, some as, _ => term (mkTextOp .toCode op as)
+  | "str.from_code", _, some as, _ => term (mkTextOp .ofCode op as)
+  | "str.to_int", _, some as, _ => term (mkTextOp .toInt op as)
+  | "str.from_int", _, some as, _ => term (mkTextOp .ofInt op as)
+  | "str.to_re", _, some [a], _ => match ← simpleLiteral? a with
+    | some (.text s) => return .regex (.text s)
+    | _ => constantOnly a
+  | "re.range", _, some [a, b], _ => match ← simpleLiteral? a, ← simpleLiteral? b with
+    | some (.text s), some (.text t) => return .regex (mkRange s t)
+    | some (.text _), _ => constantOnly b
+    | _, _ => constantOnly a
+  | "str.in_re", [.term a, .regex r], _, _ => term (mkTextOp (.member r) op [a])
+  | "str.indexof_re", [.term a, .regex r, .term i], _, _ => term (mkTextOp (.indexIn r) op [a, i])
+  | "str.replace_re", [.term a, .regex r, .term b], _, _ => term (mkTextOp (.replaceIn r) op [a, b])
+  | "str.replace_re_all", [.term a, .regex r, .term b], _, _ =>
+    term (mkTextOp (.replaceAllIn r) op [a, b])
+  | "re.++", _, _, some rs => left .append rs
+  | "re.union", _, _, some rs => left .union rs
+  | "re.inter", _, _, some rs => left .inter rs
+  | "re.diff", _, _, some rs => left (fun r s => .inter r (.comp s)) rs
+  | "re.*", _, _, some [r] => return .regex (.star r)
+  | "re.+", _, _, some [r] => return .regex (.append r (.star r))
+  | "re.opt", _, _, some [r] => return .regex (.union r (.text []))
+  | "re.comp", _, _, some [r] => return .regex (.comp r)
+  | "=", _, _, some rs => term (chainOf (fun r s => mkSame r s) rs)
+  | "distinct", [.regex r, .regex s], _, _ => term do mkNot (← mkSame r s) op
+  | "distinct", _, _, some _ | "ite", _, _, _ => unsupported s!"{op} with regular expressions"
+  | _, _, _, _ => malformed s!"the arguments of {op} have the wrong sorts"
+where
+  constantOnly (a : Nat) : ReadM Item := do
+    if (← get).sorts[a]? != some .string then malformed s!"the arguments of {op} have the wrong sorts"
+    unsupported "a regular expression that depends on a term"
+  mkSame (r s : Regex) : ReadM Nat :=
+    if r = s then mk (.bool true) [] op else mk (.text (.same r s)) [] op
+  chainOf (f : Regex → Regex → ReadM Nat) (rs : List Regex) : ReadM Nat := do
+    conjunction (← (rs.zip rs.tail).mapM fun (r, s) => f r s)
+
 /-- Apply an operator with indices, such as `(_ extract 7 0)`, to one argument. -/
 def applyIndexed (name : String) (indices : List Nat) (a : Nat) : ReadM Nat := do
   match name, indices with
@@ -287,18 +432,6 @@ def applyIndexed (name : String) (indices : List Nat) (a : Nat) : ReadM Nat := d
   | _, _ => unsupported s!"the operator {name} with {indices.length} indices"
 
 /-! ### Operators -/
-
-/-- Combine terms from the left: `f (f a b) c`. -/
-def leftAssoc (f : Nat → Nat → ReadM Nat) : List Nat → ReadM Nat
-  | [] => malformed "an operator has no arguments"
-  | a :: as => as.foldlM f a
-
-def conjunction (as : List Nat) : ReadM Nat :=
-  if as.isEmpty then mk (.bool true) [] "true" else leftAssoc (fun a b => mk .and [a, b] "and") as
-
-/-- `f a b ∧ f b c ∧ …` -/
-def chain (f : Nat → Nat → ReadM Nat) (as : List Nat) : ReadM Nat := do
-  conjunction (← (as.zip as.tail).mapM fun (a, b) => f a b)
 
 def mkDistinct (as : List Nat) : ReadM Nat := do
   let rec go : List Nat → ReadM (List Nat)
@@ -442,6 +575,7 @@ def readSort : Sexp → ReadM Srt
   | .symbol "Bool" => return .bool
   | .symbol "Int" => return .int
   | .symbol "Real" => return .real
+  | .symbol "String" => return .string
   | .symbol s => do
     match (← get).sortNames[s]? with
     | some srt => return srt
@@ -461,6 +595,8 @@ stack, so the depth of a term is bounded by memory only. -/
 inductive Task where
   | read (t : Sexp) (locals : Locals)
   | operator (op : String) (arity : Nat)
+  /-- Apply an operator on strings, or one on any sort to regular expressions. -/
+  | textOperator (op : String) (arity : Nat)
   | indexed (op : String) (indices : List Nat)
   /-- Apply an operator that needs no translation. `name` is for an error message. -/
   | node (op : Op) (name : String) (arity : Nat)
@@ -551,32 +687,71 @@ def splitPatterns : Sexp → Sexp × List (List Sexp)
     if named then (.list (.reserved "!" :: t :: attributes), []) else (t, go attributes)
   | t => (t, [])
 
+/-- The code points of a string literal, in which `\u{…}` and `\udddd` stand for characters. -/
+def parseText (s : String) : ReadM Text := do
+  go s.toList []
+where
+  digit (c : Char) : Option Nat :=
+    if c.isDigit then some (c.toNat - 48)
+    else if 'a' ≤ c ∧ c ≤ 'f' then some (c.toNat - 87)
+    else if 'A' ≤ c ∧ c ≤ 'F' then some (c.toNat - 55)
+    else none
+  number (ds : List Char) : Option Nat :=
+    if ds.isEmpty then none else ds.foldlM (fun n d => (digit d).map (16 * n + ·)) 0
+  /-- The code point that these characters start with, and how many of them are its code. -/
+  code? : List Char → Option (Nat × Nat)
+    | '\\' :: 'u' :: '{' :: cs => do
+      let ds := (cs.take 6).takeWhile (· != '}')
+      guard (ds.length ≤ 5 && cs[ds.length]? == some '}')
+      let n ← number ds
+      guard (n ≤ Text.maxChar)
+      return (n, ds.length + 4)
+    | '\\' :: 'u' :: cs => do
+      guard (4 ≤ cs.length)
+      return (← number (cs.take 4), 6)
+    | _ => none
+  /-- `skip` characters belong to the last code. -/
+  go (cs : List Char) (done : List Nat) (skip : Nat := 0) : ReadM Text := do
+    match cs, skip with
+    | [], _ => return done.reverse
+    | _ :: cs, k + 1 => go cs done k
+    | c :: cs, 0 =>
+      match code? (c :: cs) with
+      | some (n, k) => go cs (n :: done) (k - 1)
+      | none =>
+        unless c.toNat < 127 && (32 ≤ c.toNat || c.isWhitespace) do
+          unsupported "a character in a string that SMT-LIB writes with a code"
+        go cs (c.toNat :: done)
+
 /-- The tasks that read one term. -/
-def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
-  let apply (args : List Sexp) (task : Task) : ReadM (Sum Nat (List Task)) :=
+def start (t : Sexp) (locals : Locals) : ReadM (Sum Item (List Task)) := do
+  let node (i : ReadM Nat) : ReadM (Sum Item (List Task)) := return .inl (.term (← i))
+  let apply (args : List Sexp) (task : Task) : ReadM (Sum Item (List Task)) :=
     return .inr (args.map (.read · locals) ++ [task])
   match t with
-  | .numeral n => return .inl (← if (← get).realNumerals then mkReal n else mkInt n)
+  | .numeral n => node (do if (← get).realNumerals then mkReal n else mkInt n)
   | .symbol s =>
     if let some i := locals.names[s]? then return .inl i
     match (← get).globals[s]? with
-    | some (.const srt) => return .inl (← mk (.const s srt) [] s)
+    | some (.const srt) => node (mk (.const s srt) [] s)
     | some (.term i) => match (← get).checking with
-      | none => return .inl i
-      | some sorts => return .inl (← mk (.const s!"@{i}" (sorts.getD i .bool)) [] s)
-    | some (.constructor d c 0) => return .inl (← mk (.construct d c) [] s)
+      | none => return .inl (.term i)
+      | some sorts => node (mk (.const s!"@{i}" (sorts.getD i .bool)) [] s)
+    | some (.regex r) => return .inl (.regex r)
+    | some (.constructor d c 0) => node (mk (.construct d c) [] s)
     | some (.function ..) | some (.declared ..) | some (.constructor ..) | some (.selector ..) =>
       malformed s!"{Sexp.quote s} needs arguments"
     | none =>
-      if s == "true" then return .inl (← mk (.bool true) [] s)
-      if s == "false" then return .inl (← mk (.bool false) [] s)
+      if s == "true" then return ← node (mk (.bool true) [] s)
+      if s == "false" then return ← node (mk (.bool false) [] s)
+      if let some r := textConstant? s then return .inl (.regex r)
       if isTheorySymbol s then malformed s!"{s} needs arguments"
       unsupported s!"{Sexp.quote s} is not declared, or not known to Eremos"
-  | .string _ => unsupported "strings"
+  | .string s => node (do mkText (← parseText s))
   | .other text =>
     match parseBits text, parseDecimal text with
-    | some (w, n), _ => return .inl (← mkWord w n)
-    | none, some q => return .inl (← mkReal q)
+    | some (w, n), _ => node (mkWord w n)
+    | none, some q => node (mkReal q)
     | none, none => unsupported s!"the constant {text}"
   | .list [.reserved "_", .symbol f, .numeral w] =>
     -- `String.toNat?` accepts underscores between digits.
@@ -584,8 +759,12 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
     | some n =>
       checkWidth w
       if n ≥ 2 ^ w then malformed s!"{n} needs more than {w} bits"
-      return .inl (← mkWord w n)
+      node (mkWord w n)
     | none => unsupported s!"a term that starts with (_ {f}"
+  | .list [.reserved "_", .symbol "char", .other text] =>
+    match parseBits text with
+    | some (_, n) => node (mkText [n])
+    | none => malformed s!"{text} is not a character"
   | .reserved w => malformed s!"unexpected {w}"
   | .keyword k => malformed s!"unexpected {k}"
   | .list [.reserved "let", .list bindings, body] =>
@@ -609,7 +788,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       | .list [.symbol x, srt] =>
         let srt ← readSort srt
         let i ← mk (.var inner.depth srt) [] x
-        inner := { names := inner.names.insert x i, depth := inner.depth + 1 }
+        inner := { names := inner.names.insert x (.term i), depth := inner.depth + 1 }
         sorts := srt :: sorts
       | _ => malformed "expected a variable with its sort"
     let (body, patterns) := splitPatterns body
@@ -631,7 +810,7 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
       | .numeral n => return n
       | _ => unsupported s!"an index of {f} that is not a numeral"
     unless ["divisible", "extract", "zero_extend", "sign_extend", "repeat", "rotate_left",
-        "rotate_right", "int_to_bv", "int2bv"].contains f do
+        "rotate_right", "int_to_bv", "int2bv", "re.^", "re.loop"].contains f do
       unsupported s!"the operator {f} with indices"
     if args.length ≠ 1 then malformed s!"wrong number of arguments for {f}"
     apply args (.indexed f indices)
@@ -665,17 +844,27 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Nat (List Task)) := do
         if let some (.constructor d c _) := (← get).globals[(f.drop 3).toString]? then
           if args.length ≠ 1 then malformed s!"wrong number of arguments for {Sexp.quote f}"
           return ← apply args (.node (.test d c) (Sexp.quote f) 1)
-      match (operators ++ realOperators ++ arrayOperators ++ wordOperators).find? (·.1 == f) with
+      let inTexts := textOperators.find? (·.1 == f)
+      match inTexts <|>
+          (operators ++ realOperators ++ arrayOperators ++ wordOperators).find? (·.1 == f) with
       | none => unsupported s!"{Sexp.quote f} is not declared, or not known to Eremos"
       | some (_, least, greatest) =>
         if args.length < least || greatest.any (args.length > ·) then
           malformed s!"wrong number of arguments for {f}"
-        apply args (.operator f args.length)
+        apply args (if inTexts.isSome then .textOperator f args.length else .operator f args.length)
   | .list _ => malformed "expected a term"
 
 /-- Take the results for `n` arguments, which are in reverse. -/
-def popArgs (n : Nat) (done : List Nat) : List Nat × List Nat :=
+def popItems (n : Nat) (done : List Item) : List Item × List Item :=
   ((done.take n).reverse, done.drop n)
+
+/-- The same for arguments that have to be terms. -/
+def popArgs (n : Nat) (done : List Item) : ReadM (List Nat × List Item) := do
+  let (args, done) := popItems n done
+  let args ← args.mapM fun
+    | .term i => return i
+    | .regex _ => malformed "a regular expression where a term is expected"
+  return (args, done)
 
 /-- Let names stand for what they did at the definition of a function. Returns what they stood for
 before. -/
@@ -686,7 +875,7 @@ def enter (scope : Nat) : ReadM Names :=
     (before, { b with globals := names.globals, sortNames := names.sortNames })
 
 /-- Do the tasks. `done` has the terms that are read, the last one first. -/
-partial def run : List Task → (done : List Nat) → ReadM Nat
+partial def run : List Task → (done : List Item) → ReadM Item
   | [], [i] => return i
   | [], _ => malformed "expected a term"
   | .read t locals :: tasks, done => do
@@ -694,45 +883,58 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
     | .inl i => run tasks (i :: done)
     | .inr new => run (new ++ tasks) done
   | .operator op arity :: tasks, done => do
-    let (args, done) := popArgs arity done
-    run tasks ((← applyOperator op args) :: done)
+    if (done.take arity).any (· matches .regex _) then
+      let (args, done) := popItems arity done
+      run tasks ((← applyTextOperator op args) :: done)
+    else
+      let (args, done) ← popArgs arity done
+      run tasks (.term (← applyOperator op args) :: done)
+  | .textOperator op arity :: tasks, done => do
+    let (args, done) := popItems arity done
+    run tasks ((← applyTextOperator op args) :: done)
   | .indexed op indices :: tasks, done => do
-    let (args, done) := popArgs 1 done
-    run tasks ((← applyIndexed op indices (args.headD 0)) :: done)
+    match done, op, indices with
+    | .regex r :: done, "re.^", [n] => run tasks (.regex (.loop n n r) :: done)
+    | .regex r :: done, "re.loop", [lo, hi] => run tasks (.regex (.loop lo hi r) :: done)
+    | _, _, _ =>
+      let (args, done) ← popArgs 1 done
+      run tasks (.term (← applyIndexed op indices (args.headD 0)) :: done)
   | .node op name arity :: tasks, done => do
-    let (args, done) := popArgs arity done
-    run tasks ((← mk op args name) :: done)
+    let (args, done) ← popArgs arity done
+    run tasks (.term (← mk op args name) :: done)
   | .distinct arity :: tasks, done => do
-    let (args, done) := popArgs arity done
-    run tasks ((← mkAllDistinct (← mixed args "distinct")) :: done)
+    let (args, done) ← popArgs arity done
+    run tasks (.term (← mkAllDistinct (← mixed args "distinct")) :: done)
   | .sort srt :: tasks, done => do
-    if (← get).sorts[done.headD 0]? != some srt then malformed "a term has the wrong sort"
+    let (args, _) ← popArgs 1 done
+    if (← get).sorts[args.headD 0]? != some srt then malformed "a term has the wrong sort"
     run tasks done
   | .call f params result body scope depth :: tasks, done => do
-    let (args, done) := popArgs params.length done
+    let (args, done) ← popArgs params.length done
     let b ← get
     for (_, srt) in params, a in args do
       if b.sorts[a]? != some srt then
         malformed s!"the arguments of {Sexp.quote f} have the wrong sorts"
-    if let some i := b.calls[(f, args)]? then run tasks (i :: done)
+    if let some i := b.calls[(f, args)]? then run tasks (.term i :: done)
     else
-      let locals := { names := .ofList ((params.map (·.1)).zip args), depth }
+      let locals := { names := .ofList ((params.map (·.1)).zip (args.map Item.term)), depth }
       let names ← enter scope
       run (.read body locals :: .return f args result names :: tasks) done
   | .return f args result names :: tasks, done => do
     modify fun b => { b with globals := names.globals, sortNames := names.sortNames }
-    if let i :: _ := done then
+    if let i :: _ := (← popArgs 1 done).1 then
       if (← get).sorts[i]? != some result then
         malformed s!"the definition of {Sexp.quote f} has the wrong sort"
       modify fun b => { b with calls := b.calls.insert (f, args) i }
     run tasks done
   | .bind names body locals :: tasks, done => do
-    let (values, done) := popArgs names.length done
+    let (values, done) := popItems names.length done
     let names := (names.zip values).foldl (fun l (x, i) => l.insert x i) locals.names
     run (.read body { locals with names } :: tasks) done
   | .quantify exist depth sorts patterns :: tasks, done => do
-    let (terms, done) := popArgs patterns.sum done
-    let (body, done) := (done.headD 0, done.drop 1)
+    let (terms, done) ← popArgs patterns.sum done
+    let (body, done) ← popArgs 1 done
+    let body := body.headD 0
     let name := if exist then "exists" else "forall"
     let mut i ← if exist then mkNot body name else pure body
     for (s, k) in sorts.zipIdx.reverse do i ← mk (.forall (depth + k) s) [i] name
@@ -743,15 +945,30 @@ partial def run : List Task → (done : List Nat) → ReadM Nat
       unless n == 0 || (← get).patterns.contains pattern do
         modify fun b => { b with patterns := b.patterns.push pattern }
     if exist then i ← mkNot i name
-    run tasks (i :: done)
+    run tasks (.term i :: done)
   | .name s :: tasks, done => do
     checkFresh s
-    if let i :: _ := done then addGlobal s (.term i)
+    if let i :: _ := done then
+      addGlobal s (match i with
+        | .term i => .term i
+        | .regex r => .regex r)
     run tasks done
+
+/-- Read a term. -/
+def runTerm (tasks : List Task) : ReadM Nat := do
+  match ← run tasks [] with
+  | .term i => return i
+  | .regex _ => malformed "a regular expression where a term is expected"
+
+/-- Read a regular expression. -/
+def readRegex (t : Sexp) : ReadM Regex := do
+  match ← run [.read t {}] [] with
+  | .regex r => return r
+  | .term _ => malformed "expected a regular expression"
 
 /-- Read a term of the given sort. -/
 def readTerm (t : Sexp) (srt : Srt) : ReadM Nat := do
-  let i ← run [.read t {}] []
+  let i ← runTerm [.read t {}]
   if (← get).sorts[i]? != some srt then malformed "a term has the wrong sort"
   return i
 
@@ -759,7 +976,7 @@ def readTerm (t : Sexp) (srt : Srt) : ReadM Nat := do
 def readAssertion : Sexp → ReadM Nat
   | .list (.symbol "distinct" :: t :: u :: v :: ts) =>
     let ts := t :: u :: v :: ts
-    run (ts.map (.read · {}) ++ [.distinct ts.length]) []
+    runTerm (ts.map (.read · {}) ++ [.distinct ts.length])
   | t => readTerm t .bool
 
 /-! ## Declarations -/
@@ -770,8 +987,16 @@ def declare (s : String) (params : List Sexp) (srt : Sexp) : ReadM Unit := do
   let result ← readSort srt
   addGlobal s (if params.isEmpty then .const result else .declared params result)
 
+/-- Declare a regular expression that a later assertion says is equal to `t`. That assertion reads
+as true then. -/
+def declareRegex (s : String) (t : Option Sexp) : ReadM Unit := do
+  checkFresh s
+  match t with
+  | some t => addGlobal s (.regex (← readRegex t))
+  | none => unsupported "a regular expression that is not known"
+
 def checkFreshSort (s : String) : ReadM Unit := do
-  if ["Bool", "Int", "Real", "BitVec", "Array", "String"].contains s then
+  if ["Bool", "Int", "Real", "BitVec", "Array", "String", "RegLan"].contains s then
     malformed s!"{s} is a sort of the theory"
   if (← get).sortNames.contains s then malformed s!"the sort {Sexp.quote s} is already declared"
 
@@ -816,6 +1041,7 @@ where
     | .bool => .bool
     | .int => .int
     | .real => .real
+    | .string => .string
     | .word w => .word w
     | .declared id => .declared id
     | .datatype d => .outer d.name d.block
@@ -879,8 +1105,8 @@ again, because what a term becomes can depend on the arguments. -/
 def checkBody (s : String) (params : List (String × Srt)) (result : Srt) (body : Sexp) :
     ReadM Unit := do
   let check : ReadM Unit := do
-    let args ← params.mapM fun (x, srt) => return (x, ← mk (.const x srt) [] x)
-    let i ← run [.read body { names := .ofList args }] []
+    let args ← params.mapM fun (x, srt) => return (x, Item.term (← mk (.const x srt) [] x))
+    let i ← runTerm [.read body { names := .ofList args }]
     if (← get).sorts[i]? != some result then
       malformed s!"the definition of {Sexp.quote s} has the wrong sort"
   let b ← get
@@ -894,6 +1120,8 @@ def checkBody (s : String) (params : List (String × Srt)) (result : Srt) (body 
 
 def define (s : String) (params : List Sexp) (srt body : Sexp) : ReadM Unit := do
   checkFresh s
+  if let (.symbol "RegLan", []) := (srt, params) then
+    return ← addGlobal s (.regex (← readRegex body))
   let result ← readSort srt
   if params.isEmpty then addGlobal s (.term (← readTerm body result))
   else

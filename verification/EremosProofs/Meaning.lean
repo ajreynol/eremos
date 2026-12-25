@@ -19,6 +19,7 @@ def Field.toSmt : Field → SmtType
   | .bool => .Bool
   | .int => .Int
   | .real => .Real
+  | .string => .Seq .Char
   | .word w => .BitVec w
   | .declared id => .USort id
   | .inner n => .TypeRef (native_string_lit n)
@@ -43,6 +44,7 @@ def Srt.toSmt : Srt → SmtType
   | .bool => .Bool
   | .int => .Int
   | .real => .Real
+  | .string => .Seq .Char
   | .word w => .BitVec w
   | .declared id => .USort id
   | .datatype d => .Datatype (native_string_lit d.name) d.block.toSmt
@@ -80,6 +82,40 @@ def WordBinary.toSmt : WordBinary → SmtTerm → SmtTerm → SmtTerm
   | .urem => .bvurem
   | .shl => .bvshl
   | .lshr => .bvlshr
+
+def Regex.toSmt : Regex → SmtTerm
+  | .none => .re_none
+  | .text s => .str_to_re (.String s)
+  | .range lo hi => .re_range (.String [lo]) (.String [hi])
+  | .append r s => .re_concat r.toSmt s.toSmt
+  | .union r s => .re_union r.toSmt s.toSmt
+  | .inter r s => .re_inter r.toSmt s.toSmt
+  | .star r => .re_mult r.toSmt
+  | .comp r => .re_comp r.toSmt
+  | .loop lo hi r => .re_loop (.Numeral lo) (.Numeral hi) r.toSmt
+
+/-- An operator on strings, or one with a string as its result. -/
+def TextOp.toSmt : TextOp → List SmtTerm → SmtTerm
+  | .literal s, [] => .String s
+  | .length, [a] => .str_len a
+  | .append, [a, b] => .str_concat a b
+  | .substr, [a, i, n] => .str_substr a i n
+  | .contains, [a, b] => .str_contains a b
+  | .indexOf, [a, b, i] => .str_indexof a b i
+  | .replace, [a, b, c] => .str_replace a b c
+  | .replaceAll, [a, b, c] => .str_replace_all a b c
+  | .toCode, [a] => .str_to_code a
+  | .ofCode, [n] => .str_from_code n
+  | .toInt, [a] => .str_to_int a
+  | .ofInt, [n] => .str_from_int n
+  | .less, [a, b] => .str_lt a b
+  | .member r, [a] => .str_in_re a r.toSmt
+  | .indexIn r, [a, i] => .str_indexof_re a r.toSmt i
+  | .replaceIn r, [a, b] => .str_replace_re a r.toSmt b
+  | .replaceAllIn r, [a, b] => .str_replace_re_all a r.toSmt b
+  | .same r s, [] => .eq r.toSmt s.toSmt
+  | .difference, [a, b] => .seq_diff a b
+  | _, _ => .None
 
 /-- The type of a function. Logos applies a function to one argument at a time. -/
 def functionType (params : List Srt) (result : Srt) : SmtType :=
@@ -141,6 +177,7 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .read, [a, i] => .select a i
   | .write, [a, i, e] => .store a i e
   | .difference, [a, b] => .map_diff a b
+  | .text f, args => f.toSmt args
   | _, _ => .None
 
 /-- The Logos term for every node. -/

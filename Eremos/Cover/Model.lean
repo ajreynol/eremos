@@ -55,9 +55,13 @@ only right for datatypes that are known. -/
 def sizeOf (s : Supply) : Srt → Option Nat
   | .bool => some 2
   | .word w => some (2 ^ w)
-  | .int | .real | .declared _ => none
+  | .int | .real | .string | .declared _ => none
   | .datatype d => s.sizes[d]?
   | .array _ t => s.sizeOf t
+
+/-- Different strings for different numbers, the short ones first. -/
+partial def textOf (n : Nat) : Text :=
+  if n = 0 then [] else textOf ((n - 1) / 26) ++ [97 + (n - 1) % 26]
 
 /-- Different values of a sort for different numbers, as long as there are any. -/
 partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
@@ -65,6 +69,7 @@ partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
   | .bool => if n < 2 then some (.bool (n == 1)) else none
   | .int => some (.int n)
   | .real => some (.real n)
+  | .string => some (.text (textOf n))
   | .word w => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .declared id => some (.element id n)
   | .array i t => do (← s.firstOf (.array i t)).write (← s.nth i 0) (← s.nth t n)
@@ -316,6 +321,17 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
   | some .int => return some (.int ((d.point?).getD (cell.number t d)))
   | some .real => return some (.real (cell.real t d))
   | some (.word w) => return some (.word w (.ofInt w ((d.point?).getD (cell.number t d))))
+  | some .string =>
+    let r := cell.root[t]!
+    if let some v := (← get).classes[r]? then return v
+    let literal := cell.terms[r]!.findSome? fun u => match cell.graph.nodes[u]!.op with
+      | .text (.literal s) => some (Val.text s)
+      | _ => none
+    modifyGet fun b =>
+      let n := b.count.getD .string 0
+      let v := literal.getD (.text (Supply.textOf n))
+      (some v, { b with
+        classes := b.classes.insert r v, count := b.count.insert .string (n + 1) })
   | some (.declared s) =>
     let r := cell.root[t]!
     if let some v := (← get).classes[r]? then return v

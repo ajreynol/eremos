@@ -27,7 +27,7 @@ theorem native_string_lit_ne {s t : String} (h : s ≠ t) :
 mutual
 
 theorem Field.toSmt_inj : ∀ {f g : Field}, f.toSmt = g.toSmt → f = g
-  | .bool, g, h | .int, g, h | .real, g, h | .word _, g, h | .declared _, g, h => by
+  | .bool, g, h | .int, g, h | .real, g, h | .string, g, h | .word _, g, h | .declared _, g, h => by
     cases g <;> simp_all [Field.toSmt]
   | .inner n, g, h => by
     cases g <;> simp only [Field.toSmt, SmtType.TypeRef.injEq, reduceCtorEq] at h
@@ -105,7 +105,7 @@ mutual
 
 theorem Field.inhabited : ∀ (f : Field) (all : Block), f.valid all = true → (∀ n, f ≠ .inner n) →
     __smtx_inhabited_type f.toSmt = true
-  | .bool, _, _, _ | .int, _, _, _ | .real, _, _, _ | .word _, _, _, _
+  | .bool, _, _, _ | .int, _, _, _ | .real, _, _, _ | .string, _, _, _ | .word _, _, _, _
   | .declared _, _, _, _ => by
     simp [Field.toSmt, __smtx_inhabited_type]
   | .inner n, _, _, h => absurd rfl (h n)
@@ -175,9 +175,9 @@ mutual
 
 theorem Field.type_wf_rec : ∀ (f : Field) (all : Block), f.valid all = true → (∀ n, f ≠ .inner n) →
     __smtx_type_wf_rec f.toSmt = true
-  | .bool, _, _, _ | .int, _, _, _ | .real, _, _, _ | .word _, _, _, _
+  | .bool, _, _, _ | .int, _, _, _ | .real, _, _, _ | .string, _, _, _ | .word _, _, _, _
   | .declared _, _, _, _ => by
-    simp [Field.toSmt, __smtx_type_wf_rec]
+    simp [Field.toSmt, __smtx_type_wf_rec, __smtx_inhabited_type, SmtEval.native_and]
   | .inner n, _, _, h => absurd rfl (h n)
   | .outer n b, _, h, _ => by
     simp only [Field.valid, Bool.and_eq_true] at h
@@ -284,7 +284,8 @@ theorem Field.toSmt_srt {all : Block} (hall : all.validIn all = true) :
     simp only [Field.valid, Bool.and_eq_true] at h'
     simp only [Field.srt, Field.toSmt, Srt.toSmt, toSmt_srt hall h'.1.2 h'.1.1.1,
       toSmt_srt hall h'.2 h'.1.1.2]
-  | .bool, _, _ | .int, _, _ | .real, _, _ | .word _, _, _ | .declared _, _, _ | .outer _ _, _, _ => by
+  | .bool, _, _ | .int, _, _ | .real, _, _ | .string, _, _ | .word _, _, _ | .declared _, _, _
+  | .outer _ _, _, _ => by
     simp [Field.srt, Field.toSmt, Srt.toSmt]
 
 theorem Field.resolve {all : Block} (hall : all.validIn all = true) {f : Field}

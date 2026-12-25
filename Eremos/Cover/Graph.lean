@@ -676,6 +676,7 @@ partial def nodeOf (v : Val) : GraphM (Option Nat) := do
   | .bool b => some <$> add ⟨.bool b, []⟩
   | .int n => some <$> add ⟨.int n, []⟩
   | .real q => some <$> add ⟨.real q, []⟩
+  | .text s => some <$> add ⟨.text (.literal s), []⟩
   | .word w x => some <$> add ⟨.word w x.toNat, []⟩
   | .element s n =>
     let g ← get
@@ -1091,6 +1092,7 @@ def anyOf (s : Srt) : GraphM Nat := do
   | .bool => add ⟨.bool true, []⟩
   | .int => add ⟨.int 0, []⟩
   | .real => add ⟨.real 0, []⟩
+  | .string => add ⟨.text (.literal []), []⟩
   | .word w => add ⟨.word w 0, []⟩
   | .declared _ | .datatype _ | .array _ _ => add ⟨.witness 0 s, [← add ⟨.bool true, []⟩]⟩
 

@@ -74,7 +74,7 @@ def readProblem (text : String) : Except String Problem :=
     Reader.define "f" [.list [.symbol "a", .symbol "Int"]] (.symbol "Int")
       (.list [.symbol "+", .symbol "a", .symbol "x"])
     match sexps text with
-    | some [t] => Reader.run [.read t {}] []
+    | some [t] => Reader.runTerm [.read t {}]
     | _ => Reader.malformed "not one term"
   match action.run {} with
   | .ok (i, b) => .ok (Reader.problem b #[i])
@@ -186,7 +186,7 @@ def patterns (text : String) : Option (Array (Nat × List Nat)) :=
 #guard isMalformed "(forall (z) p)"
 #guard isMalformed "(exists ((z Int)) p q)"
 #guard isMalformed "(forall ((x Int)) (x 1))"
-#guard isUnsupported "(forall ((z String)) p)"
+#guard isUnsupported "(forall ((z (Seq Int))) p)"
 #guard isUnsupported "(forall ((z Int)) (! (<= z 1) :named n))"
 
 #guard isMalformed "()"
@@ -226,6 +226,6 @@ def patterns (text : String) : Option (Array (Nat × List Nat)) :=
 
 #guard isUnsupported "z"
 #guard isUnsupported "(g x)"
-#guard isUnsupported "\"s\""
+#guard reads "\"s\"" [⟨.text (.literal [115]), []⟩]
 
 end EremosTests.Reader

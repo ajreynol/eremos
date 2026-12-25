@@ -131,6 +131,7 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
         | (simp only [Op.toSmt, __smtx_model_eval, h, hMN.values, hMN.apply, hMN.select,
             hMN.difference]; done)
         | exact WordUnary.eval_congr _ h
+        | exact TextOp.eval_congr _ (by simp only [List.map_cons, List.map_nil, h])
         | (rename_i f w; cases f <;>
             simp only [Op.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
 

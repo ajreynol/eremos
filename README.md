@@ -12,8 +12,9 @@ not use.
 
 **Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
 bit-vectors, arrays, datatypes, functions and quantifiers. With 5 seconds for a file, it solves
-about as many as cvc5 does with its default options, but cvc5 is stronger with more time. The
-[plan](docs/plan.md#measuring-success) has the comparison, and describes what comes next.
+slightly more of them than cvc5 does in its safe mode, but cvc5 is stronger with more time. For
+strings there is only a start. The [plan](docs/plan.md#measuring-success) has the comparison, and
+describes what comes next.
 
 ```console
 $ cat squares.smt2
@@ -40,20 +41,21 @@ theorem solve_sat   (h : solve p limits = .sat m) : smt_satisfiability p.toSmt t
 
 ## Scope
 
-**Today:** constants and functions over `Bool`, `Int`, `Real`, `(_ BitVec w)`, arrays, declared
-sorts and datatypes without parameters, the Boolean operators, quantifiers with or without patterns,
+**Today:** constants and functions over `Bool`, `Int`, `Real`, `String`, `(_ BitVec w)`, arrays,
+declared sorts and datatypes without parameters, the Boolean operators, quantifiers with or without patterns,
 constructors, selectors and testers, the operators on bit-vectors, integer arithmetic
 including multiplication, `div` and `mod`, arithmetic with real numbers, `select`,
-`store`, `let`, `define-fun`, and incremental commands such as `push` and
-`check-sat-assuming`. There are no constant arrays, since Logos has no term for them.
+`store`, the operators on strings and regular expressions, `let`, `define-fun`, and incremental
+commands such as `push` and `check-sat-assuming`. There are no constant arrays, since Logos has no
+term for them. A regular expression has to be known: it cannot contain a string that is not.
 
 With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
 finitely many rows, and one value for everything else. Its real numbers are rational, so the answer
 is `unknown` where only irrational ones are a solution. `get-model` prints functions as such
 tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
 
-**Next:** runs over all of SMT-LIB in this scope. **Strings, sequences and regular expressions are out of scope
-to start.**
+**Next:** a search for strings. Today Eremos evaluates their operators in models that it finds, and
+knows little else about them. Sequences of other sorts are out of scope to start.
 
 On input outside its scope, Eremos answers `unknown` and prints the reason on
 standard error.
@@ -81,7 +83,7 @@ An answer is as good as:
   [compared with another solver](docs/maintenance.md#testing-the-reader) on random
   scripts.
 - **The meaning of a problem**, [`Problem.toSmt`](verification/EremosProofs/Meaning.lean),
-  which translates it to a Logos term in about 130 lines.
+  which translates it to a Logos term in about 190 lines.
 - **Lean's kernel**, which checks the proofs. They use only Lean's three standard
   axioms.
 - **Logos's semantics**, which says what the theorems mean. It differs from the

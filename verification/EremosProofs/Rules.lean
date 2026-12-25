@@ -549,7 +549,7 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
   generalize hi : v i = w at h
   have hmod (n w : Nat) : n % 2 ^ w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
   cases h with
-  | const | apply | var | «forall» | witness | read | write | difference =>
+  | const | apply | var | «forall» | witness | read | write | difference | text =>
     simp [impliedByOp, impliedReal, impliedNum, impliedWord]
   | real | realAdd | realMul | realLe | realDiv | toReal | floor =>
     simpa only [impliedByOp, impliedNum, impliedWord, List.map_nil, List.append_nil]

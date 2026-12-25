@@ -168,6 +168,18 @@ def step (s : Script) : Sexp → Outcome
     else s.command name args
   | _ => .error "expected a command"
 
+/-- What the script from `pos` on says that `x` is, in an equation that comes before any command
+but declarations, definitions and other assertions. So whenever something is asked, `x` is that. -/
+partial def definitionOf (input : ByteArray) (x : String) (pos : Nat) : Option Sexp :=
+  match Sexp.next input pos with
+  | .ok (some (.list [.reserved "assert", .list [.symbol "=", s, t]], next)) =>
+    if s == .symbol x then some t else if t == .symbol x then some s else definitionOf input x next
+  | .ok (some (.list (.reserved name :: _), next)) =>
+    if ["assert", "declare-const", "declare-fun", "define-fun", "set-info"].contains name then
+      definitionOf input x next
+    else none
+  | _ => none
+
 /-- Run a script. `print` gets each line of output, and `explain` the reason for
 each answer `unknown`. Returns whether the script has no error. -/
 partial def run [Monad m] (input : ByteArray) (limits : Limits) (print explain : String → m Unit) :
@@ -182,7 +194,12 @@ where
     | .error e => fail e.pos e.message
     | .ok none => return true
     | .ok (some (t, next)) =>
-      match s.step t with
+      let outcome := match t with
+        | .list [.reserved "declare-const", .symbol x, .symbol "RegLan"]
+        | .list [.reserved "declare-fun", .symbol x, .list [], .symbol "RegLan"] =>
+          s.read (Reader.declareRegex x (definitionOf input x next)) fun _ s => done s
+        | _ => s.step t
+      match outcome with
       | .error message => fail (Sexp.skip input pos) message
       | .exit => return true
       | .continue s output =>

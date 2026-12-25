@@ -25,10 +25,13 @@ import Eremos.Products
 import Eremos.Quantifier
 import Eremos.Rational
 import Eremos.Reader
+import Eremos.Regex
 import Eremos.Repair
 import Eremos.Rules
 import Eremos.Script
 import Eremos.Sexp
 import Eremos.Solve
+import Eremos.Text
+import Eremos.TextOp
 import Eremos.Word
 import Eremos.WordRules

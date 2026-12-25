@@ -3,6 +3,7 @@ import Cpc.Proofs.ModelEval
 import EremosProofs.Datatype
 import EremosProofs.Maps
 import EremosProofs.Problem
+import EremosProofs.TextOp
 
 /-!
 # The values of a problem's terms
@@ -94,6 +95,8 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
       (hi : __smtx_typeof_value i = A)
       (h : m ≠ n → __smtx_map_lookup m i ≠ __smtx_map_lookup n i) :
       Spec .difference [.Map m, .Map n] i
+  | text {f : TextOp} {vs v} (hvs : List.Forall₂ Val.IsPlain vs f.params) (h : f.Means vs v)
+      (hv : v.IsPlain f.result) : Spec (.text f) (vs.map Val.plain) v.plain
 
 /-- What `distinctTerm` says about the values of its arguments. -/
 noncomputable def distinctValue : List SmtValue → SmtValue
@@ -618,6 +621,15 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
       have := difference_ranges hM (Srt.type_wf_component _) htm htn hcm hcn
       exact .difference htm this.1.1 this.2
     · simp at hs
+  -- Strings.
+  · split at hs
+    · next f h =>
+      obtain ⟨rfl, hf⟩ := h
+      obtain ⟨vs, hvs, hplain⟩ := Val.exists_plain (List.forall₂_map_left_iff.2 hts)
+      obtain ⟨v, hv, heval, hresult⟩ := f.eval_toSmt M hf hvs hplain
+      rw [hvs, Op.toSmt, heval]
+      exact .text hplain hv hresult
+    · simp at hs
   · simp at hs
 
 /-- The result has the sort that the operator gives it. -/
@@ -687,6 +699,9 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
     obtain ⟨t, rfl⟩ := Op.sort_difference hs
     obtain _ | ⟨ha, _⟩ := hus
     exact hi.trans (SmtType.Map.inj (hm.symm.trans ha)).1
+  | text _ _ hv =>
+    simp only [Op.sort, Option.ite_none_right_eq_some, Option.some.injEq] at hs
+    rw [← hs.2, hv.typeof]
   | _ =>
     unfold Op.sort at hs
     split at hs <;> simp at hs <;> obtain ⟨_, hs⟩ := hs <;> try subst hs
@@ -696,7 +711,7 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
 
 /-- The sorts whose values are all canonical because of their type. -/
 def Srt.isBasic : Srt → Bool
-  | .bool | .int | .real | .word _ => true
+  | .bool | .int | .real | .string | .word _ => true
   | .declared _ | .datatype _ | .array _ _ => false
 
 /-- An operator gives a canonical value if its arguments have such values. -/
@@ -776,6 +791,9 @@ theorem Op.canonical {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt} 
     simp only [hm, hn, __smtx_value_canonical] at hcm hcn
     simp only [Op.toSmt, __smtx_model_eval, hm, hn]
     exact (difference_ranges hM (Srt.type_wf_component _) htm htn hcm hcn).1.2
+  · next f _ =>
+    subst hop
+    cases f <;> simp [TextOp.result, Srt.isBasic] at hs
 
 /-- A value of a basic sort is one that a variable of the sort ranges over. -/
 theorem ranges_of_isBasic {M : SmtModel} {s : Srt} (hs : s.isBasic = true) {v : SmtValue}
@@ -785,6 +803,9 @@ theorem ranges_of_isBasic {M : SmtModel} {s : Srt} (hs : s.isBasic = true) {v : 
   | bool => obtain ⟨b, hb⟩ := eq_boolean_of_typeof ht; simp [hb, __smtx_value_canonical]
   | int => obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht; simp [hn, __smtx_value_canonical]
   | real => obtain ⟨x, hx⟩ := eq_real_of_typeof ht; simp [hx, __smtx_value_canonical]
+  | string =>
+    obtain ⟨t, h, rfl⟩ := eq_text_of_typeof ht
+    exact canonical_text _ h
   | word w =>
     obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
     rw [hn]

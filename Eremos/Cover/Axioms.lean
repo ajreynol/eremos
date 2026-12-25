@@ -568,7 +568,7 @@ def _root_.Eremos.Val.dom : Val → Option Dom
   | .int n => some (.num (.point n))
   | .word _ x => some (.num (.point x.toNat))
   | .real q => some (.real (.point q))
-  | .element _ _ | .array _ _ | .updated .. => none
+  | .text _ | .element _ _ | .array _ _ | .updated .. => none
   | .built d c _ => some (.oneOf d.size (2 ^ c))
 
 /-! ## Arrays -/

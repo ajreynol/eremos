@@ -1,4 +1,5 @@
 import Eremos.Model
+import Eremos.TextOp
 import Eremos.Word
 
 /-!
@@ -101,6 +102,8 @@ inductive Op where
   /-- An index at which two arrays have different elements, if there is one. No script has this
   operator. The search uses it. -/
   | difference
+  /-- An operator on strings, or one with a string as its result. -/
+  | text (f : TextOp)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 def Op.sort : Op → List Srt → Option Srt
@@ -147,6 +150,7 @@ def Op.sort : Op → List Srt → Option Srt
   | .read, [.array s t, u] => if u = s then some t else none
   | .write, [.array s t, u, v] => if u = s ∧ v = t then some (.array s t) else none
   | .difference, [.array s t, u] => if u = .array s t then some s else none
+  | .text f, ss => if ss = f.params ∧ f.valid then some f.result else none
   | _, _ => none
 
 /-- The variable that an operator binds in its argument, if any. -/
@@ -210,6 +214,7 @@ def Op.eval (m : Model) : Op → List Val → Option Val
   | .test d c, [.built e c' _] => if e = d then some (.bool (c' == c)) else none
   | .read, [a, i] => a.read i
   | .write, [a, i, e] => a.write i e
+  | .text f, vs => f.eval vs
   | _, _ => none
 
 structure Node where

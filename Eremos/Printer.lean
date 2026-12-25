@@ -29,10 +29,20 @@ def showSort : Srt → String
   | .bool => "Bool"
   | .int => "Int"
   | .real => "Real"
+  | .string => "String"
   | .word w => s!"(_ BitVec {w})"
   | .declared id => names.sorts.getD id s!"@{id}"
   | .datatype d => Sexp.quote d.name
   | .array s t => s!"(Array {showSort s} {showSort t})"
+
+/-- A string literal. SMT-LIB writes a quote twice, and has codes for characters that ASCII does not
+print, and for a backslash, so that it does not start a code. -/
+def showText (s : Text) : String :=
+  let digits (n : Nat) := String.ofList (Nat.toDigits 16 n)
+  "\"" ++ s.foldl (fun out c => out ++
+    if c = 34 then "\"\""
+    else if 32 ≤ c ∧ c < 127 ∧ c ≠ 92 then String.singleton (Char.ofNat c)
+    else "\\u{" ++ digits c ++ "}") "" ++ "\""
 
 mutual
 
@@ -44,6 +54,7 @@ def showVal : Val → String
   | .real q =>
     let size := if q.den = 1 then s!"{q.num.natAbs}.0" else s!"(/ {q.num.natAbs}.0 {q.den}.0)"
     if q < 0 then s!"(- {size})" else size
+  | .text s => showText s
   | .element s n => s!"(as @{n} {showSort names (.declared s)})"
   | .built d c fields =>
     let name := names.constructors.getD (d, c) s!"@{c}"
