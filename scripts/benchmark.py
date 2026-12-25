@@ -10,21 +10,26 @@ they are run with `--held-out`, to see whether a change that helps on the sample
 Look at the totals for them, and never at a single file. `--all` runs every file, and is for
 reports, not for finding out what to work on.
 
+With several solvers, it also says how many files each of them solves alone, and on which files
+they contradict each other.
+
 With `--output`, each result is added to a file with one JSON object in each line. A run that is
 started again with the same file leaves out what is in it.
 
-Exits with 1 if an answer contradicts the status recorded in a file.
+Exits with 1 if an answer contradicts the status recorded in a file, or that of another solver.
 """
 
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import fnmatch
 import hashlib
 import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -56,13 +61,19 @@ def status(path):
 def answer(solver, path, timeout, memory):
     """The answer, and what the solver says about it if there is none."""
     limit = ["prlimit", f"--as={memory * 2 ** 20}"] if memory else []
-    try:
-        run = subprocess.run([*limit, solver, str(path)], capture_output=True, timeout=timeout,
-                             env=ENVIRONMENT)
-    except subprocess.TimeoutExpired:
-        return "timeout", ""
-    words = run.stdout.decode(errors="replace").split()
-    message = (run.stderr or run.stdout).decode(errors="replace").strip()
+    with subprocess.Popen([*limit, solver, str(path)], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=ENVIRONMENT, start_new_session=True) as run:
+        try:
+            stdout, stderr = run.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "timeout", ""
+        finally:
+            # A solver can start others, such as a portfolio. They would go on without it, and slow
+            # down everything that is measured later.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(run.pid, signal.SIGKILL)
+    words = stdout.decode(errors="replace").split()
+    message = (stderr or stdout).decode(errors="replace").strip()
     if re.search(r"out of memory|bad_alloc|memory exhausted", message):
         return "memory", ""
     if words and words[-1] in ("sat", "unsat"):
@@ -78,6 +89,19 @@ def measure(task, args):
     return {"solver": solver, "logic": logic, "file": str(path.relative_to(args.directory)),
             "answer": result, "seconds": round(time.monotonic() - start, 2),
             "status": status(path), "message": message}
+
+
+def compare(results, solvers):
+    """Print what each solver solves alone. Returns the files on which two solvers disagree."""
+    answers = collections.defaultdict(dict)
+    for result in results:
+        if result["answer"] in ("sat", "unsat"):
+            answers[result["file"]][result["solver"]] = result["answer"]
+    alone = collections.Counter(next(iter(by)) for by in answers.values() if len(by) == 1)
+    print(f"{len(answers):>9} files solved by at least one solver")
+    for solver in solvers:
+        print(f"{alone[solver]:>9} only by {solver}")
+    return [(file, by) for file, by in sorted(answers.items()) if len(set(by.values())) > 1]
 
 
 def main():
@@ -125,13 +149,17 @@ def main():
 
     output = args.output.open("a") if args.output else None
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        for number, result in enumerate(pool.map(lambda task: measure(task, args), tasks), 1):
-            results.append(result)
-            if output:
-                output.write(json.dumps(result) + "\n")
-                output.flush()
-            if number % 500 == 0:
-                print(f"{number} of {len(tasks)}", file=sys.stderr)
+        try:
+            for number, result in enumerate(pool.map(lambda task: measure(task, args), tasks), 1):
+                results.append(result)
+                if output:
+                    output.write(json.dumps(result) + "\n")
+                    output.flush()
+                if number % 500 == 0:
+                    print(f"{number} of {len(tasks)}", file=sys.stderr)
+        except KeyboardInterrupt:
+            pool.shutdown(cancel_futures=True)
+            sys.exit("stopped")
 
     totals = collections.defaultdict(collections.Counter)
     for result in results:
@@ -151,7 +179,10 @@ def main():
     wrong = [result for result in results if {result["answer"], result["status"]} == {"sat", "unsat"}]
     for result in wrong:
         print(f"{result['solver']} answers {result['answer']}: {result['file']}")
-    sys.exit(1 if wrong else 0)
+    disagreements = compare(results, solvers) if len(solvers) > 1 else []
+    for file, by in disagreements:
+        print(f"disagreement: {', '.join(f'{s} answers {a}' for s, a in by.items())}: {file}")
+    sys.exit(1 if wrong or disagreements else 0)
 
 
 if __name__ == "__main__":

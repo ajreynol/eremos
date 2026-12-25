@@ -898,8 +898,9 @@ On one held-out file (`UFNIRA`, `problem_U65`), Eremos finds a model although th
 **What is missing:** a model with an irrational number, as `x * x = 2` needs. A model has rational
 numbers only, so the answer is `unknown`. In 17 of the 29 satisfiable development files that only
 cvc5 solves, its model has such a number. An answer without a value would do: a polynomial that
-changes its sign between two numbers has a root there. The other gap is in refutations that need
-products of high degree.
+changes its sign between two numbers has a root there. That is most of what cvc5 solves alone in
+QF_NRA: in 22 of 240 random files from its largest family, every model that cvc5 finds has such a
+number, and Eremos finds none. The other gap is in refutations that need products of high degree.
 
 ### Milestone 5: arrays
 
@@ -947,6 +948,35 @@ element that differs.
 
 `scripts/benchmark.py` has a fixed sample, and holds out a quarter of the files. Only
 look at the totals for those.
+
+**Compared with cvc5 over all of SMT-LIB in scope.** These are 5,263 held-out files, 16 at a time
+and with 5 seconds for each, from 64 logics. Scaled to the sizes of the logics, that is 263,017
+files:
+
+| | Eremos | cvc5 | Only Eremos | Only cvc5 |
+| --- | --- | --- | --- | --- |
+| Sample | 3,695 | 3,634 | 330 | 269 |
+| Estimate for all files | 74.5 % | 73.2 % | 16,700 | 13,100 |
+
+The standard error of the difference is 0.6 % of all files. No answers contradict each other. By
+estimated files, cvc5 leads most in QF_NRA (1,500), QF_UF (1,300), QF_BV (1,000) and QF_IDL (500),
+and Eremos in QF_NIA (2,300), ABV (1,400), ALIA (1,200), AUFBVDTNIRA, UFNIA and UFDTLIRA (800 each).
+
+**With more time, cvc5 is stronger.** Its portfolio tries several strategies in turn, as in the
+competition. Of 800 held-out files in proportion to the sizes of the logics, solved within:
+
+| | 1 s | 5 s | 20 s | 60 s |
+| --- | --- | --- | --- | --- |
+| Eremos | 567 | 607 | 625 | 632 |
+| cvc5, default options | 552 | 599 | 622 | 632 |
+| cvc5, portfolio | 561 | 621 | 650 | 674 |
+
+So Eremos gains little from time, and two things would change that most:
+
+- **A compact core for Booleans.** Each conflict costs about 10 times what it costs in cvc5, because
+  facts about Booleans are domains like all others. The gaps in QF_UF, QF_BV and QF_IDL come from
+  that.
+- **More than one way to search.** One strategy runs for the whole time, and never a different one.
 
 ## Known hazards
 

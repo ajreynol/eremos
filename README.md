@@ -10,10 +10,10 @@ solver, and its proofs need not follow an existing proof calculus. AI agents are
 encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
-**Status: Eremos works end to end, on a small language and at low strength.** It
-reads SMT-LIB files with Booleans, integers, bit-vectors, arrays, datatypes, functions and
-quantifiers, and gives up on many problems that other solvers find easy. The
-[plan](docs/plan.md) describes what comes next.
+**Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
+bit-vectors, arrays, datatypes, functions and quantifiers. With 5 seconds for a file, it solves
+about as many as cvc5 does with its default options, but cvc5 is stronger with more time. The
+[plan](docs/plan.md#measuring-success) has the comparison, and describes what comes next.
 
 ```console
 $ cat squares.smt2

@@ -173,6 +173,14 @@ Start the same command again to continue a run that was stopped. `--all --count 
 file, which are about 263,000. An answer that contradicts the status in a file is listed at the
 end.
 
+With `--solver FILE` twice, both run on each file under the same load, and the end of the report
+says what each solves alone and where they disagree. A solver gets only the name of the file, so
+write a script for one that needs options, and start the solver in it with `exec`. When a solver
+is stopped, so is everything that it started.
+
+A machine that does something else at the same time makes the results worthless, and nothing in
+them shows it. Look at the load now and then, which should be close to the number of `--jobs`.
+
 For small differences, run both builds on each file in turn and compare CPU time. If one runs after
 the other, a busy or hot machine can differ by more than the change does.
 
