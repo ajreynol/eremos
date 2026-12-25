@@ -6,8 +6,9 @@ reader needs testing. This generates scripts that use every construct the reader
 accepts, runs both solvers, and compares the answers one by one. Constants have
 few values, and many have one, so that Eremos can decide most of them.
 
-Before that, it compares the operators on bit-vectors for all values of width 3, and integer
-division for small numbers, because random terms seldom reach every case.
+Before that, it compares the operators on bit-vectors for all values of width 3, integer division
+for small numbers, and the operators on strings for short words, because random terms seldom reach
+every case.
 
     scripts/compare.py --reference cvc5 --count 200 --seed 1
 
@@ -56,6 +57,8 @@ class Generator:
                 self.sorts.remove("Int")
         if self.rng.random() < 0.4:
             self.sorts.insert(1, "Real")
+        if self.rng.random() < 0.3:
+            self.sorts.insert(1, "String")
         # Declared sorts come first. Each has a constant that nothing shadows.
         self.declared = []
         if self.rng.random() < 0.3:
@@ -360,12 +363,113 @@ class Generator:
             return f"array{list(self.arrays).index(sort)}"
         if sort == "Real":
             return self.real_literal()
+        if sort == "String":
+            return self.text_literal()
         return self.word_literal(width_of(sort)) if width_of(sort) else self.literal()
 
     def real_literal(self):
         n, d = self.rng.randint(0, 6), self.rng.choice([1, 1, 2, 3, 4])
         text = self.rng.choice([f"{n / 4}", f"{n}.0", f"(/ {n} {d})", f"(/ {n}.0 {d}.0)"])
         return f"(- {text})" if self.rng.random() < 0.3 else text
+
+    def text_literal(self):
+        """A literal, most often with few different characters."""
+        if self.rng.random() < 0.15:
+            return self.rng.choice(['"\\u{61}"', '"\\u0062a"', '"\\u{1F600}"', '"\\x"', '"\\u{}"', '"\"\""',
+                                    '"; |"', '"\\u{2FFFF}"', '"10"', '"007"', '"-1"'])
+        return '"' + "".join(self.rng.choices("aab0", k=self.rng.choice([0, 1, 1, 2, 2, 3]))) + '"'
+
+    def regex(self, depth):
+        rng = self.rng
+        if depth <= 0 or rng.random() < 0.2:
+            return rng.choice([
+                lambda: f"(str.to_re {self.text_literal()})",
+                lambda: f"(str.to_re {self.text_literal()})",
+                lambda: "re.allchar",
+                lambda: rng.choice(["re.all", "re.none"]),
+                lambda: f"(re.range {rng.choice(['\"a\"', '\"0\"', '\"b\"', '\"ab\"'])} \"b\")",
+            ])()
+        r, s = self.regex(depth - 1), self.regex(depth - 1)
+        low = rng.randint(0, 3)
+        return rng.choice([
+            f"(re.++ {r} {s})", f"(re.++ {r} {s} {self.regex(0)})", f"(re.union {r} {s})",
+            f"(re.inter {r} {s})", f"(re.diff {r} {s})", f"(re.* {r})", f"(re.* {r})", f"(re.+ {r})",
+            f"(re.opt {r})", f"(re.comp {r})", f"((_ re.^ {low}) {r})",
+            f"((_ re.loop {low} {rng.randint(0, 4)}) {r})",
+        ])
+
+    def text_term(self, terms):
+        """An operator with a string as its result. `terms` writes the arguments."""
+        rng = self.rng
+        return rng.choice([
+            lambda: f"(str.++ {terms('String', 2, 3)})",
+            lambda: f"(str.++ {terms('String', 2, 2)})",
+            lambda: f"(str.at {terms('String', 1, 1)} {terms('Int', 1, 1)})",
+            lambda: f"(str.substr {terms('String', 1, 1)} {terms('Int', 2, 2)})",
+            lambda: f"(str.replace {terms('String', 3, 3)})",
+            lambda: f"(str.replace_all {terms('String', 3, 3)})",
+            lambda: f"(str.from_int {terms('Int', 1, 1)})",
+            lambda: f"(str.from_code {terms('Int', 1, 1)})",
+        ])()
+
+    def text_number(self, terms):
+        return self.rng.choice([
+            lambda: f"(str.len {terms('String', 1, 1)})",
+            lambda: f"(str.len {terms('String', 1, 1)})",
+            lambda: f"(str.indexof {terms('String', 2, 2)} {terms('Int', 1, 1)})",
+            lambda: f"(str.to_int {terms('String', 1, 1)})",
+            lambda: f"(str.to_code {terms('String', 1, 1)})",
+        ])()
+
+    def text_atom(self, terms):
+        rng = self.rng
+        return rng.choice([
+            lambda: f"(= {terms('String', 2, 2)})",
+            lambda: f"(= {terms('String', 2, 3)})",
+            lambda: f"(distinct {terms('String', 2, 3)})",
+            lambda: f"(str.contains {terms('String', 2, 2)})",
+            lambda: f"(str.prefixof {terms('String', 2, 2)})",
+            lambda: f"(str.suffixof {terms('String', 2, 2)})",
+            lambda: f"(str.in_re {terms('String', 1, 1)} {self.regex(rng.randint(1, 3))})",
+            lambda: f"(str.in_re {terms('String', 1, 1)} {self.regex(rng.randint(1, 3))})",
+            lambda: f"({rng.choice(['str.<', 'str.<='])} {terms('String', 2, 2)})",
+            lambda: f"(str.is_digit {terms('String', 1, 1)})",
+        ])()
+
+    def texts(self):
+        """Assertions about a few short strings, which both solvers can decide."""
+        rng = self.rng
+        names = ["t0", "t1", "t2"][:rng.randint(1, 3)]
+
+        def leaf(sort):
+            if sort == "Int":
+                return rng.choice(["n0", str(rng.randint(0, 3)), str(rng.randint(0, 3)), "(- 1)",
+                                   f"(str.len {rng.choice(names)})"])
+            return rng.choice(names) if rng.random() < 0.75 else self.text_literal()
+
+        def terms(depth):
+            def one(sort):
+                if depth <= 0 or rng.random() < 0.4:
+                    return leaf(sort)
+                if sort == "String":
+                    return self.text_term(terms(depth - 1))
+                if rng.random() < 0.3:
+                    return f"({rng.choice('+-')} {one('Int')} {one('Int')})"
+                return self.text_number(terms(depth - 1))
+            return lambda sort, least, most: " ".join(one(sort) for _ in range(rng.randint(least, most)))
+
+        def atom():
+            write = terms(rng.randint(0, 2))
+            t = self.text_atom(write) if rng.random() < 0.7 else \
+                f"({rng.choice(['=', 'distinct', '<', '<='])} {write('Int', 2, 2)})"
+            return f"(not {t})" if rng.random() < 0.35 else t
+
+        lines = ["(push 1)", "(declare-const n0 Int)"] + [f"(declare-const {x} String)" for x in names]
+        lines += [f"(assert (<= (str.len {x}) {rng.randint(1, 5)}))" for x in names if rng.random() < 0.9]
+        lines.append("(assert (<= (- 2) n0 12))")
+        for _ in range(rng.randint(1, 5)):
+            lines.append(f"(assert {atom() if rng.random() < 0.8 else f'(or {atom()} {atom()})'})")
+        return lines + ["(check-sat)", "(pop 1)"]
 
     def let(self, sort, depth, scope):
         bindings, inner = [], {s: list(names) for s, names in scope.items()}
@@ -469,6 +573,12 @@ class Generator:
             return self.word_term(width_of(sort), depth, scope)
         if sort == "Real":
             return self.real_term(depth, scope)
+        if sort == "String":
+            return self.text_term(terms)
+        if sort == "Bool" and "String" in self.sorts and rng.random() < 0.4:
+            return self.text_atom(terms)
+        if sort == "Int" and "String" in self.sorts and rng.random() < 0.3:
+            return self.text_number(terms)
         if sort == "Bool" and "Real" in self.sorts and rng.random() < 0.5:
             compare = rng.choice(["<", "<=", ">", ">="])
             return rng.choice([
@@ -813,6 +923,8 @@ class Generator:
             self.lines += self.equations()
         for _ in range(6 if self.words() else 0):
             self.lines += self.pieces()
+        for _ in range(12 if "String" in self.sorts else 0):
+            self.lines += self.texts()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
         for _ in range(10 if "Real" in self.sorts else 0):
@@ -842,6 +954,52 @@ def tables():
     return "(set-option :incremental true)\n(set-logic ALL)\n" + declared + "".join(f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
 
 
+def text_tables():
+    """The characters of the result of each operator on strings, for short words."""
+    words = ["", "a", "b", "aa", "ab", "ba", "aab", "aba", "bab", "abab"]
+    texts = [f'"{w}"' for w in words]
+    short, numbers = texts[:5], ["(- 1)", "0", "1", "2", "3", "5"]
+    regexes = ['(str.to_re "")', '(str.to_re "a")', '(str.to_re "ab")', "re.allchar", "re.all", "re.none",
+               '(re.range "a" "b")', '(re.range "b" "a")', '(re.range "a" "ab")', '(re.* (str.to_re "ab"))',
+               '(re.+ (str.to_re "a"))', '(re.opt (str.to_re "b"))', '(re.comp (str.to_re "a"))',
+               '(re.comp (re.* re.allchar))', '(re.union (str.to_re "a") (str.to_re "ab"))',
+               '(re.inter (re.+ re.allchar) (re.* (str.to_re "a")))',
+               '(re.diff re.all (re.++ re.all (str.to_re "b") re.all))',
+               '(re.diff re.all (str.to_re "a") (str.to_re "ab"))',
+               '((_ re.^ 2) (str.to_re "a"))', '((_ re.^ 0) re.none)', '((_ re.loop 1 2) re.allchar)',
+               '((_ re.loop 2 1) (str.to_re "a"))', '(re.++ re.all (str.to_re "b") re.allchar)']
+    results = [f"(str.{op} {s} {u} {v})" for op in ("replace", "replace_all")
+               for s in texts for u in short for v in short[:3] + ['"aa"']]
+    results += [f"(str.substr {s} {i} {n})" for s in texts[4:] for i in numbers for n in numbers]
+    results += [f"(str.at {s} {i})" for s in texts for i in numbers] + [f"(str.++ {s} {u} {s})" for s in short for u in short]
+    results += [f'(str.{op} {s} {r} "b")' for op in ("replace_re", "replace_re_all") for s in texts for r in regexes]
+    questions = [f"(= (str.at {t} {k}) \"{c}\")" for t in results for k in range(4) for c in "ab"]
+    questions += [f"(= (str.len {t}) {n})" for t in results for n in range(5)]
+    questions += [f"(= (str.indexof {s} {u} {i}) {k})" for s in texts for u in short for i in numbers
+                  for k in ["(- 1)", "0", "1", "2", "3"]]
+    questions += [f"(str.{op} {s} {u})" for op in ("contains", "prefixof", "suffixof", "<", "<=")
+                  for s in texts for u in texts]
+    questions += [f"(str.in_re {s} {r})" for s in texts for r in regexes]
+    questions += [f"(= (str.indexof_re {s} {r} {i}) {k})" for s in texts for r in regexes
+                  for i in ["(- 1)", "0", "1", "3"] for k in ["(- 1)", "0", "1", "3"]]
+    digits = ['""', '"0"', '"9"', '"00"', '"012"', '"120"', '"-1"', '"1a"', '" 1"', '"\\u{30}"', '"\\u{ff11}"']
+    questions += [f"(= (str.to_int {s}) {n})" for s in digits for n in ["(- 1)", "0", "1", "9", "12", "120"]]
+    questions += [f"(= (str.from_int {n}) {s})" for s in digits for n in ["(- 1)", "0", "1", "9", "12", "120"]]
+    codes = ["(- 1)", "0", "48", "97", "65297", "196607", "196608"]
+    questions += [f"(= (str.to_code {s}) {n})" for s in digits + ['"a"'] for n in codes]
+    questions += [f"(= (str.len (str.from_code {n})) {k})" for n in codes for k in (0, 1)]
+    questions += [f"(= (str.from_code {n}) {s})" for n in codes for s in digits + ['"a"', '"\\u{0}"']]
+    questions += [f"(str.is_digit {s})" for s in digits + ['"/"', '":"', '"5"']]
+    # How literals are written.
+    written = ['"\\u{61}"', '"\\u0061"', '"\\u{061}"', '"\\u{00061}"', '"\\u{000061}"', '"\\u61"', '"\\u{}"',
+               '"\\x61"', '"\\n"', '"\\\\"', '"\"\""', '"\\u{2ffff}"', '"\\u{30000}"', '"\\u{6 1}"', '"\\U0061"',
+               '"\\u00611"', '"\\u{61"', '"; ("', '"|"']
+    questions += [f"(= (str.len {s}) {n})" for s in written for n in range(1, 10)]
+    questions += [f"(= {s} {u})" for s in written for u in written[:6] + ['"a"', '"a1"']]
+    return "(set-option :incremental true)\n(set-logic ALL)\n" + "".join(
+        f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
+
+
 def answers(command, script, timeout=60):
     try:
         run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=timeout,
@@ -855,8 +1013,8 @@ def answers(command, script, timeout=60):
 
 
 def compare(seed, options):
-    """Compare on the script for a seed, or on the tables if there is none."""
-    script = tables() if seed is None else Generator(seed).script()
+    """Compare on the script for a seed, or on tables, which are given by their function."""
+    script = seed() if callable(seed) else Generator(seed).script()
     ours = answers([EREMOS, "--steps", str(options.steps)], script)
     theirs = answers([options.reference, *options.reference_option], script, options.timeout)
     counts = collections.Counter()
@@ -867,8 +1025,8 @@ def compare(seed, options):
     elif any(a not in known for a in theirs):
         # A script that the reference rejects or cannot finish tests nothing.
         counts["reference failed"] += 1
-        if seed is None:
-            problem = "the reference failed on the tables"
+        if callable(seed):
+            problem = f"the reference failed on the {seed.__name__}"
     elif len(ours) != len(theirs):
         problem = f"{len(ours)} answers and {len(theirs)} from the reference"
     else:
@@ -881,7 +1039,7 @@ def compare(seed, options):
                 problem = problem or f"answer {number} is {a}, and {b} from the reference"
     if problem:
         counts["failed scripts"] += 1
-        path = ROOT / "scratch" / f"compare-{'tables' if seed is None else seed}.smt2"
+        path = ROOT / "scratch" / f"compare-{seed.__name__ if callable(seed) else seed}.smt2"
         path.parent.mkdir(exist_ok=True)
         path.write_text(script)
         problem = f"{path.relative_to(ROOT)}: {problem}"
@@ -903,7 +1061,7 @@ def main():
 
     totals = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        seeds = [None, *range(options.seed, options.seed + options.count)]
+        seeds = [tables, text_tables, *range(options.seed, options.seed + options.count)]
         for counts, problem in pool.map(lambda seed: compare(seed, options), seeds):
             totals += counts
             if problem:

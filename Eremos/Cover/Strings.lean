@@ -412,7 +412,9 @@ def digitsOf (n : Int) (length : Nat) : Option Text :=
 
 /-- The strings that matter. -/
 def strings (v : TextView) : Array Nat :=
-  v.graph.ground.filter fun t => v.graph.isText t && v.matters t
+  -- What only occurs below a quantifier has no length until an instance needs it.
+  v.graph.ground.filter fun t =>
+    v.graph.isText t && v.matters t && (v.graph.lengths.getD t none).isSome
 
 def cells (v : TextView) (strings : Array Nat) : Except (List TextNeed) Cells := do
   let g := v.graph
@@ -794,7 +796,7 @@ partial def locate (v : TextView) (c : Cells) (s k : Nat) (fuel : Nat := 50) : L
         let n := v.lengthOf a
         if k < n then return v.locate c a k (fuel - 1)
         return ((g.lengths.getD a none).getD {}).add (v.locate c b (k - n) (fuel - 1))
-  if (c.known[c.at_ (v.root s) k]?.getD none).isSome then
+  if k < v.lengthOf s && c.known[c.at_ (v.root s) k]!.isSome then
     for t in terms do
       for r in g.uses.functions[t]! do
         if let ⟨.text .substr, [u, i, _]⟩ := g.nodes[r]! then

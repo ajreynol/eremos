@@ -150,6 +150,14 @@ def answer (asserts : String) : List String :=
   "(assert (= (str.at x 0) \"a\"))(assert (= (str.at x 1) \"b\"))(assert (= x (str.++ \"a\" y)))(assert (str.prefixof \"c\" y))",
   "(assert (= x (str.++ x y)))(assert (distinct y \"\"))"].all (answer · == ["unsat"])
 
+-- The empty string is found right behind the last character, where there is none.
+#guard answer "(assert (= y \"\")) (assert (= (str.len x) 2))
+  (assert (distinct (str.indexof x y (str.len x)) 2))" == ["unsat"]
+-- A string that only occurs below a quantifier has no length in the search.
+#guard answer "(declare-const b Bool)
+  (assert (exists ((u String) (v String)) (exists ((u String)) (=> (= v \"ba\") (= u \"b\")))))
+  (assert (or b (forall ((u String)) b)))" == ["sat"]
+
 /-! ## Declarations of regular expressions -/
 
 -- An assertion says later what the expression is, but before anything is asked.
