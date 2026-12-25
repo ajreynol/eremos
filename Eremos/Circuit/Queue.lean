@@ -33,6 +33,31 @@ def ofOccurring (occurs : ByteArray) : Queue := Id.run do
       last := v
   return { before := before.set! vars last, after, last, time := Array.range (vars + 1), now := vars }
 
+/-- Whether a variable is in the list. -/
+def contains (q : Queue) (v : Nat) : Bool :=
+  let ends := q.before.size - 1
+  q.before[v]! != ends || q.after[ends]! == v
+
+/-- Make room for more variables. They are not in the list yet. -/
+def extend (q : Queue) (more : Nat) : Queue :=
+  let { before, after, time, now, last } := q
+  let (old, vars) := (before.size - 1, before.size - 1 + more)
+  let (first, final) := (after[old]!, before[old]!)
+  let rename (v : Nat) : Nat := if v == old then vars else v
+  let grow (list : Array Nat) : Array Nat :=
+    let list := (list.map rename).set! old vars
+    list ++ Array.replicate more vars
+  { before := (grow before).set! vars (rename final), after := (grow after).set! vars (rename first)
+    time := time ++ Array.replicate more 0, now, last := rename last }
+
+/-- Put a variable without a value at the end that is not in the list. -/
+def insert (q : Queue) (v : Nat) : Queue :=
+  let { before, after, time, now, .. } := q
+  let ends := before.size - 1
+  let e := before[ends]!
+  { before := (before.set! v e).set! ends v, after := (after.set! e v).set! v ends
+    time := time.set! v (now + 1), now := now + 1, last := v }
+
 /-- Move a variable to the end. -/
 def bump (q : Queue) (v : Nat) (isFree : Bool) : Queue :=
   let { before, after, time, now, last } := q

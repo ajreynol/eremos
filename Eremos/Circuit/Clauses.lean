@@ -1,4 +1,4 @@
-import Eremos.Circuit.Wires
+import Eremos.Circuit.Steps
 import Std.Tactic.BVDecide.LRAT.Checker
 
 /-!
@@ -6,6 +6,9 @@ import Std.Tactic.BVDecide.LRAT.Checker
 
 Each gate gives clauses that say what it computes. The variable of a clause is a gate, and the
 literals `2 * v` and `2 * v + 1` say that it is one and zero.
+
+A refutation says which clauses it needs. They count if they are those of a gate, say what is known
+about a node, or come from a `Fact` about equality.
 -/
 
 namespace Eremos.Circuit
@@ -66,37 +69,121 @@ def Shape.gates : Shape → List Nat
   | both a b => [a.gate, b.gate]
   | choice c a b => [c.gate, a.gate, b.gate]
 
-/-- The clauses for the gates with an index below `k` that are used, directly or not. -/
-def clausesBelow (g : Gates) : (k : Nat) → (used : ByteArray) → Array Clause → Array Clause
-  | 0, _, done => done
+/-- The clauses for the gates with an index below `k` that are used, directly or not. In `used`, a
+gate has `1` if it is, and `2` if its clauses are there already. -/
+def clausesBelow (g : Gates) : (k : Nat) → (used : ByteArray) → Array Clause →
+    ByteArray × Array Clause
+  | 0, used, done => (used, done)
   | k + 1, used, done =>
-    if used.get! k == 0 then clausesBelow g k used done
+    if used.get! k != 1 then clausesBelow g k used done
     else
       let s := shape g k
-      clausesBelow g k (s.gates.foldl (·.set! · 1) used) ((s.clauses k).foldl (·.push ·) done)
+      let used := used.set! k 2
+      let used := s.gates.foldl (init := used) fun used k =>
+        if used.get! k == 0 then used.set! k 1 else used
+      clausesBelow g k used ((s.clauses k).foldl (·.push ·) done)
 
 /-- The nodes of the problem whose value is known, as a clause each. -/
 def outputs (b : Build) (known : Array (Option Bool)) : Array Clause :=
   (Array.range b.done.size).filterMap fun i =>
     match known[i]?, b.wires i with
-    | some (some v), some (.bool r) =>
-      some #[literal (.mk r.gate (r.invert ^^ !v))]
+    | some (some v), some (.bool r) => some #[literal (.mk r.gate (r.invert ^^ !v))]
     | _, _ => none
 
-/-- The clauses that hold in every model of the problem. -/
-def clauses (b : Build) (known : Array (Option Bool)) : Array Clause :=
-  let outputs := outputs b known
-  let used := outputs.foldl (init := ⟨Array.replicate b.gates.decls.size 0⟩) fun used c =>
-    c.foldl (init := used) fun used l => used.set! (l / 2) 1
-  clausesBelow b.gates b.gates.decls.size used outputs
+/-! ## Facts about equality
+
+These hold in every model, but there can be too many of them. So a search adds those that its models
+do not satisfy. -/
+
+inductive Fact where
+  /-- The nodes `m` and `n` read an array or apply a function. If their arguments are equal, then so
+  are they. For each pair of arguments, `equations` has a node that says that these are equal, or
+  `none` if they always are. If `m` and `n` have no wires, `result` is a node that says that they are
+  equal. -/
+  | congruence (m n : Nat) (equations : List (Option Nat)) (result : Option Nat)
+  /-- The arrays in the equation `e` are equal, or the elements in the equation `q` are not, which are
+  those at an index where the arrays are different. -/
+  | difference (e q : Nat)
+deriving Repr, Inhabited, BEq, Hashable
+
+/-- Whether the operator reads an array or applies a function. -/
+def isCall : Op → Bool
+  | .read | .apply .. => true
+  | _ => false
+
+/-- Whether the arguments of two nodes are equal if the equations are true. -/
+def areEqualIf (t : Context) : (xs ys : List Nat) → List (Option Nat) → Bool
+  | [], [], [] => true
+  | x :: xs, y :: ys, e :: es =>
+    (match e with
+      | none => t.areEqual x y
+      | some e => t.isEquation e x y) && areEqualIf t xs ys es
+  | _, _, _ => false
+
+/-- The literal that says that a Boolean node has the value `v`. -/
+def literalOf (b : Build) (i : Nat) (v : Bool) : Option Nat :=
+  match b.wires i with
+  | some (.bool r) => some (literal (.mk r.gate (r.invert ^^ !v)))
+  | _ => none
+
+/-- For each bit, two clauses that say that both words have the same one, or that `rest` holds. -/
+def sameBits {g : Gates} {w : Nat} (u v : AIG.RefVec g w) (rest : List Nat) : List Clause :=
+  (List.finRange w).flatMap fun k =>
+    let (x, y) := (u.get k.1 k.2, v.get k.1 k.2)
+    let (x, y) := (literal (.mk x.gate x.invert), literal (.mk y.gate y.invert))
+    [(x :: negated y :: rest).toArray, (negated x :: y :: rest).toArray]
+
+/-- The clauses that a fact gives, or none if it is wrong. -/
+def Fact.clauses (t : Context) (b : Build) : Fact → List Clause
+  | congruence m n equations result => match t.node m, t.node n with
+    | some ⟨f, xs⟩, some ⟨g, ys⟩ =>
+      if f == g && isCall f && areEqualIf t xs ys equations then
+        match (equations.filterMap id).mapM (literalOf b · false) with
+        | none => []
+        | some rest => match result with
+          | some e => match literalOf b e true with
+            | some l => if t.isEquation e m n then [(l :: rest).toArray] else []
+            | none => []
+          | none => match b.wires m, b.wires n with
+            | some (.bool r), some (.bool s) =>
+              let (x, y) := (literal (.mk r.gate r.invert), literal (.mk s.gate s.invert))
+              [(x :: negated y :: rest).toArray, (negated x :: y :: rest).toArray]
+            | some (.word u r), some (.word v s) =>
+              if h : v = u then sameBits r (h ▸ s) rest else []
+            | _, _ => []
+      else []
+    | _, _ => []
+  | difference e q => match t.node e, t.node q with
+    | some ⟨.eq, [x, y]⟩, some ⟨.eq, [r, s]⟩ =>
+      if Cover.isDifference t.problem x y r s then
+        match literalOf b e true, literalOf b q false with
+        | some l, some m => [#[l, m]]
+        | _, _ => []
+      else []
+    | _, _ => []
+
+/-! ## Refutations -/
+
+/-- The clauses that hold in every model of the problem, other than those for gates. -/
+def clausesOf (t : Context) (b : Build) (facts : Array Fact) : Std.HashSet Clause :=
+  let start := (outputs b t.known.values).foldl (init := (∅ : Std.HashSet Clause)) (·.insert ·)
+  facts.foldl (init := start) fun all f => (f.clauses t b).foldl (init := all) (·.insert ·)
+
+/-- Whether a clause is one of these, or one for a gate, which then has the largest index in it. -/
+def isRight (b : Build) (others : Std.HashSet Clause) (c : Clause) : Bool :=
+  let k := c.foldl (init := 0) fun k l => max k (l / 2)
+  ((shape b.gates k).clauses k).contains c || others.contains c
 
 /-- The same as a formula of `Std`. -/
 def formula (clauses : Array Clause) : CNF Nat :=
   clauses.foldl (init := .empty) fun f c =>
     f.add (c.foldl (init := .empty) fun c l => c.add (l / 2) (l % 2 == 0))
 
-/-- Whether the steps refute the clauses with the given indices. The checker is that of `Std`. -/
-def refutes (clauses : Array Clause) (indices : Array Nat) (steps : Array LRAT.IntAction) : Bool :=
-  LRAT.check steps (formula (indices.filterMap (clauses[·]?)))
+/-- Whether the steps refute the clauses, and these hold in every model of the problem. The checker
+of the steps is that of `Std`. -/
+def refutes (t : Context) (b : Build) (facts : Array Fact) (clauses : Array Clause)
+    (steps : Array LRAT.IntAction) : Bool :=
+  let others := clausesOf t b facts
+  clauses.all (isRight b others) && LRAT.check steps (formula clauses)
 
 end Eremos.Circuit

@@ -91,6 +91,24 @@ class Generator:
                     self.names[sort].append(name)
                 self.functions += [(selector, [sort], s) for selector, s in fields]
         self.quantifiers = self.rng.random() < 0.3
+        # Some scripts are only about words, and arrays and functions of them.
+        self.wired = self.rng.random() < 0.2
+        if self.wired:
+            self.only_wires()
+
+    def only_wires(self):
+        rng = self.rng
+        widths = rng.sample([1, 2, 3, 4, 5, 6, 8], rng.randint(1, 2))
+        flat = ["Bool", *map(word, widths)]
+        self.declared, self.datatypes, self.base = [], {}, {}
+        self.functions, self.declarations, self.quantifiers = [], [], False
+        self.arrays = {}
+        for _ in range(rng.randint(1, 2)):
+            index = rng.choice(flat if rng.random() < 0.2 else flat[1:])
+            element = rng.choice(flat if rng.random() < 0.3 else flat[1:])
+            self.arrays[f"(Array {index} {element})"] = index, element
+        self.sorts = [*self.arrays, *flat]
+        self.names = {s: [] for s in self.sorts}
 
     def declare_datatypes(self):
         """Declare datatypes that can contain each other and the sorts before them."""
@@ -259,9 +277,43 @@ class Generator:
             f"(=> (and (= (store {a} {i} {e}) (store {b} {i} {f})) (distinct {i} {j}))"
             f" (= (select {a} {j}) (select {b} {j})))",
             f"(=> (= {a} (store {b} {i} {e})) (= (select {a} {rng.choice([i, i, j])}) {e}))",
-            f"(=> (distinct {a} {b}) (exists ((k {index})) (distinct (select {a} k) (select {b} k))))",
-            f"(=> (forall ((k {index})) (= (select {a} k) (select {b} k))) (= {a} {b}))",
+            *([] if self.wired else [
+                f"(=> (distinct {a} {b}) (exists ((k {index})) (distinct (select {a} k) (select {b} k))))",
+                f"(=> (forall ((k {index})) (= (select {a} k) (select {b} k))) (= {a} {b}))",
+            ]),
         ])
+
+    def calls(self):
+        """Equations between a few reads, writes and applications of functions, and their opposites."""
+        rng = self.rng
+        lines = ["(push 1)"]
+        names = {s: list(n) for s, n in self.names.items()}
+        for s in self.sorts:
+            some = [self.new_name("v") for _ in range(rng.randint(2, 4))]
+            lines += [f"(declare-const {x} {s})" for x in some]
+            names[s] = some
+
+        def side(sort, depth):
+            """A term that mostly consists of calls."""
+            calls = [("select", [a, i]) for a, (i, e) in self.arrays.items() if e == sort]
+            calls += [(self.use(f), params) for f, params, result in self.functions if result == sort]
+            if sort in self.arrays:
+                calls = [("store", [sort, *self.arrays[sort]])] * 3 + calls
+            if depth == 0 or not calls or rng.random() < 0.2:
+                return rng.choice(names[sort])
+            if rng.random() < 0.15:
+                return f"(ite {side('Bool', depth - 1)} {side(sort, depth - 1)} {side(sort, depth - 1)})"
+            name, params = rng.choice(calls)
+            return f"({name} {' '.join(side(s, depth - 1) for s in params)})"
+
+        def atom():
+            sort = rng.choice(self.sorts)
+            text = f"(= {side(sort, 2)} {side(sort, rng.randint(0, 2))})"
+            return f"(not {text})" if rng.random() < 0.4 else text
+
+        for _ in range(rng.randint(2, 9)):
+            lines.append(f"(assert {atom() if rng.random() < 0.8 else f'(or {atom()} {atom()})'})")
+        return lines + ["(check-sat)", "(pop 1)"]
 
     def written(self):
         """A formula with a quantifier about an array, or about an element that is written into one."""
@@ -648,11 +700,13 @@ class Generator:
                 lambda: f"(=> {terms('Bool', 2, 4)})",
                 lambda: f"(= {terms('Bool', 2, 3)})",
                 lambda: f"(distinct {terms('Bool', 2, 3)})",
-                lambda: f"(= {terms('Int', 2, 3)})",
-                lambda: f"(distinct {terms('Int', 2, 4)})",
-                lambda: f"({rng.choice(['<', '<=', '>', '>='])} {terms('Int', 2, 4)})",
-                lambda: f"({rng.choice(['<', '<=', '>', '>='])} {terms('Int', 2, 2)})",
-                lambda: f"((_ divisible {rng.choice([1, 2, 3, 5])}) {terms('Int', 1, 1)})",
+                *([] if self.wired else [
+                    lambda: f"(= {terms('Int', 2, 3)})",
+                    lambda: f"(distinct {terms('Int', 2, 4)})",
+                    lambda: f"({rng.choice(['<', '<=', '>', '>='])} {terms('Int', 2, 4)})",
+                    lambda: f"({rng.choice(['<', '<=', '>', '>='])} {terms('Int', 2, 2)})",
+                    lambda: f"((_ divisible {rng.choice([1, 2, 3, 5])}) {terms('Int', 1, 1)})",
+                ]),
             ])()
         return rng.choice([
             lambda: f"(+ {terms('Int', 2, 4)})",
@@ -759,7 +813,10 @@ class Generator:
         self.names[sort].append(name)
 
     def declare_function(self):
-        params = [self.rng.choice(self.sorts) for _ in range(self.rng.randint(1, 3))]
+        # The engine for circuits leaves arrays as arguments to others.
+        sorts = [s for s in self.sorts if s not in self.arrays] \
+            if self.wired and self.rng.random() < 0.9 else self.sorts
+        params = [self.rng.choice(sorts) for _ in range(self.rng.randint(1, 3))]
         name, sort = self.new_name("g"), self.rng.choice(self.sorts)
         self.lines.append(f"(declare-fun {name} ({' '.join(params)}) {sort})")
         self.functions.append((name, params, sort))
@@ -772,7 +829,8 @@ class Generator:
             self.lines.append(f"(define-fun {name} () {sort} {self.term(sort, 2, self.names)})")
             self.names[sort].append(name)
             return
-        params = [(self.new_name("p"), rng.choice(self.sorts)) for _ in range(rng.randint(1, 3))]
+        sorts = [s for s in self.sorts if s not in self.arrays] if self.wired else self.sorts
+        params = [(self.new_name("p"), rng.choice(sorts)) for _ in range(rng.randint(1, 3))]
         inner = {s: names + [p for p, t in params if t == s] * 3 for s, names in self.names.items()}
         name = self.new_name("f")
         body = self.term(sort, 3, inner)
@@ -907,7 +965,7 @@ class Generator:
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
                        "(set-option :incremental true)", "(set-logic ALL)"]
         # These come first, since later ones share assertions with sums.
-        for _ in range(10):
+        for _ in range(0 if self.wired else 10):
             self.lines += self.orders()
         for i, sort in enumerate(self.declared):
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
@@ -916,7 +974,7 @@ class Generator:
         self.lines += [f"(declare-const some{i} {sort})" for i, sort in enumerate(self.datatypes)]
         for _ in range(rng.randint(2, 6)):
             self.declare()
-        if self.declared or rng.random() < 0.1:
+        if self.declared or self.wired or rng.random() < 0.1:
             for _ in range(rng.randint(1, 3)):
                 self.declare_function()
         for _ in range(rng.randint(1, 3)):
@@ -971,8 +1029,10 @@ class Generator:
             self.lines += self.renamed()
         for _ in range(10 if self.datatypes else 0):
             self.lines += self.nested()
-        for _ in range(6):
+        for _ in range(0 if self.wired else 6):
             self.lines += self.equations()
+        for _ in range(25 if self.wired else 0):
+            self.lines += self.calls()
         for _ in range(6 if self.words() else 0):
             self.lines += self.pieces()
         for _ in range(12 if "String" in self.sorts else 0):

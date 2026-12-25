@@ -87,6 +87,83 @@ def product (n : Nat) : List Node :=
 #guard isUnsat [p, q, ⟨.or, [0, 1]⟩, ⟨.eq, [2, 0]⟩, ⟨.not, [0]⟩, ⟨.not, [1]⟩] [2, 4, 5]
 #guard isSat [p, q, ⟨.or, [0, 1]⟩, ⟨.eq, [2, 0]⟩, ⟨.not, [1]⟩] [2, 3, 4]
 
+-- A term that is both true and false, as itself and below other nodes.
+#guard isUnsat [p, ⟨.not, [0]⟩] [0, 1]
+#guard isUnsat [x 8, y 8, ⟨.eq, [0, 1]⟩, ⟨.not, [2]⟩, ⟨.not, [3]⟩] [3, 4]
+#guard isUnsat [p, q, ⟨.and, [0, 1]⟩, ⟨.not, [1]⟩] [2, 3]
+
+/-! ## Arrays -/
+
+def bytes : Srt := .array (.word 8) (.word 8)
+def a : Node := ⟨.const "a" bytes, []⟩
+def b : Node := ⟨.const "b" bytes, []⟩
+def read (a i : Nat) : Node := ⟨.read, [a, i]⟩
+def write (a i e : Nat) : Node := ⟨.write, [a, i, e]⟩
+
+-- Reading what was written, at the same index, at another one, and at one that may be the same.
+#guard isUnsat [a, x 8, y 8, write 0 1 2, read 3 1, ⟨.eq, [4, 2]⟩, ⟨.not, [5]⟩] [6]
+#guard isUnsat [a, x 8, y 8, write 0 1 2, word 8 1, binary .add 8 1 4, read 3 5, read 0 5,
+  ⟨.eq, [6, 7]⟩, ⟨.not, [8]⟩] [9]
+def maybeSame : List Node :=
+  [a, x 8, y 8, word 8 7, write 0 1 3, read 4 2, read 0 2, ⟨.eq, [5, 6]⟩, ⟨.not, [7]⟩, ⟨.eq, [1, 2]⟩,
+    ⟨.not, [9]⟩]
+#guard isSat maybeSame [8]
+#guard isUnsat maybeSame [8, 10]
+-- Equal indices have equal elements, which is a fact that the search needs.
+def twoReads : List Node :=
+  [a, x 8, y 8, read 0 1, read 0 2, ⟨.eq, [3, 4]⟩, ⟨.not, [5]⟩, ⟨.wordLt, [1, 2]⟩, ⟨.wordLt, [2, 1]⟩,
+    ⟨.not, [7]⟩, ⟨.not, [8]⟩]
+#guard isSat twoReads [6]
+#guard isUnsat twoReads [6, 9, 10]
+-- Equal arrays have equal elements, and different ones have a difference.
+def twoArrays : List Node :=
+  [a, b, x 8, y 8, write 0 2 3, write 1 2 3, ⟨.eq, [4, 5]⟩, read 0 2, read 1 2, ⟨.eq, [7, 8]⟩,
+    ⟨.eq, [0, 1]⟩, ⟨.not, [10]⟩, ⟨.not, [9]⟩]
+#guard isSat twoArrays [6, 11]
+#guard isSat twoArrays [6, 9]
+#guard isUnsat twoArrays [6, 9, 11]
+#guard isUnsat twoArrays [10, 12]
+-- An array that depends on a condition.
+def chosen : List Node :=
+  [a, b, p, ⟨.ite, [2, 0, 1]⟩, x 8, read 3 4, read 0 4, read 1 4, ⟨.eq, [5, 6]⟩, ⟨.eq, [5, 7]⟩,
+    ⟨.not, [8]⟩, ⟨.not, [9]⟩]
+#guard isSat chosen [10]
+#guard isUnsat chosen [2, 10]
+#guard isUnsat chosen [10, 11]
+-- An array that is equal to a term about another one, or about itself.
+def updated : List Node :=
+  [a, b, x 8, y 8, write 1 2 3, ⟨.eq, [0, 4]⟩, read 0 2, ⟨.eq, [6, 3]⟩, ⟨.not, [7]⟩, write 0 2 3,
+    ⟨.eq, [0, 9]⟩]
+#guard isSat updated [5, 7]
+#guard isUnsat updated [5, 8]
+#guard isUnsat updated [10, 8]
+-- An index with two values: three elements that all differ need more of them.
+#guard isUnsat [⟨.const "a" (.array .bool (.word 2)), []⟩, p, q, read 0 1, read 0 2, ⟨.eq, [3, 4]⟩,
+  ⟨.not, [5]⟩, ⟨.eq, [1, 2]⟩] [6, 7]
+
+/-! ## Functions -/
+
+def f (args : List Nat) : Node := ⟨.apply "f" [.word 8, .word 8] (.word 8), args⟩
+def calls : List Node :=
+  [x 8, y 8, f [0, 1], f [1, 0], ⟨.eq, [2, 3]⟩, ⟨.not, [4]⟩, ⟨.eq, [0, 1]⟩, f [2, 0], f [3, 0],
+    ⟨.eq, [7, 8]⟩, ⟨.not, [9]⟩]
+#guard isSat calls [5]
+#guard isUnsat calls [5, 6]
+#guard isSat calls [10]
+#guard isUnsat calls [4, 10]
+-- A predicate, and a function whose values are arrays.
+def g (i : Nat) : Node := ⟨.apply "g" [.word 8] .bool, [i]⟩
+#guard isUnsat [x 8, y 8, g 0, g 1, ⟨.not, [3]⟩, ⟨.eq, [0, 1]⟩] [2, 4, 5]
+#guard isSat [x 8, y 8, g 0, g 1, ⟨.not, [3]⟩] [2, 4]
+def h (i : Nat) : Node := ⟨.apply "h" [.word 8] bytes, [i]⟩
+#guard isUnsat [x 8, y 8, h 0, h 1, read 2 0, read 3 0, ⟨.eq, [4, 5]⟩, ⟨.not, [6]⟩, ⟨.eq, [0, 1]⟩]
+  [7, 8]
+#guard isSat [x 8, y 8, h 0, h 1, read 2 0, read 3 0, ⟨.eq, [4, 5]⟩, ⟨.not, [6]⟩] [7]
+-- Arguments of a declared sort, which nothing compares.
+def u (name : String) : Node := ⟨.const name (.declared 0), []⟩
+def k (i : Nat) : Node := ⟨.apply "k" [.declared 0] (.word 8), [i]⟩
+#guard isSat [u "c", u "d", k 0, k 1, ⟨.eq, [2, 3]⟩, ⟨.not, [4]⟩] [5]
+
 /-! ## What the engine must not answer -/
 
 -- Integers are not about bits, and the engine says that it can do nothing for them.
@@ -95,28 +172,74 @@ def product (n : Nat) : List Node :=
 -- Nor does it start with a circuit that would not fit into memory.
 #guard answer [x 100000, y 100000, binary .mul 100000 0 1, ⟨.eq, [2, 0]⟩] [3] matches .unknown _
 
+/-! ## The search for clauses
+
+It goes on when clauses are added. -/
+
+/-- Whether a value satisfies the clauses. -/
+def satisfies (value : ByteArray) (clauses : Array Clause) : Bool :=
+  clauses.all fun c => c.any fun l => value.get! l == 1
+
+/-- Search with the first clauses, then with each of the others too. -/
+def answers (vars : Nat) (first : Array Clause) (others : List Clause) : List Bool :=
+  let start := Session.start vars first 1000 true
+  let next (s : Session) (all : Array Clause) : Session × Bool :=
+    let (s, outcome) := s.search 1000
+    (s, match outcome with | .model value => satisfies value all | _ => false)
+  let (s, here) := next start first
+  let (_, _, found) := others.foldl (init := (s, first, [here])) fun (s, all, found) c =>
+    let (s, here) := next (s.add #[c]) (all.push c)
+    (s, all.push c, here :: found)
+  found.reverse
+
+-- Also about variables that were eliminated, which clauses can mention later.
+#guard answers 2 #[#[0, 2], #[1, 3]] [] == [true]
+#guard answers 2 #[#[0, 2], #[1, 2]] [#[1], #[3]] == [true, true, false]
+#guard answers 3 #[#[0, 2], #[1, 4], #[3, 4]] [#[1], #[2], #[5]] == [true, true, true, false]
+
 /-! ## The checker
 
-It must reject steps that do not refute the clauses, whatever they claim. -/
+It must reject what does not follow, whatever a search claims. -/
 
-/-- `a ∨ b`, `¬a ∨ b` and `¬b`. -/
-def clauses : Array Clause := #[#[0, 2], #[1, 2], #[3]]
-def solved (clauses : Array Clause) : Outcome := solveClauses 2 clauses 1000
+/-- A problem of which nothing is known but its assertions. -/
+def problem (nodes : List Node) (asserts : List Nat) : Problem :=
+  { nodes := nodes.toArray, asserts := asserts.toArray }
 
-#guard match solved clauses with
-  | .refuted log => let (indices, steps) := log.refutation; refutes clauses indices steps
-  | _ => false
--- The same steps do not refute less.
-#guard match solved clauses with
-  | .refuted log => let (indices, steps) := log.refutation; !refutes (clauses.pop.push #[0]) indices steps
-  | _ => false
-#guard !refutes clauses #[0, 1, 2] #[]
-#guard !refutes clauses #[0, 1] #[.addEmpty 3 #[1, 2]]
-#guard refutes clauses #[0, 1, 2] #[.addEmpty 4 #[3, 1, 2]]
-#guard !refutes clauses #[0, 1, 2] #[.addEmpty 4 #[3, 1]]
--- A clause that is true in the model that was found, also about variables that were eliminated.
-#guard match solved #[#[0, 2], #[1, 3]] with
-  | .model value => #[#[0, 2], #[1, 3]].all fun c => c.any fun l => value.get! l == 1
-  | _ => false
+/-- `p ∧ q`, as gate 3, with the clauses that say so. -/
+def conjunction : Problem := problem [p, q, ⟨.and, [0, 1]⟩, ⟨.not, [2]⟩] [0, 1, 3]
+def built : Array Step := #[.node 0, .node 1, .node 2]
+def refutesIt (clauses : Array Clause) (proof : Array Std.Tactic.BVDecide.LRAT.IntAction) : Bool :=
+  let t := Context.of conjunction
+  refutes t (build t built) #[] clauses proof
+
+#guard refutesIt #[#[2], #[4], #[6, 3, 5], #[7]] #[.addEmpty 5 #[1, 2, 3, 4]]
+-- A step that is wrong, no steps, and a clause that does not hold.
+#guard !refutesIt #[#[2], #[4], #[6, 3, 5], #[7]] #[.addEmpty 5 #[1, 3, 4]]
+#guard !refutesIt #[#[2], #[4], #[6, 3, 5], #[7]] #[]
+#guard !refutesIt #[#[2], #[3]] #[.addEmpty 3 #[1, 2]]
+
+/-- The clauses of a fact about a problem, after some steps. -/
+def factClauses (p : Problem) (steps : List Step) (fact : Fact) : Nat :=
+  let t := Context.of p
+  (fact.clauses t (build t steps.toArray)).length
+
+def reads : Problem := problem twoReads.dropLast []
+def readSteps : List Step := [.node 1, .node 2, .node 3, .node 4, .node 5]
+-- Two clauses for each bit, but only if it is said when the indices are equal.
+#guard factClauses (problem (twoReads ++ [⟨.eq, [1, 2]⟩]) []) (readSteps ++ [.node 11])
+  (.congruence 3 4 [none, some 11] none) == 16
+#guard factClauses reads readSteps (.congruence 3 4 [none, none] none) == 0
+#guard factClauses reads readSteps (.congruence 3 4 [none, some 5] none) == 0
+#guard factClauses reads readSteps (.congruence 3 4 [none] none) == 0
+#guard factClauses reads readSteps (.congruence 1 2 [] none) == 0
+-- The step says why a read is another term, and is ignored if that is not so.
+def wires (p : Problem) (steps : List Step) (i : Nat) : Bool :=
+  let t := Context.of p
+  ((build t steps.toArray).wires i).isSome
+def written : Problem := problem [a, x 8, y 8, write 0 1 2, read 3 1, read 3 2, read 0 2] []
+#guard wires written [.node 2, .same 4 2 .written] 4
+#guard !wires written [.node 2, .same 5 2 .written] 5
+#guard !wires written [.node 2, .node 6, .same 5 6 .kept] 5
+#guard !wires written [.node 2, .same 4 2 (.equation 0)] 4
 
 end EremosTests.Circuit

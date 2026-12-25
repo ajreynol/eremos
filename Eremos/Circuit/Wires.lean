@@ -250,61 +250,15 @@ def extend {g : Gates} (done : Array (Option Bundle))
       · cases h
     · exact (fits j w h).mono e.extends_.size_le
 
+/-- Make room for more nodes. -/
+def extendNodes (more : Nat) : Build → Build
+  | ⟨g, done, fits⟩ => ⟨g, done ++ Array.replicate more none, by
+      intro i b h
+      rw [Array.getElem?_append] at h
+      split at h
+      · exact fits i b h
+      · simp [Array.getElem?_replicate] at h⟩
+
 end Build
-
-/-- What to do next for a circuit. The order is up to a search, which can also use an equation to
-replace a variable. -/
-inductive Step where
-  /-- Build the circuit for a node, if its arguments are done, and otherwise add inputs for it. -/
-  | node (i : Nat)
-  /-- Use the wires of `j` for `i`, because the node `because` says that they are equal. -/
-  | same (i j because : Nat)
-  /-- The value of a Boolean node is known. -/
-  | known (i : Nat)
-
-/-- What is known about the nodes, given that the assertions are true: their arguments are true if
-an `and` is true, and so on. -/
-def facts (p : Problem) : Array (Option Bool) :=
-  let start := p.asserts.foldl (init := Array.replicate p.nodes.size none) fun known a =>
-    known.set! a (some true)
-  go p.nodes.size start
-where
-  go : Nat → Array (Option Bool) → Array (Option Bool)
-    | 0, known => known
-    | i + 1, known => go i <| match p.nodes[i]?, known[i]? with
-      | some ⟨.not, [a]⟩, some (some b) => known.set! a (some !b)
-      | some ⟨.and, [a, b]⟩, some (some true) => (known.set! a (some true)).set! b (some true)
-      | some ⟨.or, [a, b]⟩, some (some false) => (known.set! a (some false)).set! b (some false)
-      | _, _ => known
-
-/-- The build after a step. -/
-def Build.step (p : Problem) (sorts : Array (Option Srt)) (known : Array (Option Bool)) :
-    Build → Step → Build
-  | ⟨g, done, fits⟩, .node i =>
-    match p.nodes[i]? with
-    | none => ⟨g, done, fits⟩
-    | some n =>
-      let sort := sorts[i]?.join
-      match n.args.mapM (wires ⟨g, done, fits⟩) with
-      | some args => extend done fits i (circuit g i sort n.op args)
-      | none => extend done fits i (inputs g i sort)
-  | ⟨g, done, fits⟩, .same i j a =>
-    if known[a]? == some (some true) &&
-        (p.nodes[a]? == some ⟨.eq, [i, j]⟩ || p.nodes[a]? == some ⟨.eq, [j, i]⟩) then
-      extend done fits i ⟨g, .rfl, wires ⟨g, done, fits⟩ j⟩
-    else ⟨g, done, fits⟩
-  | ⟨g, done, fits⟩, .known i =>
-    match known[i]? with
-    | some (some v) => extend done fits i (.here (.bool (g.mkConstCached v)))
-    | _ => ⟨g, done, fits⟩
-
-/-- Circuits with more gates than this take too much memory. -/
-def maxGates : Nat := 5000000
-
-/-- The build after all steps, or after some if it gets too large. -/
-def build (p : Problem) (sorts : Array (Option Srt)) (known : Array (Option Bool))
-    (steps : Array Step) : Build :=
-  steps.foldl (init := .empty p.nodes.size) fun b s =>
-    if b.gates.decls.size > maxGates then b else b.step p sorts known s
 
 end Eremos.Circuit

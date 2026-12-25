@@ -1,0 +1,183 @@
+import Eremos.Circuit.Wires
+import Eremos.Cover.Axioms
+
+/-!
+# From a problem to a circuit
+
+A circuit is built in steps, one for each term. The order is up to a search, and so is the choice
+between several ways to get the wires of a term. Each step is checked before it is done, so a wrong
+one does nothing.
+
+**Reading an array** is a choice: an element of `write a i e` is `e` at the index `i`, and otherwise
+that of `a`. So the steps for a term that reads an array go through what was written, down to arrays
+of which nothing is known. The elements of these are inputs. This needs terms that the problem does
+not have, so a search may add some (`Problem.extend`).
+
+`verification/EremosProofs/Circuit/Steps.lean` proves what the wires say after any steps.
+-/
+
+namespace Eremos.Circuit
+
+/-- What is known about the nodes, given that the assertions are true. -/
+structure Known where
+  values : Array (Option Bool)
+  /-- A node is both true and false, so the assertions cannot be true. -/
+  isRefuted : Bool := false
+deriving Inhabited
+
+/-- Say that a node has a value. -/
+def Known.set (k : Known) (i : Nat) (b : Bool) : Known :=
+  let { values, isRefuted } := k
+  match values[i]? with
+  | some (some c) => { values, isRefuted := isRefuted || b != c }
+  | _ => { values := values.set! i (some b), isRefuted }
+
+/-- The arguments of an `and` are true if it is, and so on. -/
+def facts (p : Problem) : Known :=
+  go p.nodes.size <| p.asserts.foldl (init := { values := Array.replicate p.nodes.size none })
+    fun known a => known.set a true
+where
+  go : Nat → Known → Known
+    | 0, known => known
+    | i + 1, known => go i <| match p.nodes[i]?, known.values[i]? with
+      | some ⟨.not, [a]⟩, some (some b) => known.set a !b
+      | some ⟨.and, [a, b]⟩, some (some true) => (known.set a true).set b true
+      | some ⟨.or, [a, b]⟩, some (some false) => (known.set a false).set b false
+      | _, _ => known
+
+/-- A problem and what the steps need to know about it. -/
+structure Context where
+  problem : Problem
+  sorts : Array (Option Srt)
+  known : Known
+  /-- Each bit-vector as a sum. -/
+  sums : Thunk (Array Linear)
+deriving Inhabited
+
+def Context.of (p : Problem) : Context where
+  problem := p
+  sorts := p.sorts
+  known := facts p
+  sums := .mk fun _ => p.sums p.linears
+
+namespace Context
+
+variable (t : Context)
+
+@[inline] def node (i : Nat) : Option Node := t.problem.nodes[i]?
+
+@[inline] def sort (i : Nat) : Option Srt := t.sorts.getD i none
+
+/-- What the first word is more than the second, if they have the width `w`. -/
+def difference (w x y : Nat) : Linear :=
+  ((t.sums.get.getD x (.term x)).sub (t.sums.get.getD y (.term y))).wrap w
+
+/-- Whether two terms are the same, or are words with the same sum. -/
+def areEqual (x y : Nat) : Bool :=
+  x == y || match t.sort x with
+    | some (.word w) => t.sort y == some (.word w) && decide (t.difference w x y = {})
+    | _ => false
+
+/-- Whether two terms are words whose sums differ by a number other than `0`. -/
+def areDifferent (x y : Nat) : Bool :=
+  match t.sort x with
+  | some (.word w) =>
+    let d := t.difference w x y
+    d.terms.isEmpty && d.const % (2 ^ w : Nat) != 0
+  | _ => false
+
+/-- Whether the node `e` says that `x` and `y` are equal. -/
+def isEquation (e x y : Nat) : Bool :=
+  t.node e == some ⟨.eq, [x, y]⟩ || t.node e == some ⟨.eq, [y, x]⟩
+
+def isTrue (i : Nat) : Bool := t.known.values[i]? == some (some true)
+
+end Context
+
+/-! ## Steps -/
+
+/-- Why two nodes have the same value. -/
+inductive Why where
+  /-- An equation that is known to be true. -/
+  | equation (e : Nat)
+  /-- The first one reads what was written, and the second one is that. -/
+  | written
+  /-- The first one reads an array where nothing was written, and the second one reads it before. -/
+  | kept
+  /-- Both read an array at the same index, and an equation that is known says that the arrays are
+  equal. -/
+  | through (e : Nat)
+deriving Repr, Inhabited
+
+def Why.holds (t : Context) (i j : Nat) : Why → Bool
+  | equation e => t.isTrue e && t.isEquation e i j
+  | written => match t.node i with
+    | some ⟨.read, [w, k]⟩ => match t.node w with
+      | some ⟨.write, [_, l, e]⟩ => e == j && t.areEqual k l
+      | _ => false
+    | _ => false
+  | kept => match t.node i, t.node j with
+    | some ⟨.read, [w, k]⟩, some ⟨.read, [a, m]⟩ => match t.node w with
+      | some ⟨.write, [b, l, _]⟩ => a == b && k == m && t.areDifferent k l
+      | _ => false
+    | _, _ => false
+  | through e => match t.node i, t.node j with
+    | some ⟨.read, [a, k]⟩, some ⟨.read, [b, l]⟩ => k == l && t.isTrue e && t.isEquation e a b
+    | _, _ => false
+
+/-- Whether the node `i` is `x` if `c` is true, and otherwise `y`, because it reads an array that is
+such a choice, or in which something was written. -/
+def isChoice (t : Context) (i c x y : Nat) : Bool :=
+  (t.sort x).isSome && t.sort x == t.sort y && match t.node i, t.node y with
+  | some ⟨.read, [w, k]⟩, some ⟨.read, [b, l]⟩ => k == l && match t.node w with
+    | some ⟨.write, [a, m, e]⟩ => a == b && x == e && t.isEquation c k m
+    | some ⟨.ite, [d, u, v]⟩ => c == d && v == b && t.node x == some ⟨.read, [u, k]⟩
+    | _ => false
+  | _, _ => false
+
+/-- What to do next for a circuit. -/
+inductive Step where
+  /-- Build the circuit for a node, if its arguments are done, and otherwise add inputs for it. -/
+  | node (i : Nat)
+  /-- Use the wires of `j` for `i`. -/
+  | same (i j : Nat) (why : Why)
+  /-- The node `i` is `x` if `c` is true, and otherwise `y`. -/
+  | choice (i c x y : Nat)
+  /-- The value of a Boolean node is known. -/
+  | known (i : Nat)
+deriving Inhabited
+
+/-- The build after a step. -/
+def Build.step (t : Context) : Build → Step → Build
+  | ⟨g, done, fits⟩, .node i =>
+    match t.node i with
+    | none => ⟨g, done, fits⟩
+    | some n =>
+      match n.args.mapM (wires ⟨g, done, fits⟩) with
+      | some args => extend done fits i (circuit g i (t.sort i) n.op args)
+      | none => extend done fits i (inputs g i (t.sort i))
+  | ⟨g, done, fits⟩, .same i j why =>
+    if why.holds t i j then extend done fits i ⟨g, .rfl, wires ⟨g, done, fits⟩ j⟩
+    else ⟨g, done, fits⟩
+  | ⟨g, done, fits⟩, .choice i c x y =>
+    if isChoice t i c x y then
+      match [c, x, y].mapM (wires ⟨g, done, fits⟩) with
+      | some args => extend done fits i (circuit g i none .ite args)
+      | none => ⟨g, done, fits⟩
+    else ⟨g, done, fits⟩
+  | ⟨g, done, fits⟩, .known i =>
+    match t.known.values[i]? with
+    | some (some v) => extend done fits i (.here (.bool (g.mkConstCached v)))
+    | _ => ⟨g, done, fits⟩
+
+/-- Circuits with more gates than this take too much memory. -/
+def maxGates : Nat := 3200000
+
+/-- The build after more steps, or after some of them if it gets too large. -/
+def Build.steps (t : Context) (b : Build) (steps : Array Step) : Build :=
+  steps.foldl (init := b) fun b s => if b.gates.decls.size > maxGates then b else b.step t s
+
+def build (t : Context) (steps : Array Step) : Build :=
+  (Build.empty t.problem.nodes.size).steps t steps
+
+end Eremos.Circuit

@@ -13,17 +13,19 @@ in the semantics of Logos.
 namespace Eremos
 
 /-- Run engines until one answers. A model that is only suggested counts if it satisfies
-the problem. -/
-def runEngines (p : Problem) (limits : Limits) : List Engine → (reasons : List String) → Result
-  | [], reasons => .unknown ("; ".intercalate reasons.reverse)
-  | e :: es, reasons =>
+the problem. `hopeless` has the names of those that more steps would not help. -/
+def runEngines (p : Problem) (limits : Limits) : List Engine → (reasons : List String) →
+    (hopeless : List String := []) → Result × List String
+  | [], reasons, hopeless => (.unknown ("; ".intercalate reasons.reverse), hopeless)
+  | e :: es, reasons, hopeless =>
     match e.run p limits with
-    | .unsat => .unsat
-    | .sat m => .sat m
+    | .unsat => (.unsat, hopeless)
+    | .sat m => (.sat m, hopeless)
     | .candidate m =>
-      if p.holds m then .sat m
-      else runEngines p limits es (s!"{e.name}: the model it found is wrong" :: reasons)
-    | .unknown r => runEngines p limits es (s!"{e.name}: {r}" :: reasons)
+      if p.holds m then (.sat m, hopeless)
+      else runEngines p limits es (s!"{e.name}: the model it found is wrong" :: reasons) hopeless
+    | .unknown r => runEngines p limits es (s!"{e.name}: {r}" :: reasons) hopeless
+    | .hopeless r => runEngines p limits es (s!"{e.name}: {r}" :: reasons) (e.name :: hopeless)
 
 /-- The engines, in the order they run. To add one, also prove it sound in
 `verification/EremosProofs/Correct.lean`. -/
@@ -39,15 +41,16 @@ def Engine.inRound (e : Engine) (round : Nat) : Engine :=
 that is left gets them at once. -/
 def runRounds (p : Problem) (limits : Limits) (es : List Engine) (round : Nat) :
     (more : Nat) → Result
-  | 0 => runEngines p limits es []
+  | 0 => (runEngines p limits es []).1
   | more + 1 =>
     match runEngines p limits (es.map (·.inRound round)) [] with
-    | .unknown reason =>
-      match es.filter fun e => e.first * 8 ^ round < min limits.steps e.most with
+    | (.unknown reason, hopeless) =>
+      match es.filter fun e => e.first * 8 ^ round < min limits.steps e.most &&
+          !hopeless.contains e.name with
       | [] => .unknown reason
-      | [e] => runEngines p limits [e] []
+      | [e] => (runEngines p limits [e] []).1
       | rest => runRounds p limits rest (round + 1) more
-    | result => result
+    | (result, _) => result
 
 /-- The rounds are there for the engines to take turns. One alone gets all the steps at once. -/
 def solve (p : Problem) (limits : Limits := {}) : Result :=

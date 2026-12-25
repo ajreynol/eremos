@@ -29,6 +29,8 @@ inductive Claim where
   /-- They may be, so the solver has to evaluate them. -/
   | candidate (model : Model)
   | unknown (reason : String)
+  /-- More steps would not help. -/
+  | hopeless (reason : String)
 deriving Inhabited
 
 /-- How much work an engine may do. The unit is the engine's own, but the answer

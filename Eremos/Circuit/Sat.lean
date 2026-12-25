@@ -464,7 +464,7 @@ partial def reduce (s : Solver) : Solver := Id.run do
   -- A clause that made something true is kept. The lowest bit of its score says so for now.
   for l in s.trail do
     let used := Cause.clause s.cause[l / 2]!
-    if used ≥ s.learned then arena := arena.modify (used - 2) (· ||| 1)
+    if used > s.learned then arena := arena.modify (used - 2) (· ||| 1)
   let mut scores := #[]
   let mut c := s.learned + 3
   while c < arena.size do
@@ -498,7 +498,7 @@ partial def reduce (s : Solver) : Solver := Id.run do
   for l in s.trail do
     let old := cause[l / 2]!
     let used := Cause.clause old
-    if used ≥ s.learned then
+    if used > s.learned then
       cause := cause.set! (l / 2) (Cause.make arena[used - 3]! (Cause.level old))
   let mut watches := s.watches
   for l in [0:watches.size] do
@@ -632,41 +632,152 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
 
 end Solver
 
-/-- Search for a model of clauses about `vars` variables. Each has a number in the log, and at least
-two literals. -/
-def Solver.start (vars : Nat) (clauses : Array (Array Nat)) (ids : Array Nat) (log : Log) :
-    Solver := Id.run do
+/-- Search for a model of the clauses that are left after they were simplified. -/
+def Solver.start (vars : Nat) (simplifier : Simplifier) : Solver := Id.run do
   let zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
   let ones (n : Nat) : ByteArray := ⟨Array.replicate n 1⟩
+  let (clauses, ids) := simplifier.rest
   let mut occurs := zeros vars
   for c in clauses do for l in c do occurs := occurs.set! (l / 2) 1
   let mut order := Heap.ofSize vars
   for v in [0:vars] do if occurs.get! v == 1 then order := order.insert v
   let mut s : Solver := {
     value := zeros (2 * vars), watches := Array.replicate (2 * vars) #[], arena := #[]
-    cause := Array.replicate vars 0, place := Array.replicate vars 0, log, order
+    cause := Array.replicate vars 0, place := Array.replicate vars 0, log := simplifier.log, order
     queue := .ofOccurring occurs
     phase := ones vars, target := ones vars, marks := zeros vars
-    stamps := Array.replicate (vars + 2) 0, units := Array.replicate vars 0 }
+    stamps := Array.replicate (vars + 2) 0, units := simplifier.units }
   for i in [0:clauses.size] do s := s.attach clauses[i]! ids[i]! 0
-  return { s with learned := s.arena.size }
+  -- No clause has a variable whose value is known.
+  for l in simplifier.trail do s := { s with toValues := s.toValues.assign l 0 0 }
+  return { s with learned := s.arena.size, explained := s.trail.size, next := s.trail.size }
+
+/-! ## More clauses after a model -/
 
 /-- What a search has found out. -/
 inductive Outcome where
   | unknown
-  /-- For each literal, whether it is true. -/
+  /-- For each literal, `yes` if it is true. -/
   | model (value : ByteArray)
-  | refuted (log : Log)
+  | refuted
+deriving Inhabited
 
-/-- Search for a model of the clauses about `vars` variables, or refute them. -/
-def solveClauses (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) : Outcome :=
-  let simplifier := Simplifier.run vars clauses (limit / 4)
-  if simplifier.refuted then .refuted simplifier.log
+/-- A search that can go on with more clauses. -/
+structure Session where
+  solver : Solver
+  /-- What the simplifier has kept about variables that are gone. -/
+  removed : Array (Option (Nat × Array (Array Nat)))
+  kept : Array (Array (Array Nat × Nat))
+  /-- For each variable that is gone, its position in `removed` plus one, or `0`. -/
+  goneAt : Array Nat
+  isRefuted : Bool
+deriving Inhabited
+
+namespace Session
+
+/-- `isOpen` says that there can be more clauses later. -/
+def start (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Bool) : Session :=
+  let simplifier := Simplifier.run vars clauses (limit / 4) isOpen
+  let { removed, kept, refuted, log, .. } := simplifier
+  if refuted then
+    { solver := { (default : Solver) with log }, removed := #[], kept := #[], goneAt := #[]
+      isRefuted := true }
   else
-    let (rest, ids) := simplifier.rest
-    match (Solver.start vars rest ids simplifier.log).search limit with
-    | (s, some true) => .model (simplifier.complete s.value)
-    | (s, some false) => .refuted s.log
-    | (_, none) => .unknown
+    let goneAt := if isOpen then
+        removed.size.fold (init := Array.replicate vars 0) fun k _ goneAt =>
+          match removed[k]! with
+          | some (l, _) => goneAt.set! (l / 2) (k + 1)
+          | none => goneAt
+      else #[]
+    { solver := .start vars simplifier, removed, kept, goneAt, isRefuted := false }
+
+def search (s : Session) (limit : Nat) : Session × Outcome :=
+  if s.isRefuted then (s, .refuted)
+  else
+    let { solver, removed, kept, goneAt, isRefuted } := s
+    match solver.search limit with
+    | (solver, some true) =>
+      let value := complete removed solver.value
+      ({ solver, removed, kept, goneAt, isRefuted }, .model value)
+    | (solver, some false) => ({ solver, removed, kept, goneAt, isRefuted := true }, .refuted)
+    | (solver, none) => ({ solver, removed, kept, goneAt, isRefuted }, .unknown)
+
+/-- Make room for more variables. -/
+def extend (s : Session) (more : Nat) : Session :=
+  if s.isRefuted || more == 0 then s
+  else
+    let { solver, removed, kept, goneAt, isRefuted } := s
+    let zeros := ByteArray.mk (Array.replicate more 0)
+    let ones := ByteArray.mk (Array.replicate more 1)
+    { removed, kept, isRefuted, goneAt := goneAt ++ Array.replicate more 0
+      solver := { solver with
+        value := solver.value ++ zeros ++ zeros
+        watches := solver.watches ++ Array.replicate (2 * more) #[]
+        cause := solver.cause ++ Array.replicate more 0
+        place := solver.place ++ Array.replicate more 0
+        order := solver.order.extend more, queue := solver.queue.extend more
+        phase := solver.phase ++ ones, target := solver.target ++ ones
+        marks := solver.marks ++ zeros, stamps := solver.stamps ++ Array.replicate more 0
+        units := solver.units ++ Array.replicate more 0 } }
+
+/-- Add clauses that have a number in the log, at level `0`. A variable that is gone comes back with
+all clauses that it had. -/
+private partial def addAll (s : Session) (waiting : Array (Array Nat × Nat)) : Session :=
+  if s.isRefuted || waiting.isEmpty then s
+  else Id.run do
+    let (c, id) := waiting.back!
+    let mut waiting := waiting.pop
+    let { solver, removed, kept, goneAt, isRefuted } := s
+    let mut (solver, removed, kept, goneAt) := (solver, removed, kept, goneAt)
+    if c.any fun l => solver.value.get! l == yes then
+      return addAll { solver, removed, kept, goneAt, isRefuted } waiting
+    let mut left := #[]
+    let mut hints := #[]
+    for l in c do
+      let v := l / 2
+      if solver.value.get! l == no then hints := hints.push solver.units[v]!
+      else
+        left := left.push l
+        let k := goneAt[v]!
+        if k != 0 then
+          waiting := waiting ++ kept[k - 1]!
+          kept := kept.set! (k - 1) #[]
+          removed := removed.set! (k - 1) none
+          goneAt := goneAt.set! v 0
+        let { order, queue, .. } := solver
+        solver := { solver with order := .ofSize 0, queue := default }
+        let queue := if queue.contains v then queue else queue.insert v
+        solver := { solver with order := order.insert v, queue }
+    let mut id := id
+    if !hints.isEmpty then
+      let (log, shorter) := solver.log.add left (hints.push id)
+      solver := { solver with log }
+      id := shorter
+    if left.isEmpty then
+      -- The clause itself may have been empty.
+      if hints.isEmpty then solver := { solver with log := (solver.log.add #[] #[id]).1 }
+      return { solver, removed, kept, goneAt, isRefuted := true }
+    if left.size == 1 then
+      let l := left[0]!
+      solver := { solver with
+        toValues := solver.toValues.assign l 0 0, units := solver.units.set! (l / 2) id }
+    -- With this score, it is never forgotten.
+    else solver := solver.attach left id 4
+    return addAll { solver, removed, kept, goneAt, isRefuted } waiting
+
+/-- Go on with more clauses. -/
+def add (s : Session) (clauses : Array (Array Nat)) : Session := Id.run do
+  if s.isRefuted then return s
+  let mut s := { s with solver := s.solver.backTo 0 }
+  for c in clauses do
+    if s.isRefuted then return s
+    if let some d := Simplifier.normalize c then
+      let { solver, removed, kept, goneAt, isRefuted } := s
+      let (log, id) := solver.log.add c #[]
+      let (log, id) := if d.size == c.size then (log, id) else log.add d #[id]
+      s := addAll { solver := { solver with log }, removed, kept, goneAt, isRefuted } #[(d, id)]
+  return s
+
+end Session
 
 end Eremos.Circuit

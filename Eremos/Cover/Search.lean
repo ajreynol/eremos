@@ -2885,7 +2885,7 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
   match (run.run ctx).run s with
   | (.done .unsat, s) => (.refuted, g, s)
   | (.done (.sat m), s) | (.done (.candidate m), s) => (.model m none, g, s)
-  | (.done (.unknown r), s) => (.unknown r, g, s)
+  | (.done (.unknown r), s) | (.done (.hopeless r), s) => (.unknown r, g, s)
   | (.grow requests, s) => next requests g ctx s
   | (.examine b, s) =>
     let m := g.model.getD (b.model g true)

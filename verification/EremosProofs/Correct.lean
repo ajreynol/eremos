@@ -103,9 +103,9 @@ theorem engines_sound : ∀ e ∈ engines, e.Sound := by
   exact ⟨Repair.engine_sound, Cover.engine_sound, Circuit.engine_sound⟩
 
 theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
-    {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons : List String}
-    (h : runEngines p limits es reasons = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
-  induction es generalizing reasons with
+    {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons hopeless : List String}
+    (h : (runEngines p limits es reasons hopeless).1 = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+  induction es generalizing reasons hopeless with
   | nil => simp [runEngines] at h
   | cons e es ih =>
     simp only [List.mem_cons, forall_eq_or_imp] at hes
@@ -117,11 +117,12 @@ theorem runEngines_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limi
       · simp at h
       · exact ih hes.2 h
     · exact ih hes.2 h
+    · exact ih hes.2 h
 
 theorem runEngines_sat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
-    {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons : List String} {m : Model}
-    (h : runEngines p limits es reasons = .sat m) : ∃ M, model_wf M ∧ p.True M := by
-  induction es generalizing reasons with
+    {es : List Engine} (hes : ∀ e ∈ es, e.Sound) {reasons hopeless : List String}
+    {m : Model} (h : (runEngines p limits es reasons hopeless).1 = .sat m) : ∃ M, model_wf M ∧ p.True M := by
+  induction es generalizing reasons hopeless with
   | nil => simp [runEngines] at h
   | cons e es ih =>
     simp only [List.mem_cons, forall_eq_or_imp] at hes
@@ -132,6 +133,7 @@ theorem runEngines_sat {p : Problem} (hp : p.wellFormed = true) {limits : Limits
     · split at h
       · next hm => exact exists_true_of_holds hm
       · exact ih hes.2 h
+    · exact ih hes.2 h
     · exact ih hes.2 h
 
 theorem runRounds_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
@@ -148,7 +150,9 @@ theorem runRounds_unsat {p : Problem} (hp : p.wellFormed = true) {limits : Limit
         refine runEngines_unsat hp (fun e' he' => hes e' ?_) h
         exact (List.mem_filter.1 (he ▸ he')).1
       · exact ih (fun e he => hes e (List.mem_filter.1 he).1) h
-    · refine runEngines_unsat hp (fun e he => ?_) h
+    · next heq =>
+      subst h
+      refine runEngines_unsat hp (fun e he => ?_) (congrArg Prod.fst heq)
       obtain ⟨e, hmem, rfl⟩ := List.mem_map.1 he
       exact ⟨fun p limits hp h => (hes e hmem).unsat p _ hp h,
         fun p limits m hp h => (hes e hmem).sat p _ m hp h⟩
@@ -167,7 +171,9 @@ theorem runRounds_sat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
         refine runEngines_sat hp (fun e' he' => hes e' ?_) h
         exact (List.mem_filter.1 (he ▸ he')).1
       · exact ih (fun e he => hes e (List.mem_filter.1 he).1) h
-    · refine runEngines_sat hp (fun e he => ?_) h
+    · next heq =>
+      subst h
+      refine runEngines_sat hp (fun e he => ?_) (congrArg Prod.fst heq)
       obtain ⟨e, hmem, rfl⟩ := List.mem_map.1 he
       exact ⟨fun p limits hp h => (hes e hmem).unsat p _ hp h,
         fun p limits m hp h => (hes e hmem).sat p _ m hp h⟩

@@ -8,7 +8,7 @@ A gate has a variable, but the search rarely needs all of them. This replaces th
 variable by the resolvents on it, if there are not more of them, and drops clauses that others imply.
 Like the search, it writes down why each new clause holds, and nothing here is proven.
 
-A model of the remaining clauses says nothing about a variable that is gone. `Simplifier.complete`
+A model of the remaining clauses says nothing about a variable that is gone. `complete`
 gives it a value.
 -/
 
@@ -35,8 +35,13 @@ structure Simplifier where
   trail : Array Nat := #[]
   next : Nat := 0
   log : Log
-  /-- For each variable that is gone, the clauses that had it or its negation. -/
-  removed : Array (Nat × Array (Array Nat)) := #[]
+  /-- For each variable that is gone, one of its literals, and the clauses that had it. `none` for a
+  variable that came back. -/
+  removed : Array (Option (Nat × Array (Array Nat))) := #[]
+  /-- Whether there can be more clauses later. Then those of the variables that are gone are kept. -/
+  isOpen : Bool := false
+  /-- For the entries of `removed`, all clauses that had the variable, with their numbers. -/
+  kept : Array (Array (Array Nat × Nat)) := #[]
   /-- Clauses that may imply others. -/
   agenda : Array Nat := #[]
   isWaiting : ByteArray := .empty
@@ -337,7 +342,10 @@ def eliminate (s : Simplifier) (v : Nat) : Simplifier := Id.run do
   let some all := all | return s
   -- The clauses with one of the literals are enough to find a value again.
   let (kept, side) := if positive.size ≤ negative.size then (l, positive) else (l + 1, negative)
-  s := { s with removed := s.removed.push (kept, side.map (s.clauses[·]!)) }
+  s := { s with removed := s.removed.push (some (kept, side.map (s.clauses[·]!))) }
+  if s.isOpen then
+    let both := (positive ++ negative).map fun i => (s.clauses[i]!, s.ids[i]!)
+    s := { s with kept := s.kept.push both }
   let mut touched := #[]
   for i in positive ++ negative do
     for m in s.clauses[i]! do if m / 2 != v then touched := touched.push (m / 2)
@@ -367,11 +375,12 @@ def normalize (c : Array Nat) : Option (Array Nat) :=
 
 /-- Clauses to simplify. The first of them has the number `1` in the log. Everything after this can
 rely on it that no clause has a variable twice. -/
-def start (vars : Nat) (clauses : Array (Array Nat)) : Simplifier := Id.run do
+def start (vars : Nat) (clauses : Array (Array Nat)) (isOpen : Bool) : Simplifier := Id.run do
   let mut s : Simplifier := {
     occurs := Array.replicate (2 * vars) #[], counts := Array.replicate (2 * vars) 0
     value := ⟨Array.replicate (2 * vars) 0⟩, marks := ⟨Array.replicate (2 * vars) 0⟩
-    units := Array.replicate vars 0, log := { given := clauses.size }, order := .ofSize vars }
+    units := Array.replicate vars 0, log := { given := clauses.size }, order := .ofSize vars
+    isOpen }
   let mut id := 0
   for c in clauses do
     id := id + 1
@@ -383,8 +392,9 @@ def start (vars : Nat) (clauses : Array (Array Nat)) : Simplifier := Id.run do
           s := { s with log }.add d shorter
   return s
 
-def run (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) : Simplifier := Id.run do
-  let mut s := (start vars clauses).subsumeAll limit
+def run (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Bool := false) :
+    Simplifier := Id.run do
+  let mut s := (start vars clauses isOpen).subsumeAll limit
   for v in [0:vars] do s := s.enqueue v
   s := (s.eliminateAll limit).subsumeAll limit
   -- What is true must have been used, even if the time is over.
@@ -401,21 +411,21 @@ def rest (s : Simplifier) : Array (Array Nat) × Array Nat := Id.run do
       ids := ids.push s.ids[i]!
   return (clauses, ids)
 
+end Simplifier
+
 /-- The value of each literal, given those in a model of the clauses that are left. -/
-def complete (s : Simplifier) (model : ByteArray) : ByteArray := Id.run do
+def complete (removed : Array (Option (Nat × Array (Array Nat)))) (model : ByteArray) :
+    ByteArray := Id.run do
   let mut value := model
   -- A variable can also vanish with its last clause. Then any value will do, but it needs one.
   for v in [0:model.size / 2] do
     if value.get! (2 * v) == 0 then value := (value.set! (2 * v) 2).set! (2 * v + 1) 1
-  for l in s.trail do value := (value.set! l 1).set! (l ^^^ 1) 2
-  for back in [0:s.removed.size] do
+  for back in [0:removed.size] do
     -- The literal is false, unless one of its clauses needs it.
-    let (l, clauses) := s.removed[s.removed.size - 1 - back]!
+    let some (l, clauses) := removed[removed.size - 1 - back]! | continue
     let isNeeded := clauses.any fun c => c.all fun m => m == l || value.get! m != 1
     let (l, m) := if isNeeded then (l, l ^^^ 1) else (l ^^^ 1, l)
     value := (value.set! l 1).set! m 2
   return value
-
-end Simplifier
 
 end Eremos.Circuit

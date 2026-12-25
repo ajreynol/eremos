@@ -2,9 +2,12 @@ import Eremos.Bits
 import Eremos.Circuit.Clauses
 import Eremos.Circuit.Engine
 import Eremos.Circuit.Log
+import Eremos.Circuit.Plan
 import Eremos.Circuit.Queue
+import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
 import Eremos.Circuit.Simplify
+import Eremos.Circuit.Steps
 import Eremos.Circuit.Wires
 import Eremos.Cover.Arithmetic
 import Eremos.Cover.Axioms

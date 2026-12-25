@@ -1,4 +1,4 @@
-import Eremos.Circuit.Clauses
+import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
 import Eremos.Engine
 
@@ -9,108 +9,15 @@ It turns a problem about Booleans and bit-vectors into a circuit, that into clau
 a model of these. Such a model only suggests one for the problem, which the solver evaluates. A
 refutation counts if the checker accepts it.
 
+**Arrays and functions** are inputs at first, so a model of the clauses can give a function two values
+for equal arguments. The search goes on with facts that such a model violates, until there is none, or
+a refutation. That needs few of the facts, which would be too many to add all.
+
 It has nothing to do with covers, which reason about numbers and not about bits.
 `verification/EremosProofs/Circuit/Engine.lean` proves that it is sound.
 -/
 
 namespace Eremos.Circuit
-
-open Std.Sat Std.Tactic.BVDecide
-
-/-! ## In which order to build -/
-
-/-- The nodes whose value is known and that no other known value implies. -/
-private def roots (p : Problem) (known : Array (Option Bool)) : Array Nat :=
-  (Array.range p.nodes.size).filter fun i =>
-    match known[i]!, p.nodes[i]!.op with
-    | some true, .and | some false, .or | some _, .not | none, _ => false
-    | _, _ => true
-
-/-- For each constant, a node with the same value, and the equation that says so. -/
-private def replacements (p : Problem) (known : Array (Option Bool)) (roots : Array Nat) :
-    Array (Option (Nat × Nat)) := Id.run do
-  let isConstant (i : Nat) : Bool := p.nodes[i]!.op matches .const ..
-  let mut replaced := Array.replicate p.nodes.size none
-  for a in roots do
-    if known[a]! == some true then
-      if let ⟨.eq, [i, j]⟩ := p.nodes[a]! then
-        if isConstant i && replaced[i]!.isNone then replaced := replaced.set! i (some (j, a))
-        else if isConstant j && replaced[j]!.isNone then replaced := replaced.set! j (some (i, a))
-  return replaced
-
-/-- Steps that build the circuit for the known nodes, each after those it needs. -/
-partial def plan (p : Problem) (known : Array (Option Bool)) : Array Step := Id.run do
-  let roots := roots p known
-  let mut replaced := replacements p known roots
-  let mut steps := #[]
-  -- `0` for new nodes, `1` for those that wait for others, `2` for those that are done, and `3` for
-  -- those that only have a value. If one of these is a root, what it says is still to be built.
-  let mut state : ByteArray := ⟨Array.replicate p.nodes.size 0⟩
-  let mut stack : Array Nat := #[]
-  for root in roots do
-    stack := stack.push root
-    while !stack.isEmpty do
-      let i := stack.back!
-      let isRoot := i == root && stack.size == 1
-      match state.get! i, isRoot with
-      | 0, _ | 3, true =>
-        if known[i]!.isSome && !isRoot then
-          steps := steps.push (.known i)
-          state := state.set! i 3
-          stack := stack.pop
-        else
-          state := state.set! i 1
-          let needed := match replaced[i]! with
-            | some (j, _) => [j]
-            | none => p.nodes[i]!.args
-          if needed.any fun a => state.get! a == 1 then
-            -- A cycle goes through a constant that was to be replaced. The last one stays a variable,
-            -- and what waits for others above it on the stack starts again.
-            while (state.get! stack.back! != 1 || replaced[stack.back!]!.isNone) && stack.size > 1 do
-              if state.get! stack.back! == 1 then state := state.set! stack.back! 0
-              stack := stack.pop
-            let c := stack.back!
-            replaced := replaced.set! c none
-            steps := steps.push (.node c)
-            state := state.set! c 2
-            stack := stack.pop
-          else for a in needed do if state.get! a == 0 then stack := stack.push a
-      | 1, _ =>
-        steps := steps.push <| match replaced[i]! with
-          | some (j, a) => .same i j a
-          | none => .node i
-        state := state.set! i 2
-        stack := stack.pop
-      | _, _ => stack := stack.pop
-  return steps
-
-/-! ## Reading a model -/
-
-/-- The value of each gate, given those of the inputs. -/
-private def evaluate (g : Gates) (input : Nat → Bool) : ByteArray := Id.run do
-  let mut values := ByteArray.emptyWithCapacity g.decls.size
-  for k in [0:g.decls.size] do
-    let get (r : AIG.Fanin) : Bool := (values.get! r.gate == 1) != r.invert
-    let value := match g.decls[k]? with
-      | some (.atom _) => input k
-      | some (.gate l r) => get l && get r
-      | _ => false
-    values := values.push (if value then 1 else 0)
-  return values
-
-private def model (p : Problem) (b : Build) (input : Nat → Bool) : Model := Id.run do
-  let values := evaluate b.gates input
-  let get (r : AIG.Fanin) : Bool := (values.get! r.gate == 1) != r.invert
-  let mut m : Model := {}
-  for i in [0:p.nodes.size] do
-    if let ⟨.const name _, _⟩ := p.nodes[i]! then
-      match b.done[i]? with
-      | some (some (.bool r)) => m := m.set name (.bool (get r))
-      | some (some (.word w bits)) =>
-        let n := bits.toArray.foldr (init := 0) fun r n => 2 * n + (if get r then 1 else 0)
-        m := m.set name (.word w (.ofNat w n))
-      | _ => pure ()
-  return m
 
 /-! ## The engine -/
 
@@ -129,33 +36,144 @@ private def largest (p : Problem) (sorts : Array (Option Srt)) : Nat :=
       | _, a :: _ => 3 * width a
       | _, _ => 1
 
-/-- The sorts and operators that a circuit is about. -/
+/-- A sort whose values have wires. -/
+private def isWired : Srt → Bool
+  | .bool | .word _ => true
+  | _ => false
+
+private def isDeclared : Srt → Bool
+  | .declared _ => true
+  | _ => false
+
+/-- Sorts that the engine knows. An array has elements with wires. -/
+private def isKnown : Srt → Bool
+  | .array s t => isWired s && isWired t
+  | s => isWired s
+
+/-- The sorts and operators that a circuit is about. Terms of a declared sort can only be arguments
+of functions, and not compared or chosen. -/
 private def handles (p : Problem) : Bool :=
+  let isOther (a : Nat) : Bool := p.nodes[a]!.op matches .const _ (.declared _)
   p.nodes.all fun n => match n.op with
-    | .const _ .bool | .const _ (.word _) | .bool _ | .not | .and | .or | .eq | .ite | .word ..
-    | .wordUnary .not _ | .wordUnary .neg _ | .wordBinary .. | .wordLt | .concat _ | .extract ..
-    | .zeroExtend _ | .signExtend .. => true
+    | .const _ s => isKnown s || isDeclared s
+    | .eq | .ite => !n.args.any isOther
+    | .apply _ params s => isKnown s && params.all fun s => isWired s || isDeclared s
+    | .bool _ | .not | .and | .or | .word .. | .wordUnary .not _ | .wordUnary .neg _
+    | .wordBinary .. | .wordLt | .concat _ | .extract .. | .zeroExtend _ | .signExtend .. | .read
+    | .write => true
     | _ => false
 
-def run (p : Problem) (limit : Nat) : Claim :=
-  let known := facts p
-  let b := build p p.sorts known (plan p known)
-  if b.gates.decls.size > maxGates then .unknown "the circuit is too large" else
-  let clauses := clauses b known
-  match solveClauses b.gates.decls.size clauses limit with
-  | .unknown => .unknown "step limit reached"
-  | .model value => .candidate (model p b fun v => value.get! (2 * v) == 1)
-  | .refuted log =>
-    let (indices, steps) := log.refutation
-    if refutes clauses indices steps then .unsat else .unknown "a refutation was rejected"
+/-- Whether there is more than a circuit. -/
+private def isOpen (p : Problem) : Bool :=
+  p.nodes.any fun n => n.op matches .apply .. | .read | .write | .const _ (.array ..)
+
+/-- A refutation, and the circuit and the facts that it is about. -/
+structure Refutation where
+  /-- Terms that the problem does not have. -/
+  nodes : Array Node
+  steps : Array Step
+  facts : Array Fact
+  clauses : Array Clause
+  proof : Array Std.Tactic.BVDecide.LRAT.IntAction
+
+/-- Check a refutation. This builds the circuit again. -/
+def Refutation.check (r : Refutation) (p : Problem) : Bool :=
+  let q := p.extend r.nodes
+  let t := Context.of q
+  q.wellFormed && refutes t (build t r.steps) r.facts r.clauses r.proof
+
+inductive Answer where
+  | unknown (reason : String)
+  | tooLarge
+  | candidate (m : Model)
+  | refuted (r : Refutation)
+deriving Inhabited
+
+/-- What the search works with. -/
+structure Work where
+  planner : Planner
+  build : Build
+  session : Session
+  /-- The clauses at the start. -/
+  first : Array Clause
+  /-- For each gate, `2` if its clauses have been added. -/
+  used : ByteArray
+  facts : Array Fact := #[]
+  known : Std.HashSet Fact := {}
+
+/-- Search, and add facts until a model satisfies all or there is none. `size` is how many nodes the
+problem has. -/
+partial def Work.run (w : Work) (size limit : Nat) : Answer :=
+  let { planner, build, session, first, used, facts, known } := w
+  match session.search limit with
+  | (_, .unknown) => .unknown "step limit reached"
+  | (session, .refuted) =>
+    let (clauses, proof) := session.solver.log.refutation first
+    let nodes := planner.context.problem.nodes.extract size
+    .refuted { nodes, steps := planner.steps, facts, clauses, proof }
+  | (session, .model value) =>
+    let gates := evaluate build.gates fun v => value.get! (2 * v) == 1
+    match judge planner build.done gates known with
+    | .model m => .candidate m
+    | .facts new planner =>
+      let (oldSteps, oldGates) := (planner.steps.size, build.gates.decls.size)
+      let planner := planner.visitAll
+      let t := planner.context
+      let build := build.extendNodes (t.problem.nodes.size - build.done.size)
+      let build := build.steps t (planner.steps.extract oldSteps)
+      if build.gates.decls.size > maxGates then .tooLarge
+      else
+        let more := build.gates.decls.size - oldGates
+        let clauses := new.flatMap fun f => (f.clauses t build).toArray
+        let used := used ++ ByteArray.mk (Array.replicate more 0)
+        let used := clauses.foldl (init := used) fun used c => c.foldl (init := used) fun used l =>
+          if used.get! (l / 2) == 0 then used.set! (l / 2) 1 else used
+        let (used, clauses) := clausesBelow build.gates build.gates.decls.size used clauses
+        let session := (session.extend more).add clauses
+        -- A round takes time, even if the search finds a model at once.
+        let session := { session with
+          solver := { session.solver with visits := session.solver.visits + oldGates / 4 + 1000 } }
+        let known := new.foldl (init := known) (·.insert ·)
+        let facts := facts ++ new
+        Work.run { planner, build, session, first, used, facts, known } size limit
+
+/-- Start a search with the circuit of a plan. -/
+def search (planner : Planner) (build : Build) (isOpen : Bool) (size limit : Nat) : Answer :=
+  if build.gates.decls.size > maxGates then .tooLarge else
+  let outputs := outputs build planner.context.known.values
+  let used := outputs.foldl (init := ⟨Array.replicate build.gates.decls.size 0⟩) fun used c =>
+    c.foldl (init := used) fun used l => used.set! (l / 2) 1
+  let (used, first) := clausesBelow build.gates build.gates.decls.size used outputs
+  let session := .start build.gates.decls.size first limit isOpen
+  Work.run { planner, build, session, first, used } size limit
+
+def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
+  if t.known.isRefuted then .unsat else
+  let isOpen := isOpen p
+  let planner := plan t isOpen
+  let steps := planner.steps
+  let hasNew := planner.context.problem.nodes.size != p.nodes.size
+  let build := build (if hasNew then planner.context else t) steps
+  match search planner build isOpen p.nodes.size limit with
+  | .unknown reason => .unknown reason
+  | .tooLarge => .hopeless "the circuit is too large"
+  | .candidate m => .candidate m
+  | .refuted r =>
+    -- Without new terms and facts, the circuit is right as it is.
+    if hasNew || !r.facts.isEmpty then
+      if r.check p then .unsat else .unknown "a refutation was rejected"
+    else if refutes t build #[] r.clauses r.proof then .unsat
+    else .unknown "a refutation was rejected"
 
 def engine : Engine where
   name := "circuit"
   first := 100000000
   handles := handles
   run p limits :=
-    if !handles p then .unknown "there are sorts or operators other than those of circuits"
-    else if largest p p.sorts > maxGates then .unknown "the circuit is too large"
-    else run p limits.steps
+    if !handles p then .hopeless "there are sorts or operators other than those of circuits"
+    else
+      let t := Context.of p
+      if largest p t.sorts > maxGates then .hopeless "the circuit is too large"
+      else run p t limits.steps
 
 end Eremos.Circuit

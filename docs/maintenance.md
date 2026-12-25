@@ -48,8 +48,10 @@ is not proven, so it can change freely. Only the checker has a proof.
 operator that it does not know still works there, but gets no useful moves until
 `Graph.moves` has a case for it.
 [`Eremos/Circuit`](../Eremos/Circuit) builds something from the problem and refutes that. What
-[`Wires.lean`](../Eremos/Circuit/Wires.lean) and [`Clauses.lean`](../Eremos/Circuit/Clauses.lean) say
-is proven, and the rest of it is search.
+[`Wires.lean`](../Eremos/Circuit/Wires.lean), [`Steps.lean`](../Eremos/Circuit/Steps.lean) and
+[`Clauses.lean`](../Eremos/Circuit/Clauses.lean) say is proven, and the rest of it is search.
+
+An engine that cannot do a problem with any number of steps claims `hopeless`, and gets no more turns.
 
 ## Adding an operator or a sort
 
@@ -111,6 +113,8 @@ The engine for circuits needs a case of `circuit` in [`Wires.lean`](../Eremos/Ci
 an operator on words, its proof in `circuit_reads` in
 [its counterpart](../verification/EremosProofs/Circuit/Wires.lean), and the operator in `handles` in
 [`Engine.lean`](../Eremos/Circuit/Engine.lean). Without them it leaves these problems to the others.
+What holds for equal arguments, or needs a reason, is not a circuit. It is a `Step` or a `Fact`, which
+says why it holds, so that the checker can see it.
 
 If an operator does something simple to each bit, also say what its bit at a position is, for
 positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)

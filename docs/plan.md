@@ -234,20 +234,27 @@ integers, because covers find all models of bit-vectors that it finds.
 ### Third engine: circuits and clauses
 
 The [circuit engine](../Eremos/Circuit/Engine.lean) handles problems with only Booleans and
-bit-vectors. It turns them into a circuit of `and` gates, that into clauses, and searches for a model of
+bit-vectors, and arrays and functions of these. It turns them into a circuit of `and` gates, that into clauses, and searches for a model of
 these by clause learning. This is what most solvers for bit-vectors do, and here it is the exception to
 the preference for new ideas: covers reason about words as numbers, and say little about problems that
 mix their bits.
 
 - **The circuits are not trusted, and neither is the order in which they are built.** Lean's library
   has circuits for the operators with proofs, for its tactic `bv_decide`.
-  [`Wires`](../verification/EremosProofs/Circuit/Wires.lean) proves that the wires of a term read the
-  value that Logos gives it, for any list of steps that a search may choose.
+  [`Wires`](../verification/EremosProofs/Circuit/Wires.lean) proves that these read the values that
+  Logos gives the terms, and [`Steps`](../verification/EremosProofs/Circuit/Steps.lean) that this is so
+  for any list of steps that a search may choose.
 - **The search writes down each clause that it learns,** with the clauses that it follows from. The
   checker is the one of `bv_decide`, which is also proven. Only the steps that the refutation needs
   are given to it.
 - **A term that the circuit does not know is an input.** So the circuit says less than the problem,
   and nothing wrong. A model of the clauses is only suggested, like one of the repair engine.
+- **Writes become choices, and the rest of an array waits.** A read of a written array is one of two
+  terms, or only one if the indices are always equal or never. Reads of other arrays and applications of
+  functions are inputs. That equal arguments give equal values, and that different arrays have different
+  elements, are [facts](../Eremos/Circuit/Clauses.lean) that the search adds when its model
+  [violates them](../Eremos/Circuit/Refine.lean). A refutation says which facts it uses, and the checker
+  makes their clauses itself.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -381,10 +388,34 @@ What was learned on the way:
   thousand gates for each, which took 10 of 13 seconds on files with 25,000 such shifts.
 - **A wrong model is a sign of a lost constraint.** Twice the clauses said less than the problem: a term
   that has a known value was built as a constant and never again, and constants that replace each other
-  in a cycle left a term without its arguments.
+  in a cycle left a term without its arguments. A third time, a term was asserted together with its
+  opposite, and one of the two was forgotten.
 
-**Still to do:** functions and arrays next to bit-vectors, `distinct` with many arguments, and
-simplification that goes on during the search.
+**The same engine does well with arrays and functions of words.** These are the 131 files of QF_ABV,
+QF_UFBV and QF_AUFBV in the development sample, with 20 seconds for each:
+
+| | QF_ABV | QF_UFBV | QF_AUFBV |
+| --- | --- | --- | --- |
+| Files | 105 | 23 | 3 |
+| Covers | 93 | 9 | 1 |
+| Rounds with circuits | 104 | 10 | 1 |
+| cvc5 | 93 | 7 | 0 |
+
+Of the 84 held-out files of QF_ABV, the rounds now solve 81, before 79 and cvc5 82. Of the 11 of QF_UFBV,
+each of them solves 5. So the lead in the table comes in part from looking at these files, and on others
+the two are about equal. No answers contradict each other.
+
+- **Few facts are needed.** 72 of the files need none. One has two million pairs of reads whose indices
+  may be equal, and 2,000 facts about them are enough.
+- **A table that is read at an unknown index needs many.** With one fact for each wrong model, the search
+  tried each row of a table, 2,000 times. Now a read that keeps violating facts gets twice as many each
+  time, so it takes 88 models, and 2.4 seconds instead of 6 to 8.
+- **Ten files have circuits that are too large,** with more than 3.2 million gates. Nine come from the
+  verifier Certora and multiply and divide words of 256 bits. cvc5 solves none of these, and covers
+  three. The engine says that more steps would not help, so that the others get the time.
+
+**Still to do:** products and divisions of wide words as inputs, with facts about them, `distinct` with
+many arguments, and simplification that goes on during the search.
 
 ### Milestone 4: verification conditions
 
@@ -1136,7 +1167,7 @@ and Eremos most in QF_NIA (110 to 81 of 164) and QF_SLIA (470 to 453 of 477). Th
 The table is from before the [models of arrays](#milestone-5-arrays) next to quantifiers. With these,
 Eremos solves 238 instead of 224 of the 288 files that have both, and cvc5 211. It is also from before
 the [engine for circuits](#third-engine-circuits-and-clauses), with which Eremos solves about as many files of
-QF_BV [as cvc5](#milestone-3-engines-that-differ).
+QF_BV and QF_ABV [as cvc5](#milestone-3-engines-that-differ).
 
 **A closer look at the logics without strings,** with 5 seconds and before milestone 6. These are 5,263 held-out
 files from 64 logics. Scaled to the sizes of the logics, that is 263,017 files:

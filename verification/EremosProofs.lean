@@ -2,6 +2,7 @@ import EremosProofs.Bits
 import EremosProofs.Bridge
 import EremosProofs.Circuit.Clauses
 import EremosProofs.Circuit.Engine
+import EremosProofs.Circuit.Steps
 import EremosProofs.Circuit.Wires
 import EremosProofs.Correct
 import EremosProofs.Cover.Axioms

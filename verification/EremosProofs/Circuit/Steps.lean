@@ -1,0 +1,370 @@
+import Eremos.Circuit.Steps
+import EremosProofs.Circuit.Wires
+import EremosProofs.Cover.Axioms
+
+/-!
+# Circuits built in any steps are right
+
+For some inputs, the wires of every node read the value that it has in a model of the problem. So a
+search may choose the steps as it likes.
+-/
+
+namespace Eremos.Circuit
+
+open Smtm SmtEval Std.Sat Std.Tactic.BVDecide
+
+namespace Build
+
+variable {a : BVBit → Bool} {value : Nat → SmtValue}
+
+theorem reads_extendNodes {b : Build} (h : b.Reads a value) (more : Nat) :
+    (b.extendNodes more).Reads a value := by
+  obtain ⟨g, done, fits⟩ := b
+  intro i w hw
+  obtain ⟨u, hu, rfl⟩ := wires_eq_some hw
+  have hu' : (done ++ Array.replicate more none)[i]? = some (some u) := hu
+  rw [Array.getElem?_append] at hu'
+  split at hu'
+  · exact h i _ (wires_of_done (b := ⟨g, done, fits⟩) hu')
+  · simp [Array.getElem?_replicate] at hu'
+
+end Build
+
+/-! ## What is known -/
+
+/-- What is known about the nodes is true. -/
+def Holds (value : Nat → SmtValue) (known : Array (Option Bool)) : Prop :=
+  ∀ (i : Nat) (b : Bool), known[i]? = some (some b) → value i = .Boolean b
+
+/-- The same, and no node is both true and false. -/
+def Known.Holds (value : Nat → SmtValue) (k : Known) : Prop :=
+  k.isRefuted = false ∧ Circuit.Holds value k.values
+
+theorem Known.Holds.set {value : Nat → SmtValue} {k : Known} (h : k.Holds value) {i : Nat} {b : Bool}
+    (hb : value i = .Boolean b) : (k.set i b).Holds value := by
+  obtain ⟨values, isRefuted⟩ := k
+  obtain ⟨hr, h⟩ := h
+  dsimp only at hr h
+  subst hr
+  unfold Known.set
+  dsimp only
+  split
+  · next c hc =>
+    have := (h i c hc).symm.trans hb
+    rw [SmtValue.Boolean.injEq] at this
+    subst this
+    exact ⟨by simp, h⟩
+  · refine ⟨rfl, fun j c hc => ?_⟩
+    dsimp only at hc
+    rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hc
+    split at hc
+    · next hij =>
+      subst hij
+      split at hc
+      · cases hc; exact hb
+      · cases hc
+    · exact h j c hc
+
+theorem spec_not {u : SmtValue} {b : Bool} (h : Op.Spec .not [u] (.Boolean b)) :
+    u = .Boolean !b := by
+  cases h; simp
+
+theorem spec_and {u v r : SmtValue} (h : Op.Spec .and [u, v] r) (hr : r = .Boolean true) :
+    u = .Boolean true ∧ v = .Boolean true := by
+  cases h
+  simpa using hr
+
+theorem spec_or {u v r : SmtValue} (h : Op.Spec .or [u, v] r) (hr : r = .Boolean false) :
+    u = .Boolean false ∧ v = .Boolean false := by
+  cases h
+  simpa using hr
+
+theorem spec_equal {u v r : SmtValue} (h : Op.Spec .eq [u, v] r) (hr : r = .Boolean true) :
+    u = v := by
+  cases h with | eq _ hiff => exact hiff.1 (by simpa using hr)
+
+theorem forall₂_of_mapM {α β : Type} {f : α → Option β} : {l : List α} → {l' : List β} →
+    l.mapM f = some l' → List.Forall₂ (fun b a => f a = some b) l' l
+  | [], l', h => by cases h; exact .nil
+  | a :: l, l', h => by
+    rw [List.mapM_cons] at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨b, hb, l', hl, rfl⟩ := h
+    exact .cons hb (forall₂_of_mapM hl)
+
+section
+
+variable {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} (hM : model_wf M)
+include hp hM
+
+theorem facts_hold (htrue : p.True M) : (facts p).Holds (p.den M) := by
+  unfold facts
+  have hstart : (p.asserts.foldl (init := { values := Array.replicate p.nodes.size none })
+      fun (known : Known) a => known.set a true).Holds (p.den M) := by
+    rw [← Array.foldl_toList]
+    have : ∀ a ∈ p.asserts.toList, p.den M a = .Boolean true :=
+      fun a ha => htrue a (Array.mem_toList_iff.1 ha)
+    revert this
+    generalize hs : ({ values := Array.replicate p.nodes.size none } : Known) = start
+    have h0 : start.Holds (p.den M) := by
+      subst hs
+      exact ⟨rfl, fun i b h => by simp [Array.getElem?_replicate] at h⟩
+    clear hs
+    generalize p.asserts.toList = l
+    induction l generalizing start with
+    | nil => exact fun _ => h0
+    | cons a l ih =>
+      intro h
+      simp only [List.mem_cons, forall_eq_or_imp] at h
+      exact ih _ (h0.set h.1) h.2
+  revert hstart
+  generalize p.asserts.foldl (init := { values := Array.replicate p.nodes.size none })
+    (fun (known : Known) a => known.set a true) = known
+  generalize p.nodes.size = n
+  induction n generalizing known with
+  | zero => exact id
+  | succ i ih =>
+    intro h
+    unfold facts.go
+    have hspec : ∀ n b, p.nodes[i]? = some n → known.values[i]? = some (some b) →
+        n.op.Spec (n.args.map (p.den M)) (.Boolean b) := by
+      intro n b hn hb
+      obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 hn
+      rw [← h.2 i b hb]
+      exact p.spec hp hM hi
+    refine ih _ ?_
+    split
+    · next hn hk => exact h.set (spec_not (hspec _ _ hn hk))
+    · next hn hk =>
+      have := spec_and (hspec _ _ hn hk) rfl
+      exact (h.set this.1).set this.2
+    · next hn hk =>
+      have := spec_or (hspec _ _ hn hk) rfl
+      exact (h.set this.1).set this.2
+    · exact h
+
+/-! ## Terms that are equal -/
+
+theorem areEqual_sound {x y : Nat} (h : (Context.of p).areEqual x y = true) :
+    p.den M x = p.den M y := by
+  unfold Context.areEqual at h
+  rw [Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with rfl | h
+  · rfl
+  split at h
+  · next w hx =>
+    rw [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    have hx : p.sortOf x = some (.word w) := hx
+    have hy : p.sortOf y = some (.word w) := h.1
+    exact Cover.eq_of_sums hp hM hx ((p.typeof_den hM hx).trans (p.typeof_den hM hy).symm) h.2
+  · cases h
+
+theorem areDifferent_sound {x y : Nat} (h : (Context.of p).areDifferent x y = true) :
+    p.den M x ≠ p.den M y := by
+  unfold Context.areDifferent at h
+  split at h
+  · next w hx =>
+    dsimp only at h
+    rw [Bool.and_eq_true, List.isEmpty_iff, bne_iff_ne] at h
+    exact Cover.ne_of_sums hp hM hx h.1 h.2
+  · cases h
+
+/-- What a node says if it is an equation between two terms, in any order. -/
+theorem isEquation_sound {e x y : Nat} (h : (Context.of p).isEquation e x y = true) :
+    ∃ b : Bool, p.den M e = .Boolean b ∧ (b = true ↔ p.den M x = p.den M y) := by
+  unfold Context.isEquation at h
+  rw [Bool.or_eq_true, beq_iff_eq, beq_iff_eq] at h
+  rcases h with h | h
+  · obtain ⟨u, v, b, hargs, hb, hiff⟩ := spec_eq (spec_node hp hM h)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    exact ⟨b, hb, by rw [hiff, hargs.1, hargs.2]⟩
+  · obtain ⟨u, v, b, hargs, hb, hiff⟩ := spec_eq (spec_node hp hM h)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    exact ⟨b, hb, by rw [hiff, hargs.1, hargs.2, eq_comm]⟩
+
+theorem equation_holds (hknown : (facts p).Holds (p.den M)) {e x y : Nat}
+    (ht : (Context.of p).isTrue e = true) (h : (Context.of p).isEquation e x y = true) :
+    p.den M x = p.den M y := by
+  unfold Context.isTrue at ht
+  rw [beq_iff_eq] at ht
+  obtain ⟨b, hb, hiff⟩ := isEquation_sound hp hM h
+  have := (hknown.2 e true ht).symm.trans hb
+  rw [SmtValue.Boolean.injEq] at this
+  exact hiff.1 this.symm
+
+theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
+    (h : why.holds (Context.of p) i j = true) : p.den M i = p.den M j := by
+  cases why <;> simp only [Why.holds] at h
+  case equation e =>
+    rw [Bool.and_eq_true] at h
+    exact equation_holds hp hM hknown h.1 h.2
+  case written =>
+    split at h
+    · next w k hi =>
+      split at h
+      · next a l e hw =>
+        rw [Bool.and_eq_true, beq_iff_eq] at h
+        obtain ⟨m, u, hargs, hr⟩ := spec_read (spec_node hp hM hi)
+        obtain ⟨m', n, v, x, hargs', hw, hn⟩ := Cover.spec_write (spec_node hp hM hw)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hargs'
+        rw [hw, SmtValue.Map.injEq] at hargs
+        rw [hr, ← hargs.1, hn, ← hargs.2, areEqual_sound hp hM h.2, hargs'.2.1, ite_eq_left rfl,
+          ← hargs'.2.2, h.1]
+      · cases h
+    · cases h
+  case kept =>
+    split at h
+    · next w k a m hi hj =>
+      split at h
+      · next b l e hw =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at h
+        obtain ⟨⟨rfl, rfl⟩, hne⟩ := h
+        obtain ⟨m, u, hargs, hr⟩ := spec_read (spec_node hp hM hi)
+        obtain ⟨m₂, u₂, hargs₂, hs⟩ := spec_read (spec_node hp hM hj)
+        obtain ⟨m', n, v, x, hargs', hw, hn⟩ := Cover.spec_write (spec_node hp hM hw)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hargs₂ hargs'
+        rw [hw, SmtValue.Map.injEq] at hargs
+        have hne := areDifferent_sound hp hM hne
+        rw [hargs.2, hargs'.2.1] at hne
+        rw [hargs₂.1, SmtValue.Map.injEq] at hargs'
+        rw [hr, ← hargs.1, hn, ite_eq_right hne, hs, hargs'.1, ← hargs.2, ← hargs₂.2]
+      · cases h
+    · cases h
+  case through e =>
+    split at h
+    · next a k b l hi hj =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, ht⟩, he⟩ := h
+      obtain ⟨m, u, hargs, hr⟩ := spec_read (spec_node hp hM hi)
+      obtain ⟨m₂, u₂, hargs₂, hs⟩ := spec_read (spec_node hp hM hj)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hargs₂
+      have := equation_holds hp hM hknown ht he
+      rw [hargs.1, hargs₂.1, SmtValue.Map.injEq] at this
+      rw [hr, hs, this, ← hargs.2, ← hargs₂.2]
+    · cases h
+
+theorem isChoice_sound {i c x y : Nat} (h : isChoice (Context.of p) i c x y = true) :
+    Op.Spec .ite [p.den M c, p.den M x, p.den M y] (p.den M i) := by
+  unfold isChoice at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hsome, hsort⟩, h⟩ := h
+  obtain ⟨s, hx⟩ := Option.isSome_iff_exists.1 hsome
+  have htype : __smtx_typeof_value (p.den M x) = __smtx_typeof_value (p.den M y) :=
+    (p.typeof_den hM (show p.sortOf x = some s from hx)).trans
+      (p.typeof_den hM (show p.sortOf y = some s from hsort.symm.trans hx)).symm
+  suffices ∃ d : Bool, p.den M c = .Boolean d ∧
+      p.den M i = if d = true then p.den M x else p.den M y by
+    obtain ⟨d, hd, hi⟩ := this
+    rw [hd, hi]
+    exact .ite htype
+  split at h
+  · next w k b l hi hy =>
+    rw [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    obtain ⟨m, u, hargs, hr⟩ := spec_read (spec_node hp hM hi)
+    obtain ⟨m₂, u₂, hargs₂, hs⟩ := spec_read (spec_node hp hM hy)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hargs₂
+    split at h
+    · next a l e hw =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, rfl⟩, hc⟩ := h
+      obtain ⟨m', n, v, z, hargs', hw, hn⟩ := Cover.spec_write (spec_node hp hM hw)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs'
+      obtain ⟨d, hd, hiff⟩ := isEquation_sound hp hM hc
+      refine ⟨d, hd, ?_⟩
+      rw [hw, SmtValue.Map.injEq] at hargs
+      rw [hargs₂.1, SmtValue.Map.injEq] at hargs'
+      rw [hargs.2, hargs'.2.1] at hiff
+      rw [hr, ← hargs.1, hn, hs, hargs'.2.2, hargs'.1, ← hargs₂.2, hargs.2]
+      by_cases huv : u = v
+      · rw [ite_eq_left huv, ite_eq_left (hiff.2 huv)]
+      · rw [ite_eq_right huv, ite_eq_right fun hd => huv (hiff.1 hd)]
+    · next d u' v' hw =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, rfl⟩, hx⟩ := h
+      obtain ⟨m₃, u₃, hargs₃, ht⟩ := spec_read (spec_node hp hM hx)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs₃
+      have hite := spec_node hp hM hw
+      simp only [List.map_cons, List.map_nil] at hite
+      generalize hc : p.den M c = vc at hite
+      generalize hw' : p.den M w = vw at hite
+      cases hite with
+      | @ite d _ _ _ =>
+        refine ⟨d, rfl, ?_⟩
+        rw [hargs.1, hargs₃.1, hargs₂.1] at hw'
+        cases d
+        · simp only [Bool.false_eq_true, ite_false, SmtValue.Map.injEq] at hw' ⊢
+          rw [hr, hs, hw', ← hargs.2, ← hargs₂.2]
+        · simp only [ite_true, SmtValue.Map.injEq] at hw' ⊢
+          rw [hr, ht, hw', ← hargs.2, ← hargs₃.2]
+    · cases h
+  · cases h
+
+/-! ## Steps -/
+
+/-- A step keeps it true that the wires read the values. -/
+theorem step_reads {inputs_ : BVExpr.Assignment}
+    (hinputs : ∀ i, i < p.nodes.size → inputs_.get i = bitsOf (p.den M i))
+    (hknown : (facts p).Holds (p.den M)) {b : Build}
+    (h : b.Reads inputs_.toAIGAssignment (p.den M)) (s : Step) :
+    (b.step (Context.of p) s).Reads inputs_.toAIGAssignment (p.den M) := by
+  obtain ⟨g, done, fits⟩ := b
+  cases s <;> dsimp only [Build.step]
+  case node i =>
+    split
+    · exact h
+    · next n hn =>
+      have hspec := spec_node hp hM hn
+      obtain ⟨hi, -⟩ := Array.getElem?_eq_some_iff.1 hn
+      have hsort : (inputs g i ((Context.of p).sort i)).Reads inputs_.toAIGAssignment (p.den M i) :=
+        inputs_reads inputs_ (hinputs i hi) fun s hs => p.typeof_den hM hs
+      split
+      · next args hargs =>
+        refine Build.reads_extend h (circuit_reads hspec ?_ hsort)
+        rw [List.forall₂_map_right_iff]
+        exact (forall₂_of_mapM hargs).imp fun w a hw => h a w hw
+      · exact Build.reads_extend h hsort
+  case same i j why =>
+    split
+    · next hwhy =>
+      refine Build.reads_extend h fun w hw => ?_
+      rw [Why.sound hp hM hknown hwhy]
+      exact h j w hw
+    · exact h
+  case choice i c x y =>
+    split
+    · next hc =>
+      split
+      · next args hargs =>
+        refine Build.reads_extend h (circuit_reads (isChoice_sound hp hM hc) ?_ ?_)
+        · rw [show [p.den M c, p.den M x, p.den M y] = [c, x, y].map (p.den M) from rfl,
+            List.forall₂_map_right_iff]
+          exact (forall₂_of_mapM hargs).imp fun w a hw => h a w hw
+        · intro w hw; cases hw
+      · exact h
+    · exact h
+  case known i =>
+    split
+    · next v hv =>
+      refine Build.reads_extend h (reads_here ?_)
+      rw [Wires.Reads, AIG.denote_mkConstCached]
+      exact hknown.2 i v hv
+    · exact h
+
+/-- For some inputs, the wires of every node read its value, whatever the steps are. -/
+theorem build_reads (hknown : (facts p).Holds (p.den M)) (steps : Array Step) :
+    ∃ a, (build (Context.of p) steps).Reads a (p.den M) := by
+  -- One more entry, because an assignment has at least one.
+  refine ⟨BVExpr.Assignment.toAIGAssignment
+    (.ofFn (fun i : Fin (p.nodes.size + 1) => bitsOf (p.den M i)) (Nat.succ_pos _)), ?_⟩
+  refine Array.foldl_induction (motive := fun _ b => Build.Reads _ (p.den M) b)
+    (Build.reads_empty _) fun k b h => ?_
+  split
+  · exact h
+  refine step_reads hp hM (fun i hi => ?_) hknown h _
+  exact Lean.RArray.get_ofFn (fun i : Fin (p.nodes.size + 1) => bitsOf (p.den M i))
+    (Nat.succ_pos _) ⟨i, by omega⟩
+
+end
+
+end Eremos.Circuit
