@@ -971,7 +971,7 @@ that reads it has to remember all the places where the repetition can have start
 that. The search first tries a word that is made of shortest words for the parts, which it can read off
 the expression. The [evaluator](../Eremos/Regex.lean) first matches part by part, where each part takes
 the first characters that it can. This finds exactly such words, and has a proof that it is never wrong.
-On 240 files of that family, 236 are solved. About one in eight were before.
+Of 240 files of that family, 236 are solved with them, and 22 without.
 
 **Results.** At 5 seconds and 16 files at a time, on 741 held-out files from 26 families, where cvc5
 runs in its safe mode:
