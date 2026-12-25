@@ -1,3 +1,5 @@
+import Eremos.Circuit.Ranges
+import Eremos.Circuit.Shortcuts
 import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
 import Eremos.Engine
@@ -50,22 +52,21 @@ private def isKnown : Srt → Bool
   | .array s t => isWired s && isWired t
   | s => isWired s
 
-/-- The sorts and operators that a circuit is about. Terms of a declared sort can only be arguments
-of functions, and not compared or chosen. -/
+/-- The sorts and operators that a circuit is about. -/
 private def handles (p : Problem) : Bool :=
-  let isOther (a : Nat) : Bool := p.nodes[a]!.op matches .const _ (.declared _)
   p.nodes.all fun n => match n.op with
     | .const _ s => isKnown s || isDeclared s
-    | .eq | .ite => !n.args.any isOther
-    | .apply _ params s => isKnown s && params.all fun s => isWired s || isDeclared s
-    | .bool _ | .not | .and | .or | .word .. | .wordUnary .not _ | .wordUnary .neg _
+    | .apply _ params s =>
+      (isKnown s || isDeclared s) && params.all fun s => isWired s || isDeclared s
+    | .bool _ | .not | .and | .or | .eq | .ite | .distinct | .word .. | .wordUnary .not _ | .wordUnary .neg _
     | .wordBinary .. | .wordLt | .concat _ | .extract .. | .zeroExtend _ | .signExtend .. | .read
     | .write => true
     | _ => false
 
 /-- Whether there is more than a circuit. -/
 private def isOpen (p : Problem) : Bool :=
-  p.nodes.any fun n => n.op matches .apply .. | .read | .write | .const _ (.array ..)
+  p.nodes.any fun n => n.op matches .apply .. | .read | .write | .distinct | .const _ (.array ..) |
+    .const _ (.declared _)
 
 /-- A refutation, and the circuit and the facts that it is about. -/
 structure Refutation where
@@ -110,6 +111,9 @@ partial def Work.run (w : Work) (size limit : Nat) : Answer :=
   | (session, .refuted) =>
     let (clauses, proof) := session.solver.log.refutation first
     let nodes := planner.context.problem.nodes.extract size
+    -- Only the facts that the refutation uses have to be checked.
+    let needed := clauses.foldl (init := (∅ : Std.HashSet Clause)) (·.insert ·)
+    let facts := facts.filter fun f => (f.clauses planner.context build).any needed.contains
     .refuted { nodes, steps := planner.steps, facts, clauses, proof }
   | (session, .model value) =>
     let gates := evaluate build.gates fun v => value.get! (2 * v) == 1
@@ -137,24 +141,29 @@ partial def Work.run (w : Work) (size limit : Nat) : Answer :=
         let facts := facts ++ new
         Work.run { planner, build, session, first, used, facts, known } size limit
 
-/-- Start a search with the circuit of a plan. -/
-def search (planner : Planner) (build : Build) (isOpen : Bool) (size limit : Nat) : Answer :=
+/-- Start a search with the circuit of a plan, and with these facts. -/
+def search (planner : Planner) (build : Build) (facts : Array Fact) (isOpen : Bool)
+    (size limit : Nat) : Answer :=
   if build.gates.decls.size > maxGates then .tooLarge else
-  let outputs := outputs build planner.context.known.values
+  let outputs := outputs build planner.context.known.values ++
+    facts.flatMap fun f => (f.clauses planner.context build).toArray
   let used := outputs.foldl (init := ⟨Array.replicate build.gates.decls.size 0⟩) fun used c =>
     c.foldl (init := used) fun used l => used.set! (l / 2) 1
   let (used, first) := clausesBelow build.gates build.gates.decls.size used outputs
   let session := .start build.gates.decls.size first limit isOpen
-  Work.run { planner, build, session, first, used } size limit
+  -- Models satisfy these facts, so they need not be known.
+  Work.run { planner, build, session, first, used, facts } size limit
 
 def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
   if t.known.isRefuted then .unsat else
   let isOpen := isOpen p
-  let planner := plan t isOpen
+  let (short, planner) := shortcuts (plan t isOpen)
+  let (facts, planner) := instances planner
+  let facts := short ++ facts
   let steps := planner.steps
   let hasNew := planner.context.problem.nodes.size != p.nodes.size
   let build := build (if hasNew then planner.context else t) steps
-  match search planner build isOpen p.nodes.size limit with
+  match search planner build facts isOpen p.nodes.size limit with
   | .unknown reason => .unknown reason
   | .tooLarge => .hopeless "the circuit is too large"
   | .candidate m => .candidate m

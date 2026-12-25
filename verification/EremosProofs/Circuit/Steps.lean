@@ -242,6 +242,17 @@ theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
       rw [hargs.1, hargs₂.1, SmtValue.Map.injEq] at this
       rw [hr, hs, this, ← hargs.2, ← hargs₂.2]
     · cases h
+  case mirrored =>
+    split at h
+    · next x y u v hi hj =>
+      rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have heq : (Context.of p).isEquation i x y = true := by unfold Context.isEquation; rw [hi]; simp
+      have heq' : (Context.of p).isEquation j x y = true := by unfold Context.isEquation; rw [hj]; simp
+      obtain ⟨b, hb, hiff⟩ := isEquation_sound hp hM heq
+      obtain ⟨c, hc, hiff'⟩ := isEquation_sound hp hM heq'
+      rw [hb, hc, SmtValue.Boolean.injEq, Bool.eq_iff_iff, hiff, hiff']
+    · cases h
 
 theorem isChoice_sound {i c x y : Nat} (h : isChoice (Context.of p) i c x y = true) :
     Op.Spec .ite [p.den M c, p.den M x, p.den M y] (p.den M i) := by

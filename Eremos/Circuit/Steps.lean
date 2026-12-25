@@ -92,6 +92,9 @@ def isEquation (e x y : Nat) : Bool :=
 
 def isTrue (i : Nat) : Bool := t.known.values[i]? == some (some true)
 
+/-- Whether a term has a declared sort. Such a term has no wires. -/
+def isElement (i : Nat) : Bool := t.sort i matches some (.declared _)
+
 end Context
 
 /-! ## Steps -/
@@ -107,6 +110,8 @@ inductive Why where
   /-- Both read an array at the same index, and an equation that is known says that the arrays are
   equal. -/
   | through (e : Nat)
+  /-- They are equations between the same terms, in the other order. -/
+  | mirrored
 deriving Repr, Inhabited
 
 def Why.holds (t : Context) (i j : Nat) : Why → Bool
@@ -123,6 +128,9 @@ def Why.holds (t : Context) (i j : Nat) : Why → Bool
     | _, _ => false
   | through e => match t.node i, t.node j with
     | some ⟨.read, [a, k]⟩, some ⟨.read, [b, l]⟩ => k == l && t.isTrue e && t.isEquation e a b
+    | _, _ => false
+  | mirrored => match t.node i, t.node j with
+    | some ⟨.eq, [x, y]⟩, some ⟨.eq, [u, v]⟩ => x == v && y == u
     | _, _ => false
 
 /-- Whether the node `i` is `x` if `c` is true, and otherwise `y`, because it reads an array that is

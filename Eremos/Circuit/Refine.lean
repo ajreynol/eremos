@@ -1,5 +1,4 @@
-import Eremos.Circuit.Clauses
-import Eremos.Circuit.Plan
+import Eremos.Circuit.Classes
 
 /-!
 # What a model of the clauses says about arrays and functions
@@ -35,11 +34,12 @@ structure Guess where
   gates : ByteArray
   /-- The elements of the arrays of which nothing else is known. -/
   rows : Std.HashMap Nat (List (Val × Val)) := {}
+  /-- Which terms of declared sorts are equal. -/
+  classes : Classes
 
 namespace Guess
 
-/-- The value of a term that is not an array. Constants of a declared sort are all different, because
-no term here compares them. -/
+/-- The value of a term that is not an array. Each class of a declared sort has a value of its own. -/
 def value (g : Guess) (i : Nat) : Option Val :=
   let get (r : AIG.Fanin) : Bool := (g.gates.get! r.gate == 1) != r.invert
   match g.done[i]? with
@@ -47,7 +47,7 @@ def value (g : Guess) (i : Nat) : Option Val :=
   | some (some (.word w bits)) =>
     some (.word w (.ofNat w (bits.toArray.foldr (init := 0) fun r n => 2 * n + (get r).toNat)))
   | _ => match g.planner.context.sort i with
-    | some (.declared s) => some (.element s i)
+    | some (.declared s) => some (.element s (g.classes.find i))
     | _ => none
 
 /-- The value of an array. `done` has those that are known. -/
@@ -77,6 +77,33 @@ private def key (g : Guess) (c : Nat) : Option (Op × Nat × List Val) :=
 
 end Guess
 
+/-- Close the equations that a guess makes true under congruence. -/
+partial def Guess.close (g : Guess) : Guess := Id.run do
+  let nodes := g.planner.context.problem.nodes
+  let mut classes := g.classes
+  -- The newest first, because these equations are shortcuts for several others.
+  for e in g.planner.links.reverse do
+    if g.value e == some (.bool true) then
+      if let ⟨_, [x, y]⟩ := nodes[e]! then classes := classes.join x y (.equation e)
+  for i in g.planner.elements do
+    if let ⟨.ite, [c, x, y]⟩ := nodes[i]! then
+      if let some (.bool b) := g.value c then
+        classes := classes.join i (if b then x else y) (.choice i b)
+  let calls := g.planner.calls.filter g.planner.context.isElement
+  let mut g := { g with classes := classes.compress }
+  let mut time := g.classes.time + 1
+  while g.classes.time != time do
+    time := g.classes.time
+    let mut table : Std.HashMap (Op × Nat × List Val) Nat := {}
+    let mut next := g.classes
+    for c in calls do
+      let some key := g.key c | continue
+      match table[key]? with
+      | none => table := table.insert key c
+      | some m => next := next.join m c .call
+    g := { g with classes := next.compress }
+  return g
+
 /-- A fact that says that two calls are equal if their arguments are, and the terms that it needs. -/
 private def congruence (s : Planner) (m n : Nat) (isArray : Bool) : Fact × Planner := Id.run do
   let nodes := s.context.problem.nodes
@@ -88,11 +115,11 @@ private def congruence (s : Planner) (m n : Nat) (isArray : Bool) : Fact × Plan
       let (e, s') := s.equation x y
       s := { s' with waiting := s'.waiting.push e }
       equations := some e :: equations
-  let mut result := none
+  let mut result := .wires
   if isArray then
     let (e, s') := s.equation m n
     s := { s' with waiting := s'.waiting.push e }
-    result := some e
+    result := .equal e
   return (.congruence m n equations.reverse result, s)
 
 /-- Whether two calls are of the same function, or read the same array. -/
@@ -140,7 +167,11 @@ private def differences (u v : Val) : List Val :=
 /-- Look for facts that a guess violates. `old` are those that the search knows. -/
 def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray)
     (old : Std.HashSet Fact) : Verdict := Id.run do
-  let g : Guess := { planner := s, done, gates }
+  let hasElements := !s.elements.isEmpty
+  let nodes := s.context.problem.nodes
+  let g : Guess := { planner := s, done, gates
+                     classes := { parent := if hasElements then Array.range nodes.size else #[] } }
+  let g := if hasElements then g.close else g
   let mut s := s
   let mut all := #[]
   let mut old := old
@@ -150,6 +181,9 @@ def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray)
   for c in g.planner.calls do
     let some key := g.key c | continue
     let isArray := s.context.sort c matches some (.array ..)
+    if s.context.isElement c then
+      table := table.insertIfNew key c
+      continue
     match table[key]? with
     | none =>
       table := table.insert key c
@@ -157,11 +191,41 @@ def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray)
         if let some e := g.value c then rows := rows.insert a ((i, e) :: rows.getD a [])
     | some m =>
       if m != c && (isArray || g.value m != g.value c) then
-        let (new, s') := congruences s m c isArray old
+        let mut (new, s') := congruences s m c isArray old
+        if nodes[c]!.args.any s.context.isElement then
+          -- The equations between these arguments need not be true yet.
+          let x : Explainer := { classes := g.classes, planner := s', old }
+          let (_, x) := x.arguments m c g.classes.time
+          new := new ++ x.new
+          s' := x.planner
         s := s'
         all := all ++ new
         old := new.foldl (init := old) (·.insert ·)
   if !all.isEmpty then return .facts all s
+  -- Terms of declared sorts that are equal and must not be.
+  if hasElements then
+    let mut x : Explainer := { classes := g.classes, planner := s, old }
+    for e in g.planner.links do
+      if g.value e == some (.bool false) then
+        if let ⟨_, [u, v]⟩ := nodes[e]! then
+          if g.classes.find u == g.classes.find v then
+            let (path, x') := x.steps u v g.classes.time
+            x := if path == [e] then x' else x'.add (.chain u path e)
+    for d in g.planner.distincts do
+      if g.value d == some (.bool true) then
+        let mut seen : Std.HashMap Nat Nat := {}
+        for u in nodes[d]!.args do
+          let root := g.classes.find u
+          match seen[root]? with
+          | none => seen := seen.insert root u
+          | some v =>
+            if u == v then
+              x := x.add (.repeated d)
+              continue
+            let (e, x') := x.explain v u g.classes.time
+            -- The explanation can be an equation in the other order.
+            x := x'.add (.apart d e)
+    if !x.new.isEmpty then return .facts x.new x.planner
   -- Equations between arrays.
   let g := { g with rows }
   let mut arrays := {}
@@ -179,7 +243,7 @@ def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray)
         let some k := index[i]? | continue
         let (m, s') := s.read x k
         let (n, s') := s'.read y k
-        let fact := .congruence m n [some e, none] none
+        let fact := .congruence m n [some e, none] .wires
         if !old.contains fact then
           s := { s' with waiting := (s'.waiting.push m).push n }
           all := all.push fact

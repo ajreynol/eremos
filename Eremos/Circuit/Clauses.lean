@@ -95,15 +95,34 @@ def outputs (b : Build) (known : Array (Option Bool)) : Array Clause :=
 These hold in every model, but there can be too many of them. So a search adds those that its models
 do not satisfy. -/
 
+/-- How to say that two nodes are equal. -/
+inductive Conclusion where
+  /-- Their wires are. -/
+  | wires
+  /-- An equation between them. -/
+  | equal (e : Nat)
+  /-- If the equation `q` says that the second is some term, then `p` says so about the first. -/
+  | implied (p q : Nat)
+deriving Repr, Inhabited, BEq, Hashable
+
 inductive Fact where
   /-- The nodes `m` and `n` read an array or apply a function. If their arguments are equal, then so
   are they. For each pair of arguments, `equations` has a node that says that these are equal, or
-  `none` if they always are. If `m` and `n` have no wires, `result` is a node that says that they are
-  equal. -/
-  | congruence (m n : Nat) (equations : List (Option Nat)) (result : Option Nat)
+  `none` if they always are. -/
+  | congruence (m n : Nat) (equations : List (Option Nat)) (result : Conclusion)
   /-- The arrays in the equation `e` are equal, or the elements in the equation `q` are not, which are
   those at an index where the arrays are different. -/
   | difference (e q : Nat)
+  /-- The equations on a path from `x` to another term say that both are equal, and so does `result`. -/
+  | chain (x : Nat) (path : List Nat) (result : Nat)
+  /-- If the node `d` says that some terms are distinct, then the equation `e` between two of them is
+  false. -/
+  | apart (d e : Nat)
+  /-- The node `d` says that some terms are distinct, but has one of them twice. -/
+  | repeated (d : Nat)
+  /-- The node `i` chooses between two terms. The equation `e` says that it is the first, or else the
+  second one. -/
+  | choice (i e : Nat) (isFirst : Bool)
 deriving Repr, Inhabited, BEq, Hashable
 
 /-- Whether the operator reads an array or applies a function. -/
@@ -133,6 +152,17 @@ def sameBits {g : Gates} {w : Nat} (u v : AIG.RefVec g w) (rest : List Nat) : Li
     let (x, y) := (literal (.mk x.gate x.invert), literal (.mk y.gate y.invert))
     [(x :: negated y :: rest).toArray, (negated x :: y :: rest).toArray]
 
+/-- The other side of an equation. -/
+def otherSide (t : Context) (e x : Nat) : Option Nat :=
+  match t.node e with
+  | some ⟨.eq, [u, v]⟩ => if u == x then some v else if v == x then some u else none
+  | _ => none
+
+/-- Where a path of equations ends that starts at `x`. -/
+def follow (t : Context) (x : Nat) : (path : List Nat) → Option Nat
+  | [] => some x
+  | e :: path => (otherSide t e x).bind (follow t · path)
+
 /-- The clauses that a fact gives, or none if it is wrong. -/
 def Fact.clauses (t : Context) (b : Build) : Fact → List Clause
   | congruence m n equations result => match t.node m, t.node n with
@@ -141,10 +171,14 @@ def Fact.clauses (t : Context) (b : Build) : Fact → List Clause
         match (equations.filterMap id).mapM (literalOf b · false) with
         | none => []
         | some rest => match result with
-          | some e => match literalOf b e true with
+          | .equal e => match literalOf b e true with
             | some l => if t.isEquation e m n then [(l :: rest).toArray] else []
             | none => []
-          | none => match b.wires m, b.wires n with
+          | .implied p q => match literalOf b p true, literalOf b q true, otherSide t p m with
+            | some k, some l, some c =>
+              if t.isEquation q n c then [(k :: negated l :: rest).toArray] else []
+            | _, _, _ => []
+          | .wires => match b.wires m, b.wires n with
             | some (.bool r), some (.bool s) =>
               let (x, y) := (literal (.mk r.gate r.invert), literal (.mk s.gate s.invert))
               [(x :: negated y :: rest).toArray, (negated x :: y :: rest).toArray]
@@ -161,6 +195,35 @@ def Fact.clauses (t : Context) (b : Build) : Fact → List Clause
         | _, _ => []
       else []
     | _, _ => []
+  | chain x path result => match follow t x path with
+    | some y =>
+      if t.isEquation result x y then match literalOf b result true, path.mapM (literalOf b · false) with
+        | some l, some rest => [(l :: rest).toArray]
+        | _, _ => []
+      else []
+    | none => []
+  | apart d e => match t.node d, t.node e with
+    | some ⟨.distinct, all⟩, some ⟨.eq, [x, y]⟩ =>
+      if x != y && all.contains x && all.contains y then
+        match literalOf b d false, literalOf b e false with
+        | some l, some m => [#[l, m]]
+        | _, _ => []
+      else []
+    | _, _ => []
+  | repeated d => match t.node d with
+    | some ⟨.distinct, all⟩ =>
+      if all.Nodup then [] else match literalOf b d false with
+        | some l => [#[l]]
+        | none => []
+    | _ => []
+  | choice i e isFirst => match t.node i with
+    | some ⟨.ite, [c, x, y]⟩ =>
+      if t.isEquation e i (if isFirst then x else y) then
+        match literalOf b c !isFirst, literalOf b e true with
+        | some l, some m => [#[l, m]]
+        | _, _ => []
+      else []
+    | _ => []
 
 /-! ## Refutations -/
 

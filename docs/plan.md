@@ -233,11 +233,11 @@ integers, because covers find all models of bit-vectors that it finds.
 
 ### Third engine: circuits and clauses
 
-The [circuit engine](../Eremos/Circuit/Engine.lean) handles problems with only Booleans and
-bit-vectors, and arrays and functions of these. It turns them into a circuit of `and` gates, that into clauses, and searches for a model of
-these by clause learning. This is what most solvers for bit-vectors do, and here it is the exception to
-the preference for new ideas: covers reason about words as numbers, and say little about problems that
-mix their bits.
+The [circuit engine](../Eremos/Circuit/Engine.lean) handles problems with only Booleans, bit-vectors
+and terms of declared sorts, and arrays and functions of these. It turns them into a circuit of `and`
+gates, that into clauses, and searches for a model of these by clause learning. This is what most solvers
+for bit-vectors do, and here it is the exception to the preference for new ideas: covers reason about words
+as numbers, and say little about problems that mix their bits.
 
 - **The circuits are not trusted, and neither is the order in which they are built.** Lean's library
   has circuits for the operators with proofs, for its tactic `bv_decide`.
@@ -255,6 +255,12 @@ mix their bits.
   elements, are [facts](../Eremos/Circuit/Clauses.lean) that the search adds when its model
   [violates them](../Eremos/Circuit/Refine.lean). A refutation says which facts it uses, and the checker
   makes their clauses itself.
+- **A term of a declared sort has no wires, only the equations about it are inputs.** What the true ones
+  imply is [closed under congruence](../Eremos/Circuit/Classes.lean), and where a false equation should be
+  true, facts say why. There are two kinds of fact that the search gets before it starts. If assertions
+  restrict terms to [a few constants](../Eremos/Circuit/Ranges.lean), these say what each application is
+  for all values of its arguments. If each branch of a disjunction makes the same two terms equal, a
+  [new equation](../Eremos/Circuit/Shortcuts.lean) says so.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -414,8 +420,38 @@ the two are about equal. No answers contradict each other.
   verifier Certora and multiply and divide words of 256 bits. cvc5 solves none of these, and covers
   three. The engine says that more steps would not help, so that the others get the time.
 
+**It also does well with functions of terms that are only equal or not.** These are development files of
+QF_UF, with 10 seconds for each. The family of quasigroups has 85 % of the files of this logic, but less
+than half of the sample:
+
+| | Files | Covers | Rounds with circuits | cvc5 |
+| --- | --- | --- | --- | --- |
+| Quasigroups (`QG-classification`) | 150 | 142 | 149 | 149 |
+| Rows of disjunctions (`eq_diamond`) | 25 | 6 | 25 | 25 |
+| Finite models (`NEQ`, `PEQ`, `SEQ`) | 75 | 41 | 51 | 52 |
+| Others | 78 | 78 | 78 | 78 |
+
+Of the 56 held-out files, with 20 seconds for each, the rounds solve 56, covers 54 and cvc5 56. No answers
+contradict each other.
+
+- **Facts about all values belong at the start.** With these, none of the 150 files about quasigroups
+  needs another one, so the first search is the only one.
+- **More clauses can mean less work.** If the arguments are equal, then `f(a) = c` exactly if
+  `f(b) = c`. One direction is enough, because each value is only equal to one constant. With both,
+  `gensys_icl006` takes 18,000 conflicts instead of 78,000.
+- **An equation and its mirror image must be one input.** With two, the search learned everything twice,
+  and models had terms that were equal to two constants. One file went from 8 models to none.
+- **A chain needs a shortcut.** In a row of `n` disjunctions that each make two terms equal in two ways,
+  no equation of the problem says that. Without one there are `2 ^ n` explanations, and 26,000 of them
+  did not refute a row of 20. With one, all 25 files take well under a second.
+- **A size can keep an array alive.** The compiler moved the computation of an array's size behind the
+  call that extends the array, which then had to copy it: 15.7 seconds instead of 0.7 for 20,000 terms.
+  `dbgTraceIfShared` shows which value has two owners, and the generated code shows why.
+
 **Still to do:** products and divisions of wide words as inputs, with facts about them, `distinct` with
-many arguments, and simplification that goes on during the search.
+many arguments, simplification that goes on during the search, and arrays with elements or indices of
+declared sorts. What the unsolved finite models need is probably
+[symmetry reduction](brainstorm.md#x7--symmetry-reduction), because their constants can be exchanged.
 
 ### Milestone 4: verification conditions
 
@@ -1167,7 +1203,7 @@ and Eremos most in QF_NIA (110 to 81 of 164) and QF_SLIA (470 to 453 of 477). Th
 The table is from before the [models of arrays](#milestone-5-arrays) next to quantifiers. With these,
 Eremos solves 238 instead of 224 of the 288 files that have both, and cvc5 211. It is also from before
 the [engine for circuits](#third-engine-circuits-and-clauses), with which Eremos solves about as many files of
-QF_BV and QF_ABV [as cvc5](#milestone-3-engines-that-differ).
+QF_BV, QF_ABV and QF_UF [as cvc5](#milestone-3-engines-that-differ).
 
 **A closer look at the logics without strings,** with 5 seconds and before milestone 6. These are 5,263 held-out
 files from 64 logics. Scaled to the sizes of the logics, that is 263,017 files:

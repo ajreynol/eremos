@@ -208,6 +208,74 @@ theorem areEqualIf_sound : ∀ {xs ys : List Nat} {es : List (Option Nat)},
 variable {a : BVBit → Bool} {b : Build} (hb : b.Reads a (p.den M))
 include hb
 
+omit hp hM in
+/-- One of the equations is false, and has a true literal that says so, or all are true. -/
+theorem all_true {es rest : List Nat} (h : es.mapM (literalOf b · false) = some rest) :
+    (∃ l ∈ rest, literalValue a b.gates l = true) ∨ ∀ e ∈ es, p.den M e = .Boolean true := by
+  by_cases hrest : ∃ l ∈ rest, literalValue a b.gates l = true
+  · exact .inl hrest
+  · refine .inr fun e he => ?_
+    obtain ⟨l, hl, hle⟩ := Problem.exists_of_mem (forall₂_of_mapM h).flip e he
+    rw [literalOf_spec hb hle]
+    have : literalValue a b.gates l = false := by
+      by_contra hne
+      exact hrest ⟨l, hl, by simpa using hne⟩
+    simp [this]
+
+omit hp hM hb in
+theorem otherSide_sound {e x y : Nat} (h : otherSide (Context.of p) e x = some y) :
+    (Context.of p).isEquation e x y = true := by
+  unfold otherSide at h
+  unfold Context.isEquation
+  split at h
+  · next u v he =>
+    rw [he]
+    split at h
+    · next hu =>
+      cases h
+      rw [beq_iff_eq] at hu
+      simp [hu]
+    · split at h
+      · next hv =>
+        cases h
+        rw [beq_iff_eq] at hv
+        simp [hv]
+      · cases h
+  · cases h
+
+omit hb in
+theorem follow_sound : ∀ {path : List Nat} {x y : Nat}, follow (Context.of p) x path = some y →
+    (∀ e ∈ path, p.den M e = .Boolean true) → p.den M x = p.den M y
+  | [], _, _, h, _ => by cases h; rfl
+  | e :: path, x, y, h, hall => by
+    rw [follow, Option.bind_eq_some_iff] at h
+    obtain ⟨z, hz, h⟩ := h
+    simp only [List.mem_cons, forall_eq_or_imp] at hall
+    obtain ⟨c, hc, hiff⟩ := isEquation_sound hp hM (otherSide_sound hz)
+    have := hall.1.symm.trans hc
+    rw [SmtValue.Boolean.injEq] at this
+    exact (hiff.1 this.symm).trans (follow_sound h hall.2)
+
+/-- What an equation says, as a literal. -/
+theorem equation_literal {e x y l : Nat} (he : (Context.of p).isEquation e x y = true)
+    (hl : literalOf b e true = some l) :
+    literalValue a b.gates l = true ↔ p.den M x = p.den M y := by
+  obtain ⟨c, hc, hiff⟩ := isEquation_sound hp hM he
+  have := (literalOf_spec hb hl).symm.trans hc
+  rw [SmtValue.Boolean.injEq] at this
+  rw [← hiff, ← this]
+  simp
+
+/-- The same for a literal that says that it is false. -/
+theorem equation_literal_false {e x y l : Nat} (he : (Context.of p).isEquation e x y = true)
+    (hl : literalOf b e false = some l) :
+    literalValue a b.gates l = true ↔ p.den M x ≠ p.den M y := by
+  obtain ⟨c, hc, hiff⟩ := isEquation_sound hp hM he
+  have := (literalOf_spec hb hl).symm.trans hc
+  rw [SmtValue.Boolean.injEq] at this
+  rw [ne_eq, ← hiff, ← this]
+  simp
+
 /-- Two calls are equal, or one of the equations between their arguments is false. -/
 theorem congruence_sound {m n : Nat} {f g : Op} {xs ys : List Nat} {es : List (Option Nat)}
     {rest : List Nat} (hm : p.nodes[m]? = some ⟨f, xs⟩) (hn : p.nodes[n]? = some ⟨g, ys⟩)
@@ -215,17 +283,9 @@ theorem congruence_sound {m n : Nat} {f g : Op} {xs ys : List Nat} {es : List (O
     (hargs : areEqualIf (Context.of p) xs ys es = true)
     (hrest : (es.filterMap id).mapM (literalOf b · false) = some rest) :
     (∃ l ∈ rest, literalValue a b.gates l = true) ∨ p.den M m = p.den M n := by
-  by_cases h : ∃ l ∈ rest, literalValue a b.gates l = true
+  rcases all_true hb hrest with h | hall
   · exact .inl h
   right
-  have hall : ∀ e ∈ es.filterMap id, p.den M e = .Boolean true := by
-    intro e he
-    obtain ⟨l, hl, hle⟩ := Problem.exists_of_mem (forall₂_of_mapM hrest).flip e he
-    rw [literalOf_spec hb hle]
-    have : literalValue a b.gates l = false := by
-      by_contra hne
-      exact h ⟨l, hl, by simpa using hne⟩
-    simp [this]
   obtain ⟨hm', hm⟩ := Array.getElem?_eq_some_iff.1 hm
   obtain ⟨hn', hn⟩ := Array.getElem?_eq_some_iff.1 hn
   refine den_congr hp (Similar.refl M) hm' hn' (by rw [hm, hn, hop]) ?_ (.inl rfl) ?_
@@ -278,10 +338,25 @@ theorem Fact.clauses_hold (f : Fact) : ∀ c ∈ f.clauses (Context.of p) b, Cla
                 subst hc
                 rcases key with ⟨l', hl', h⟩ | key
                 · exact ⟨l', by simp [hl'], h⟩
-                · obtain ⟨d, hd, hiff⟩ := isEquation_sound hp hM he
-                  have := (literalOf_spec hb hl).symm.trans hd
-                  rw [SmtValue.Boolean.injEq, hiff.2 key] at this
-                  exact ⟨l, by simp, by simpa using this⟩
+                · exact ⟨l, by simp, (equation_literal hp hM hb he hl).2 key⟩
+              · simp
+            · simp
+          · next q r =>
+            split
+            · next k l c hk hl hc =>
+              split
+              · next hq =>
+                have h₁ := equation_literal hp hM hb (otherSide_sound hc) hk
+                have h₂ := equation_literal hp hM hb hq hl
+                intro d hd
+                rw [List.mem_singleton] at hd
+                subst hd
+                rcases key with h | key
+                · exact clause_of_rest h
+                · rw [key, ← h₂] at h₁
+                  simp only [ClauseHolds, List.mem_toArray, List.mem_cons, exists_eq_or_imp,
+                    literalValue_negated]
+                  cases hv : literalValue a b.gates k <;> simp_all
               · simp
             · simp
           · split
@@ -335,26 +410,123 @@ theorem Fact.clauses_hold (f : Fact) : ∀ c ∈ f.clauses (Context.of p) b, Cla
           intro c hc
           rw [List.mem_singleton] at hc
           subst hc
-          obtain ⟨d, hd, hiff⟩ := isEquation_sound hp hM (e := e) (x := x) (y := y)
-            (by unfold Context.isEquation; rw [he]; simp)
-          obtain ⟨d', hd', hiff'⟩ := isEquation_sound hp hM (e := q) (x := r) (y := s)
-            (by unfold Context.isEquation; rw [hq]; simp)
-          have h₁ := (literalOf_spec hb hl).symm.trans hd
-          have h₂ := (literalOf_spec hb hm).symm.trans hd'
-          rw [SmtValue.Boolean.injEq] at h₁ h₂
-          have hne := Cover.isDifference_sound hp hM h
-          cases hv : literalValue a b.gates l with
-          | true => exact ⟨l, by simp, hv⟩
-          | false =>
-            refine ⟨m, by simp, ?_⟩
-            rw [hv] at h₁
-            have hxy : p.den M x ≠ p.den M y := fun h => by
-              have := hiff.2 h
-              simp_all
-            have : d' ≠ true := fun h => hne hxy (hiff'.1 h)
-            cases hm' : literalValue a b.gates m <;> simp_all
+          have h₁ := equation_literal hp hM hb (x := x) (y := y)
+            (by unfold Context.isEquation; rw [he]; simp) hl
+          have h₂ := equation_literal_false hp hM hb (x := r) (y := s)
+            (by unfold Context.isEquation; rw [hq]; simp) hm
+          by_cases hxy : p.den M x = p.den M y
+          · exact ⟨l, by simp, h₁.2 hxy⟩
+          · exact ⟨m, by simp, h₂.2 (Cover.isDifference_sound hp hM h hxy)⟩
         · simp
       · simp
+    · simp
+  | chain x path result =>
+    unfold Fact.clauses
+    dsimp only
+    split
+    · next y hy =>
+      split
+      · next he =>
+        split
+        · next l rest hl hrest =>
+          intro c hc
+          rw [List.mem_singleton] at hc
+          subst hc
+          rcases all_true hb hrest with ⟨l', hl', h⟩ | hall
+          · exact ⟨l', by simp [hl'], h⟩
+          · exact ⟨l, by simp, (equation_literal hp hM hb he hl).2 (follow_sound hp hM hy hall)⟩
+        · simp
+      · simp
+    · simp
+  | apart d e =>
+    unfold Fact.clauses
+    dsimp only
+    split
+    · next all x y hd he =>
+      split
+      · next h =>
+        simp only [Bool.and_eq_true, bne_iff_ne, List.contains_iff_mem] at h
+        obtain ⟨⟨hxy, hx⟩, hy⟩ := h
+        split
+        · next l m hl hm =>
+          intro c hc
+          rw [List.mem_singleton] at hc
+          subst hc
+          have h₂ := equation_literal_false hp hM hb (x := x) (y := y)
+            (by unfold Context.isEquation; rw [he]; simp) hm
+          have hspec := spec_node hp hM hd
+          dsimp only at hspec
+          generalize hv : p.den M d = v at hspec
+          cases hspec with
+          | @distinct _ v hiff =>
+            have h₁ := (literalOf_spec hb hl).symm.trans hv
+            rw [SmtValue.Boolean.injEq] at h₁
+            cases v with
+            | false => exact ⟨l, by simp, by simpa using h₁⟩
+            | true =>
+              refine ⟨m, by simp, h₂.2 ?_⟩
+              have : Std.Symm fun x y => p.den M x ≠ p.den M y := ⟨fun _ _ h => h.symm⟩
+              exact (List.pairwise_map.1 (hiff.1 rfl)).forall hx hy hxy
+        · simp
+      · simp
+    · simp
+  | repeated d =>
+    unfold Fact.clauses
+    dsimp only
+    split
+    · next all hd =>
+      split
+      · simp
+      · next hrepeated =>
+        split
+        · next l hl =>
+          intro c hc
+          rw [List.mem_singleton] at hc
+          subst hc
+          have hspec := spec_node hp hM hd
+          dsimp only at hspec
+          generalize hv : p.den M d = v at hspec
+          cases hspec with
+          | @distinct _ v hiff =>
+            have h₁ := (literalOf_spec hb hl).symm.trans hv
+            rw [SmtValue.Boolean.injEq] at h₁
+            cases v with
+            | false => exact ⟨l, by simp, by simpa using h₁⟩
+            | true => exact absurd (List.Pairwise.of_map _ (fun _ _ h h' => h (by rw [h'])) (hiff.1 rfl)) hrepeated
+        · simp
+    · simp
+  | choice i e isFirst =>
+    unfold Fact.clauses
+    dsimp only
+    split
+    · next c x y hi =>
+      have hspec := spec_node hp hM hi
+      simp only [List.map_cons, List.map_nil] at hspec
+      -- What the node is, for a condition with this value.
+      have key : ∀ d : Bool, p.den M c = .Boolean d →
+          p.den M i = if d = true then p.den M x else p.den M y := by
+        intro d hd
+        rw [hd] at hspec
+        generalize p.den M i = v at hspec
+        cases hspec
+        rfl
+      cases isFirst <;> simp only [Bool.false_eq_true, ite_false, ite_true, Bool.not_true,
+        Bool.not_false]
+      all_goals
+        split
+        · next he =>
+          split
+          · next l m hl hm =>
+            intro d hd
+            rw [List.mem_singleton] at hd
+            subst hd
+            have h₁ := key _ (literalOf_spec hb hl)
+            have h₂ := equation_literal hp hM hb he hm
+            cases hv : literalValue a b.gates l with
+            | true => exact ⟨l, by simp, hv⟩
+            | false => exact ⟨m, by simp, h₂.2 (by simpa [hv] using h₁)⟩
+          · simp
+        · simp
     · simp
 
 end

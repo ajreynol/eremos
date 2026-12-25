@@ -91,7 +91,7 @@ class Generator:
                     self.names[sort].append(name)
                 self.functions += [(selector, [sort], s) for selector, s in fields]
         self.quantifiers = self.rng.random() < 0.3
-        # Some scripts are only about words, and arrays and functions of them.
+        # Some scripts are only about words, terms of declared sorts, and arrays and functions of these.
         self.wired = self.rng.random() < 0.2
         if self.wired:
             self.only_wires()
@@ -100,14 +100,15 @@ class Generator:
         rng = self.rng
         widths = rng.sample([1, 2, 3, 4, 5, 6, 8], rng.randint(1, 2))
         flat = ["Bool", *map(word, widths)]
-        self.declared, self.datatypes, self.base = [], {}, {}
+        self.declared = ["U", "|a sort|"][:rng.choice([0, 0, 1, 1, 2])]
+        self.datatypes, self.base = {}, {}
         self.functions, self.declarations, self.quantifiers = [], [], False
         self.arrays = {}
         for _ in range(rng.randint(1, 2)):
             index = rng.choice(flat if rng.random() < 0.2 else flat[1:])
             element = rng.choice(flat if rng.random() < 0.3 else flat[1:])
             self.arrays[f"(Array {index} {element})"] = index, element
-        self.sorts = [*self.arrays, *flat]
+        self.sorts = [*self.arrays, *self.declared, *flat]
         self.names = {s: [] for s in self.sorts}
 
     def declare_datatypes(self):
@@ -241,7 +242,7 @@ class Generator:
     def equations(self):
         """A question about equations between a few constants, some of them arguments themselves."""
         rng = self.rng
-        sort = rng.choice(self.declared + ["Int", "Bool"])
+        sort = rng.choice(self.declared + ["Bool" if self.wired else "Int", "Bool"])
         names = [f"point{i}" for i in range(rng.randint(3, 6))]
         lines = ["(push 1)"] + [f"(declare-const {x} {sort})" for x in names]
         lines += [f"(declare-fun move ({sort}) {sort})", f"(declare-fun mark (Bool) {sort})"]
@@ -258,6 +259,72 @@ class Generator:
         for _ in range(rng.randint(2, 3 * len(names))):
             lines.append(f"(assert (or {' '.join(equation() for _ in range(rng.randint(1, 3)))} false))")
         return lines + ["(check-sat)", "(pop 1)"]
+
+    def table(self):
+        """A question about an operation on a few constants, which are nearly all the values it has."""
+        rng = self.rng
+        sort = rng.choice(self.declared)
+        points = [f"point{i}" for i in range(rng.randint(2, 4))]
+        lines = ["(push 1)"] + [f"(declare-const {x} {sort})" for x in points]
+        lines += [f"(declare-fun product ({sort} {sort}) {sort})",
+                  f"(declare-fun inverse ({sort}) {sort})", f"(declare-fun good ({sort}) Bool)"]
+        if rng.random() < 0.8:
+            lines.append(f"(assert (distinct {' '.join(points)}))")
+
+        def term(depth):
+            if depth == 0:
+                return rng.choice(points)
+            kind = rng.random()
+            if kind < 0.6:
+                return f"(product {term(depth - 1)} {term(depth - 1)})"
+            if kind < 0.9:
+                return f"(inverse {term(depth - 1)})"
+            return f"(ite (good {rng.choice(points)}) {term(depth - 1)} {term(depth - 1)})"
+
+        def equation(a, b):
+            return rng.choice([f"(= {a} {b})", f"(= {b} {a})"])
+
+        for t in [f"(product {x} {y})" for x in points for y in points] + [f"(inverse {x})" for x in points]:
+            if rng.random() < 0.95:
+                some = points if rng.random() < 0.9 else rng.sample(points, len(points) - 1)
+                parts = [equation(t, x) for x in some]
+                lines.append(f"(assert (or {' '.join(parts)}))" if len(parts) > 1 else f"(assert {parts[0]})")
+        for form in ["(product {x} {y})", "(product {y} {x})"]:
+            if rng.random() < 0.6:
+                for x in points:
+                    row = [form.format(x=x, y=y) for y in points]
+                    lines.append(f"(assert (distinct {' '.join(row)}))")
+        for _ in range(rng.randint(1, 6)):
+            x, y, z = (rng.choice(points) for _ in range(3))
+            text = rng.choice([
+                equation(term(2), term(rng.randint(0, 2))), equation(term(1), term(rng.randint(0, 1))),
+                f"(good {term(rng.randint(0, 2))})", equation(f"(product {x} (inverse {x}))", y),
+                equation(f"(product {x} (product {y} {z}))", f"(product (product {x} {y}) {z})"),
+                equation(f"(product {x} {x})", x), f"(= (good {term(1)}) (good {term(1)}))"])
+            lines.append(f"(assert {text if rng.random() < 0.7 else f'(not {text})'})")
+        return lines + ["(check-sat)", "(pop 1)"]
+
+    def branches(self):
+        """A row of disjunctions that make two terms equal, over different terms in between."""
+        rng = self.rng
+        sort = rng.choice(self.declared)
+        ends = [f"end{i}" for i in range(rng.randint(2, 5))]
+        names, lines = list(ends), []
+        for a, b in zip(ends, ends[1:]):
+            branches = []
+            for _ in range(rng.randint(2, 3)):
+                between = [f"between{len(names) + i}" for i in range(rng.randint(0, 2))]
+                names += between
+                way = [a, *between, b]
+                steps = [rng.choice([f"(= {x} {y})", f"(= {y} {x})"]) for x, y in zip(way, way[1:])]
+                if len(steps) > 1 and rng.random() < 0.05:
+                    steps.pop()
+                rng.shuffle(steps)
+                branches.append(f"(and {' '.join(steps)})" if len(steps) > 1 else steps[0])
+            lines.append(f"(assert (or {' '.join(branches)}))")
+        a, b = (ends[0], ends[-1]) if rng.random() < 0.7 else rng.sample(names, 2)
+        lines.append(f"(assert (not (= {a} {b})))")
+        return ["(push 1)", *(f"(declare-const {x} {sort})" for x in names), *lines, "(check-sat)", "(pop 1)"]
 
     def elements(self):
         """A formula about arrays that is often valid, or the opposite of a valid one."""
@@ -309,6 +376,8 @@ class Generator:
         def atom():
             sort = rng.choice(self.sorts)
             text = f"(= {side(sort, 2)} {side(sort, rng.randint(0, 2))})"
+            if sort in self.declared and rng.random() < 0.2:
+                text = f"(distinct {' '.join(side(sort, 1) for _ in range(rng.randint(3, 4)))})"
             return f"(not {text})" if rng.random() < 0.4 else text
 
         for _ in range(rng.randint(2, 9)):
@@ -1029,8 +1098,11 @@ class Generator:
             self.lines += self.renamed()
         for _ in range(10 if self.datatypes else 0):
             self.lines += self.nested()
-        for _ in range(0 if self.wired else 6):
+        for _ in range(6 if self.declared or not self.wired else 0):
             self.lines += self.equations()
+        for _ in range((12 if self.wired else 4) if self.declared else 0):
+            self.lines += self.table()
+            self.lines += self.branches()
         for _ in range(25 if self.wired else 0):
             self.lines += self.calls()
         for _ in range(6 if self.words() else 0):

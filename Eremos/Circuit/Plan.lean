@@ -22,7 +22,7 @@ def roots (t : Context) : Array Nat :=
 /-- For each constant, a node with the same value, and the equation that says so. -/
 private def candidates (t : Context) (roots : Array Nat) : Array (Option (Nat × Nat)) := Id.run do
   let nodes := t.problem.nodes
-  let isOpen (i : Nat) : Bool := nodes[i]!.op matches .const .. | .apply ..
+  let isOpen (i : Nat) : Bool := nodes[i]!.op matches .const .. | .apply .. && !t.isElement i
   let mut replaced := Array.replicate nodes.size none
   for a in roots do
     if t.isTrue a then
@@ -90,6 +90,12 @@ structure Planner where
   indices : Array Nat := #[]
   /-- Arrays whose parts have been looked at. -/
   arrays : Std.HashSet Nat := {}
+  /-- Terms of declared sorts. -/
+  elements : Array Nat := #[]
+  /-- Equations between terms of declared sorts. -/
+  links : Array Nat := #[]
+  /-- Nodes that say that terms are distinct. -/
+  distincts : Array Nat := #[]
   /-- How often a call was one of two that are not equal but should be. -/
   hits : Std.HashMap Nat Nat := {}
 deriving Inhabited
@@ -110,21 +116,23 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   | some i => (i, s)
   | none =>
     let { context, index, replaced, state, steps, waiting, calls, equations, indices, arrays,
-          hits } := s
+          elements, links, distincts, hits } := s
     let { problem, sorts, known, sums } := context
     let { nodes, asserts, patterns } := problem
+    let { values, isRefuted } := known
     let i := nodes.size
     (i, {
       context := { problem := { nodes := nodes.push n, asserts, patterns }, sorts := sorts.push sort
-                   known := { known with values := known.values.push none }, sums }
+                   known := { values := values.push none, isRefuted }, sums }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
-      steps, waiting, calls, equations, indices, arrays, hits })
+      steps, waiting, calls, equations, indices, arrays, elements, links, distincts, hits })
 
 /-- A node that says that two terms are equal. -/
 def equation (s : Planner) (x y : Nat) : Nat × Planner :=
-  match s.index[(⟨.eq, [y, x]⟩ : Node)]? with
-  | some e => (e, s)
-  | none => s.add ⟨.eq, [x, y]⟩ .bool
+  match s.index[(⟨.eq, [x, y]⟩ : Node)]?, s.index[(⟨.eq, [y, x]⟩ : Node)]? with
+  | some e, some f => (min e f, s)
+  | some e, none | none, some e => (e, s)
+  | none, none => s.add ⟨.eq, [x, y]⟩ .bool
 
 /-- A node that reads an array. -/
 def read (s : Planner) (a i : Nat) : Nat × Planner :=
@@ -137,6 +145,15 @@ def visitCall (s : Planner) (i : Nat) : Planner :=
   match s.context.problem.nodes[i]! with
   | ⟨.apply .., args⟩ => { s with waiting := s.waiting ++ args.toArray, calls := s.calls.push i }
   | _ => s
+
+/-- Look at a term of a declared sort. -/
+def visitElement (s : Planner) (i : Nat) : Planner :=
+  if s.state.get! i != 0 then s
+  else
+    let s := { s with state := s.state.set! i 2, elements := s.elements.push i }
+    match s.context.problem.nodes[i]! with
+    | ⟨.ite, args⟩ => { s with waiting := s.waiting ++ args.toArray }
+    | _ => s.visitCall i
 
 /-- Look at the terms in an array later, so that its value can be computed. -/
 partial def visitArray (s : Planner) (a : Nat) : Planner :=
@@ -180,7 +197,13 @@ def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
   | none, ⟨.eq, [x, y]⟩ =>
     if s.context.sort x matches some (.array ..) then
       (.node i, [], { (s.visitArray x).visitArray y with equations := s.equations.push i })
+    else if s.context.isElement x then
+      let (e, s) := s.equation x y
+      if e != i then (.same i e .mirrored, [e], s) else
+      (.node i, [], { s with links := s.links.push i, waiting := (s.waiting.push x).push y })
     else (.node i, [x, y], s)
+  | none, ⟨.distinct, args⟩ =>
+    (.node i, [], { s with distincts := s.distincts.push i, waiting := s.waiting ++ args.toArray })
   | none, n => (.node i, n.args, s)
 
 /-- Whether a term has wires. -/
@@ -212,7 +235,8 @@ partial def visitAll (s : Planner) : Planner :=
   if s.waiting.isEmpty then s
   else
     let i := s.waiting.back!
-    ({ s with waiting := s.waiting.pop }.visit i).visitAll
+    let s := { s with waiting := s.waiting.pop }
+    (if s.context.isElement i then s.visitElement i else s.visit i).visitAll
 
 end Planner
 

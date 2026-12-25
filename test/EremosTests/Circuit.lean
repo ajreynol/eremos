@@ -164,6 +164,66 @@ def u (name : String) : Node := ⟨.const name (.declared 0), []⟩
 def k (i : Nat) : Node := ⟨.apply "k" [.declared 0] (.word 8), [i]⟩
 #guard isSat [u "c", u "d", k 0, k 1, ⟨.eq, [2, 3]⟩, ⟨.not, [4]⟩] [5]
 
+/-! ## Terms of declared sorts -/
+
+def eq (a b : Nat) : Node := ⟨.eq, [a, b]⟩
+def no (a : Nat) : Node := ⟨.not, [a]⟩
+def or (a b : Nat) : Node := ⟨.or, [a, b]⟩
+def and (a b : Nat) : Node := ⟨.and, [a, b]⟩
+def next (i : Nat) : Node := ⟨.apply "next" [.declared 0] (.declared 0), [i]⟩
+def times (i j : Nat) : Node := ⟨.apply "times" [.declared 0, .declared 0] (.declared 0), [i, j]⟩
+
+-- Equations that follow from others, also in the other order.
+def three : List Node :=
+  [u "c", u "d", u "e", eq 0 1, eq 2 1, eq 0 2, no 5, eq 1 0, no 7, ⟨.distinct, [0, 1, 2]⟩,
+    ⟨.distinct, [0, 1, 0]⟩, no 9]
+#guard isUnsat three [3, 4, 6]
+#guard isSat three [3, 6]
+#guard isUnsat three [3, 8]
+#guard isSat three [9]
+#guard isUnsat three [9, 4]
+#guard isUnsat three [10]
+-- Functions of equal terms are equal, also in terms that nothing compares.
+def fives : List Node :=
+  [u "c", next 0, next 1, next 2, next 3, next 4, eq 3 0, eq 5 0, eq 1 0, no 8]
+#guard isUnsat fives [6, 7, 9]
+#guard isSat fives [6, 9]
+#guard isSat fives [7, 9]
+#guard isUnsat [u "c", u "d", k 0, k 1, eq 2 3, no 4, eq 0 1] [5, 6]
+#guard isUnsat [u "c", u "d", next 0, k 1, k 2, eq 1 2, eq 3 4, no 6] [5, 7]
+-- A term that depends on a condition.
+def either : List Node := [u "c", u "d", p, ⟨.ite, [2, 0, 1]⟩, eq 3 0, no 4, eq 3 1, no 6]
+#guard isSat either [5]
+#guard isUnsat either [2, 5]
+#guard isUnsat either [5, 7]
+-- With two values, three terms cannot all differ, and `next` changes both or keeps one.
+def two : List Node :=
+  [u "zero", u "one", eq 0 1, no 2, u "c", eq 4 0, eq 4 1, or 5 6, next 0, eq 8 0, eq 8 1, or 9 10,
+    next 1, eq 12 0, eq 12 1, or 13 14, next 4, eq 16 4, no 17, next 16, eq 19 4, no 20, no 9, no 14]
+#guard isSat two [3, 7, 11, 15, 18]
+#guard isSat two [3, 7, 11, 15, 21]
+#guard isUnsat two [3, 7, 11, 15, 22, 23, 17]
+#guard isUnsat two [3, 7, 11, 15, 18, 21, 22, 23]
+#guard isUnsat [u "zero", u "one", eq 0 1, no 2, times 0 1, times 1 0, eq 4 0, eq 4 1, or 6 7,
+  eq 5 0, eq 5 1, or 9 10, eq 4 5, no 12, times 4 5, times 5 4, eq 14 15, no 16] [3, 8, 11, 13, 17, 6, 9]
+
+/-- A row of disjunctions, each of which makes two terms equal over one of two others. -/
+def row (n : Nat) : List Node × List Nat := Id.run do
+  let mut nodes := #[u "start"]
+  let mut asserts := []
+  let mut last := 0
+  for i in [0:n] do
+    let k := nodes.size
+    nodes := nodes ++ #[u s!"left{i}", u s!"right{i}", u s!"end{i}", eq last k, eq k (k + 2),
+      eq last (k + 1), eq (k + 2) (k + 1), and (k + 3) (k + 4), and (k + 5) (k + 6), or (k + 7) (k + 8)]
+    asserts := (k + 9) :: asserts
+    last := k + 2
+  let k := nodes.size
+  return ((nodes.push (eq 0 last)).push (no k) |>.toList, (k + 1) :: asserts)
+#guard isUnsat (row 1).1 (row 1).2
+#guard isUnsat (row 30).1 (row 30).2
+#guard isSat (row 30).1 (row 30).2.dropLast
+
 /-! ## What the engine must not answer -/
 
 -- Integers are not about bits, and the engine says that it can do nothing for them.
@@ -227,11 +287,39 @@ def reads : Problem := problem twoReads.dropLast []
 def readSteps : List Step := [.node 1, .node 2, .node 3, .node 4, .node 5]
 -- Two clauses for each bit, but only if it is said when the indices are equal.
 #guard factClauses (problem (twoReads ++ [⟨.eq, [1, 2]⟩]) []) (readSteps ++ [.node 11])
-  (.congruence 3 4 [none, some 11] none) == 16
-#guard factClauses reads readSteps (.congruence 3 4 [none, none] none) == 0
-#guard factClauses reads readSteps (.congruence 3 4 [none, some 5] none) == 0
-#guard factClauses reads readSteps (.congruence 3 4 [none] none) == 0
-#guard factClauses reads readSteps (.congruence 1 2 [] none) == 0
+  (.congruence 3 4 [none, some 11] .wires) == 16
+#guard factClauses reads readSteps (.congruence 3 4 [none, none] .wires) == 0
+#guard factClauses reads readSteps (.congruence 3 4 [none, some 5] .wires) == 0
+#guard factClauses reads readSteps (.congruence 3 4 [none] .wires) == 0
+#guard factClauses reads readSteps (.congruence 1 2 [] .wires) == 0
+-- One clause for each fact about terms of declared sorts, but only if it is right.
+def terms : Problem := problem
+  [u "c", u "d", u "e", eq 0 1, eq 2 1, eq 0 2, ⟨.distinct, [0, 1]⟩, ⟨.distinct, [0, 1, 0]⟩, p,
+    ⟨.ite, [8, 0, 1]⟩, eq 9 0, next 0, next 1, eq 11 12, eq 11 2, eq 12 2, eq 12 0] []
+def termSteps : List Step := [3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16].map .node
+def isFact (fact : Fact) : Bool := factClauses terms termSteps fact == 1
+#guard isFact (.chain 0 [3, 4] 5)
+#guard isFact (.chain 2 [4, 3] 5)
+#guard !isFact (.chain 0 [3] 5)
+#guard !isFact (.chain 0 [4, 3] 5)
+#guard !isFact (.chain 1 [3, 4] 5)
+#guard !isFact (.chain 0 [3, 4] 8)
+#guard isFact (.apart 6 3)
+#guard !isFact (.apart 6 5)
+#guard !isFact (.apart 5 3)
+#guard isFact (.repeated 7)
+#guard !isFact (.repeated 6)
+#guard isFact (.choice 9 10 true)
+#guard !isFact (.choice 9 10 false)
+#guard !isFact (.choice 9 3 true)
+#guard isFact (.congruence 11 12 [some 3] (.equal 13))
+#guard !isFact (.congruence 11 12 [some 4] (.equal 13))
+#guard !isFact (.congruence 11 12 [none] (.equal 13))
+#guard !isFact (.congruence 11 12 [some 3] (.equal 14))
+#guard isFact (.congruence 11 12 [some 3] (.implied 14 15))
+#guard !isFact (.congruence 11 12 [some 3] (.implied 15 14))
+#guard !isFact (.congruence 11 12 [some 3] (.implied 14 16))
+#guard !isFact (.congruence 11 12 [some 3] .wires)
 -- The step says why a read is another term, and is ignored if that is not so.
 def wires (p : Problem) (steps : List Step) (i : Nat) : Bool :=
   let t := Context.of p
@@ -241,5 +329,8 @@ def written : Problem := problem [a, x 8, y 8, write 0 1 2, read 3 1, read 3 2, 
 #guard !wires written [.node 2, .same 5 2 .written] 5
 #guard !wires written [.node 2, .node 6, .same 5 6 .kept] 5
 #guard !wires written [.node 2, .same 4 2 (.equation 0)] 4
+def mirrored : Problem := problem [u "c", u "d", u "e", eq 0 1, eq 1 0, eq 2 0] []
+#guard wires mirrored [.node 3, .same 4 3 .mirrored] 4
+#guard !wires mirrored [.node 3, .same 5 3 .mirrored] 5
 
 end EremosTests.Circuit
