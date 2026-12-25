@@ -33,5 +33,6 @@ import Eremos.Sexp
 import Eremos.Solve
 import Eremos.Text
 import Eremos.TextOp
+import Eremos.TextSet
 import Eremos.Word
 import Eremos.WordRules

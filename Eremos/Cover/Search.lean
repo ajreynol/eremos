@@ -415,6 +415,7 @@ def linkFacts (p : Problem) (links : List Link) (e : Nat) (s : Search) : List (N
   let value (u : Nat) : List (Nat × Dom) :=
     match (before s u e).1 with
     | .real S => if S.point?.isSome then (Dom.real S).facts.map ((u, ·)) else []
+    | .text (.only s) => [(u, .text (.only s))]
     | d => match d.point? with
       | some n => (Dom.num (.point n)).facts.map ((u, ·))
       | none => []
@@ -1691,9 +1692,9 @@ def incomplete (ctx : Context) (s : Search) : Option (Nat × Dom) × List Reques
     if seen.contains r || s.classes.built[r]!.isSome then continue
     seen := seen.insert r
     match s.doms[t]!, s.doms[t]!.single? with
-    | _, some c => found := .unfold t c.toNat :: found
+    | _, some (.constructor c) => found := .unfold t c :: found
     | .oneOf n set, none => return (some (t, .oneOf n (2 ^ Bits.lowestOne set)), [])
-    | _, none => pure ()
+    | _, _ => pure ()
   return (none, found.reverse)
 
 /-- What the cell needs to know of the elements of arrays: those that are written, those that are
@@ -1812,11 +1813,11 @@ partial def codeOf (ctx : Context) (s : Search) (t : Nat) : StateM Codes Nat := 
   | some (.datatype d) =>
     if let some code := (← get).known[r]? then return code
     modify fun codes => { codes with known := codes.known.insert r (2 * r) }
-    if let some c := s.doms[t]!.single? then
-      if let some fields := fieldsOf ctx s d c.toNat t then
+    if let some (.constructor c) := s.doms[t]!.single? then
+      if let some fields := fieldsOf ctx s d c t then
         let fields ← fields.mapM (codeOf ctx s)
         return ← modifyGet fun codes =>
-          let key := (c.toNat, fields)
+          let key := (c, fields)
           let code := codes.built.getD key (2 * r)
           (code, { known := codes.known.insert r code, built := codes.built.insertIfNew key code })
   | _ => pure ()

@@ -58,7 +58,7 @@ inductive Undo where
   Later merges can have reversed it. -/
   | merge (small a b : Nat)
   | application (key : Nat × List Nat)
-  | value (key : Srt × Int)
+  | value (key : Srt × Dom.Single)
   | known (root : Nat)
   | built (root : Nat)
   | distinct (root : Nat)
@@ -75,7 +75,7 @@ structure Classes where
   application of the function. -/
   applications : Std.HashMap (Nat × List Nat) Nat := {}
   /-- An argument of a function with each value. -/
-  values : Std.HashMap (Srt × Int) Nat := {}
+  values : Std.HashMap (Srt × Dom.Single) Nat := {}
   /-- A term with a single value or constructor in each class, by its root. -/
   known : Array (Option Nat) := #[]
   /-- An application of a constructor in each class, by its root. -/

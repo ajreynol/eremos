@@ -536,7 +536,7 @@ def contained (links : List Link) (terms : List (Nat × Nat)) : List (Nat × Dom
 #guard (Dom.oneOf 3 5).complement (.oneOf 3 4) == .oneOf 3 1
 #guard ((Dom.oneOf 3 5).meet (.oneOf 3 2)).isEmpty
 #guard ((Dom.oneOf 3 5).meet .empty).isEmpty
-#guard (Dom.oneOf 3 4).single? == some 2 && (Dom.oneOf 3 5).single? == none
+#guard (Dom.oneOf 3 4).single? == some (.constructor 2) && (Dom.oneOf 3 5).single? == none
 
 /-! ## Bit-vectors, which are too wide to try all values -/
 

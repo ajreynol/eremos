@@ -105,6 +105,17 @@ def holds (assertions : List String) : Bool :=
 #guard Script.output "(assert (= (str.len \"ab\") 3)) (check-sat)" == ["unsat"]
 #guard Script.output "(assert (str.in_re \"ab\" (re.+ (str.to_re \"a\")))) (check-sat)" == ["unsat"]
 
+/-! ## Known strings -/
+
+-- Different literals are different, and what is known of the arguments gives the value.
+#guard Script.output "(declare-const x String) (assert (= x \"a\")) (assert (= x \"b\"))
+  (check-sat)" == ["unsat"]
+#guard Script.output "(declare-const x String) (declare-const y String) (assert (= x y))
+  (assert (= y \"ab\")) (assert (= (str.len x) 3)) (check-sat)" == ["unsat"]
+#guard Script.output "(declare-const x String) (declare-const b Bool)
+  (assert (= x (ite b \"a\" \"b\"))) (assert (distinct x \"a\")) (assert (distinct x \"b\"))
+  (check-sat)" == ["unsat"]
+
 /-! ## Declarations of regular expressions -/
 
 -- An assertion says later what the expression is, but before anything is asked.

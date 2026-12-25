@@ -20,6 +20,7 @@ import EremosProofs.Rules
 import EremosProofs.Semantics
 import EremosProofs.Text
 import EremosProofs.TextOp
+import EremosProofs.TextSet
 import EremosProofs.Value
 import EremosProofs.Word
 import EremosProofs.WordRules

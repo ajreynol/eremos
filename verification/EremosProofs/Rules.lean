@@ -448,6 +448,25 @@ theorem impliedRealEq_sound {r : Itv} {a b : Nat} {S T : Span} (hne : r.isFalse 
     rw [Span.eq_of_point? hT hq, hq']
   · simp
 
+omit hv in
+theorem impliedTextEq_sound {r : Itv} {a b : Nat} {x y : Dom} (hne : r.isFalse = true → v a ≠ v b)
+    (ha : v a ∈ x) (hb : v b ∈ y) (hax : ∃ s, v a = textValue s) (hbx : ∃ s, v b = textValue s) :
+    ∀ z ∈ impliedTextEq r a b x y, v z.1 ∈ z.2 := by
+  obtain ⟨s, hs⟩ := hax
+  obtain ⟨t, ht⟩ := hbx
+  simp only [impliedTextEq, List.forall_mem_append]
+  constructor <;> split
+  · next u hu =>
+    simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq, ht]
+    refine fun h => Dom.mem_text_of (TextSet.has_except.2 fun hm => hne h ?_)
+    rw [Dom.eq_of_text? ha hu, ht, List.mem_singleton.1 hm]
+  · simp
+  · next u hu =>
+    simp only [forall_mem_given, List.mem_cons, List.not_mem_nil, or_false, forall_eq, hs]
+    refine fun h => Dom.mem_text_of (TextSet.has_except.2 fun hm => hne h ?_)
+    rw [Dom.eq_of_text? hb hu, hs, List.mem_singleton.1 hm]
+  · simp
+
 theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
     (ht : __smtx_typeof_value (v a) = __smtx_typeof_value (v b)) (h : c = true ↔ v a = v b) :
     ∀ z ∈ impliedByOp get i ⟨.eq, [a, b]⟩, v z.1 ∈ z.2 := by
@@ -482,6 +501,10 @@ theorem eq_sound {a b : Nat} {c : Bool} (hc : v i = .Boolean c)
     · simp
   · split
     · next S T hS hT => exact impliedRealEq_sound ne_of_false (hS ▸ ha) (hT ▸ hb)
+    · next S T hS hT =>
+      obtain ⟨s, hs, _⟩ := Dom.mem_text.1 (hS ▸ ha)
+      obtain ⟨t, ht, _⟩ := Dom.mem_text.1 (hT ▸ hb)
+      exact impliedTextEq_sound ne_of_false ha hb ⟨s, hs⟩ ⟨t, ht⟩
     · simp
 
 theorem ite_sound {c a b : Nat} {t : Bool} (hc : v c = .Boolean t)
@@ -540,6 +563,89 @@ theorem test_sound {a : Nat} {d : Datatype} {c : Nat} {u : SmtValue} {b : Bool} 
         simpa using hmem
     · simp
 
+omit hv in
+/-- A domain with one value says what the value is. -/
+theorem eq_of_value? {d : Dom} {s : Srt} {u w : Val} (hw : w.IsPlain s) (hd : w.plain ∈ d)
+    (h : d.value? s = some u) : w = u := by
+  cases hw with
+  | bool => simp [Dom.value?] at h
+  | int n =>
+    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 h
+    have := Dom.num?_of_point? hd hm
+    rw [Val.plain, num?_numeral, Option.some.injEq] at this
+    rw [this]
+  | @text t _ =>
+    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 h
+    rw [textValue_inj (Dom.eq_of_text? hd hm)]
+
+theorem mapM_value? : ∀ {args : List Nat} {ss : List Srt} {vs ws : List Val},
+    List.Forall₂ Val.IsPlain ws ss → args.map v = ws.map Val.plain →
+    ((args.zip ss).mapM fun (a, s) => (get a).value? s) = some vs → ws = vs
+  | [], _, vs, ws, _, hargs, h => by
+    obtain rfl := List.map_eq_nil_iff.1 hargs.symm
+    simpa using h
+  | a :: args, _, vs, [], _, hargs, _ => by simp at hargs
+  | a :: args, _, vs, w :: ws, .cons hw hws, hargs, h => by
+    rw [List.map_cons, List.map_cons, List.cons.injEq] at hargs
+    rw [List.zip_cons_cons, List.mapM_cons] at h
+    simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨u, hu, us, hus, rfl⟩ := h
+    rw [eq_of_value? hw (hargs.1 ▸ hv a) hu, mapM_value? hws hargs.2 hus]
+
+omit hv in
+theorem range_sound {f : TextOp} {vs : List Val} {w : Val} (h : f.Means vs w)
+    (hw : w.IsPlain f.result) (hf : f.result = .int) : w.plain ∈ Dom.num f.range := by
+  obtain ⟨n, rfl⟩ := (hf ▸ hw).eq_int
+  refine Dom.mem_num_of (num?_numeral n) ?_
+  cases h with
+  | difference => exact Itv.mem_top n
+  | value h =>
+    unfold TextOp.value at h
+    split at h <;> simp only [Option.some.injEq, Val.int.injEq, reduceCtorEq] at h
+    all_goals subst h; simp only [TextOp.range]
+    · exact Itv.mem_atLeast.2 (by omega)
+    · refine Itv.mem_atLeast.2 ?_
+      unfold Text.indexOf
+      split
+      · omega
+      · split <;> omega
+    · refine Itv.mem_mk.2 ⟨?_, ?_⟩ <;> simp only [Option.some.injEq, forall_eq'] <;>
+        unfold Text.toCode <;> split <;> (try split) <;> omega
+    · refine Itv.mem_atLeast.2 ?_
+      unfold Text.toInt
+      split <;> omega
+    · refine Itv.mem_atLeast.2 ?_
+      unfold Regex.indexIn
+      split
+      · omega
+      · split <;> omega
+
+theorem impliedText_sound {f : TextOp} {args : List Nat} (h : Op.Spec (.text f) (args.map v) (v i)) :
+    ∀ z ∈ impliedText get i f args, v z.1 ∈ z.2 := by
+  generalize hargs : args.map v = us at h
+  generalize hi : v i = w at h
+  cases h with
+  | @text _ vs w hvs h hw =>
+    simp only [impliedText, List.forall_mem_append, forall_mem_given, beq_iff_eq, List.mem_cons,
+      List.not_mem_nil, or_false, forall_eq, hi]
+    refine ⟨range_sound h hw, ?_⟩
+    split
+    · next us hus =>
+      obtain rfl := mapM_value? hv hvs hargs hus
+      split
+      · next d hd =>
+        obtain ⟨u, hu, hd⟩ := Option.bind_eq_some_iff.1 hd
+        obtain rfl := (TextOp.eval_spec hu).2.2 _ h
+        simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq, hi]
+        generalize f.result = s at hw
+        cases hw <;> simp only [Val.dom, Option.some.injEq] at hd <;> subst hd
+        · exact Dom.mem_bool.2 rfl
+        · next n => exact Dom.mem_num_of (num?_numeral n) (Itv.mem_point.2 rfl)
+        · next s _ => exact Dom.mem_text_of (TextSet.has_only.2 rfl)
+      · simp
+    · simp
+
 theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
     ∀ z ∈ impliedByOp get i n, v z.1 ∈ z.2 := by
   obtain ⟨op, args⟩ := n
@@ -549,7 +655,8 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
   generalize hi : v i = w at h
   have hmod (n w : Nat) : n % 2 ^ w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
   cases h with
-  | const | apply | var | «forall» | witness | read | write | difference | text =>
+  | text => exact impliedText_sound hv hspec
+  | const | apply | var | «forall» | witness | read | write | difference =>
     simp [impliedByOp, impliedReal, impliedNum, impliedWord]
   | real | realAdd | realMul | realLe | realDiv | toReal | floor =>
     simpa only [impliedByOp, impliedNum, impliedWord, List.map_nil, List.append_nil]

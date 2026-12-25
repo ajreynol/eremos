@@ -178,7 +178,7 @@ def code (v : View) (t : Nat) : Nat :=
   | some n =>
     -- The value of an atom changes often, so its class is only that of the value for arguments.
     if v.graph.sorts[t]! == some .bool then
-      2 * ((v.classes.values[(Srt.bool, n)]?).elim (v.root t) v.root)
+      2 * ((v.classes.values[(Srt.bool, Dom.Single.int n)]?).elim (v.root t) v.root)
     else if 0 ≤ n then 4 * n.toNat + 1 else 4 * (-n).toNat + 3
 
 /-- The number for the class of an application. That of an atom does not depend on its value. -/

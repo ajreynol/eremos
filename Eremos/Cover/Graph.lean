@@ -15,10 +15,11 @@ Nothing here is proven. The checker computes everything again for the last graph
 namespace Eremos.Cover
 
 /-- Whether an operator is a function whose values the search compares: a declared function,
-one of a datatype or one of arrays. -/
+one of a datatype, of arrays or of strings. -/
 def _root_.Eremos.Op.isFunction : Op → Bool
   | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder | .realDiv => true
   | .read | .write | .difference => true
+  | .text f => f.params != []
   | _ => false
 
 /-- Ground nodes that the search looks up by what they are, in order. -/
@@ -188,7 +189,7 @@ structure Graph where
   that whatever is done in every round only looks at these. -/
   ground : Array Nat := #[]
   uses : Uses := {}
-  /-- Whether there are functions, declared sorts or datatypes. -/
+  /-- Whether there are functions, declared sorts, datatypes or strings. -/
   functional : Bool := false
   /-- Whether the search has to know which terms are equal to a node: those of declared sorts
   and datatypes, the arguments of functions and products, and what is compared with these. -/
@@ -330,7 +331,7 @@ def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
     | _ => g
   if n.op.isFunction then { g with functional := true }.addMembers (i :: n.args)
   else if n.op == .distinct then { g with functional := true }.addMembers n.args
-  else if g.sorts[i]! matches some (.declared _) | some (.datatype _) | some (.array ..) then
+  else if g.sorts[i]! matches some .string | some (.declared _) | some (.datatype _) | some (.array ..) then
     { g with functional := true }.addMembers [i]
   else if product then g.addMembers (i :: n.args)
   else g

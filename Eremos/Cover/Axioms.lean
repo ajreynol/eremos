@@ -1,6 +1,7 @@
 import Eremos.Dom
 import Eremos.Products
 import Eremos.Quantifier
+import Eremos.Rules
 
 /-!
 # Covers that hold in every model
@@ -561,15 +562,6 @@ def entry (k : Known) (p : Problem) (e : Nat) : Option (Val × Nat × Val) :=
   | _ => none
 
 end Known
-
-/-- The domain that has a value, and no other one of the sort if that can be said. -/
-def _root_.Eremos.Val.dom : Val → Option Dom
-  | .bool b => some (.bool b)
-  | .int n => some (.num (.point n))
-  | .word _ x => some (.num (.point x.toNat))
-  | .real q => some (.real (.point q))
-  | .text _ | .element _ _ | .array _ _ | .updated .. => none
-  | .built d c _ => some (.oneOf d.size (2 ^ c))
 
 /-! ## Arrays -/
 

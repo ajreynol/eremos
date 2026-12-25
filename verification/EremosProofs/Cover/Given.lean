@@ -182,6 +182,7 @@ theorem Known.covers_sound (a : Axiom) : ∀ c ∈ k.covers p p.sorts a, Holds c
       · exact Dom.mem_bool.2 rfl
       · next n => exact Dom.mem_num_of (num?_numeral n) (Itv.mem_point.2 rfl)
       · next q => exact Dom.mem_real_of (Span.mem_point q)
+      · next s => exact Dom.mem_text_of (TextSet.has_only.2 rfl)
       · next w x => exact Dom.mem_num_of (num?_wordValue x.isLt) (Itv.mem_point.2 rfl)
       · next d c us =>
         exact Dom.mem_oneOf.2 ⟨c, d.built?_built c _, by simp [Nat.testBit_two_pow_self]⟩

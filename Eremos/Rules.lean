@@ -15,6 +15,16 @@ that then says less makes it lose an answer, though never give a wrong one.
 
 namespace Eremos
 
+/-- The domain that has a value, and no other one of the sort if that can be said. -/
+def Val.dom : Val → Option Dom
+  | .bool b => some (.bool b)
+  | .int n => some (.num (.point n))
+  | .word _ x => some (.num (.point x.toNat))
+  | .real q => some (.real (.point q))
+  | .text s => some (.text (.only s))
+  | .element _ _ | .array _ _ | .updated .. => none
+  | .built d c _ => some (.oneOf d.size (2 ^ c))
+
 /-- What it implies that node `i` is `a / k`. -/
 def impliedDiv (get : Nat → Itv) (i a : Nat) (k : Int) : List (Nat × Itv) :=
   given (k != 0)
@@ -118,6 +128,35 @@ def impliedRealEq (r : Itv) (a b : Nat) (S T : Span) : List (Nat × Dom) :=
     | none => []
   differ S b T ++ differ T a S
 
+/-- What two equal or different strings imply. -/
+def impliedTextEq (r : Itv) (a b : Nat) (x y : Dom) : List (Nat × Dom) :=
+  let differ (d : Dom) (c : Nat) := match d.text? with
+    | some s => given r.isFalse [(c, .text (.except [s]))]
+    | none => []
+  differ x b ++ differ y a
+
+/-- The only value of a term of this sort, if it is a string or an integer. -/
+def Dom.value? (d : Dom) : Srt → Option Val
+  | .string => d.text?.map .text
+  | .int => d.point?.map .int
+  | _ => none
+
+/-- The numbers that an operator on strings can have as its value. -/
+def TextOp.range : TextOp → Itv
+  | length => .atLeast 0
+  | toCode => ⟨some (-1), some Text.maxChar⟩
+  | indexOf | toInt | indexIn _ => .atLeast (-1)
+  | _ => .top
+
+/-- What an operator on strings implies: its value, if those of all arguments are known. -/
+def impliedText (get : Nat → Dom) (i : Nat) (f : TextOp) (args : List Nat) : List (Nat × Dom) :=
+  given (f.result == .int) [(i, .num f.range)] ++
+    match (args.zip f.params).mapM fun (a, s) => (get a).value? s with
+    | some vs => match (f.eval vs).bind Val.dom with
+      | some d => [(i, d)]
+      | none => []
+    | none => []
+
 /-- What the operator of node `i` implies about it and its arguments. -/
 def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
   match n.op, n.args with
@@ -131,6 +170,7 @@ def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
       given (x.samePoint y) [(i, .bool true)] ++ differ x b y ++ differ y a x ++
       match x, y with
       | .real S, .real T => impliedRealEq r a b S T
+      | .text _, .text _ => impliedTextEq r a b x y
       | _, _ => []
   | .ite, [c, a, b] =>
     let (r, t, x, y) := (get i, (get c).itv, get a, get b)
@@ -146,6 +186,7 @@ def impliedByOp (get : Nat → Dom) (i : Nat) (n : Node) : List (Nat × Dom) :=
         given r.isFalse [(a, .oneOf n (Bits.diff s (2 ^ c)))] ++
           given (!s.testBit c) [(i, .bool false)] ++ given (s == 2 ^ c) [(i, .bool true)]
       | _ => []
+  | .text f, args => impliedText get i f args
   | op, args =>
     impliedReal get i op args ++
       ((impliedNum (fun j => (get j).itv) i op args).map (fun (j, I) => (j, .num I)) ++

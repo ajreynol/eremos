@@ -3,6 +3,8 @@ import EremosProofs.Bits
 import EremosProofs.Datatype
 import EremosProofs.Itv
 import EremosProofs.Span
+import EremosProofs.Text
+import EremosProofs.TextSet
 
 /-!
 # Domains are sound
@@ -61,6 +63,10 @@ theorem built?_of_num? {v : SmtValue} {n : Int} (h : num? v = some n) : built? v
   rcases num?_cases h with ⟨b, rfl, _⟩ | rfl | ⟨k, x, _, rfl, _⟩ <;>
     simp [built?, __smtx_apply_head_value, wordValue]
 
+@[simp] theorem num?_text (s : Text) : num? (textValue s) = none := rfl
+@[simp] theorem built?_text (s : Text) : built? (textValue s) = none := by
+  simp [built?, textValue, __smtx_apply_head_value]
+
 /-- Values of one type that stand for one number are equal. -/
 theorem eq_of_num? {u v : SmtValue} {n : Int} (hu : num? u = some n) (hv : num? v = some n)
     (h : __smtx_typeof_value u = __smtx_typeof_value v) : u = v := by
@@ -88,7 +94,7 @@ def Allows (d : Dom) (n : Int) : Prop :=
   match d with
   | any => True
   | num I b => n ∈ I ∧ b.Has n.toNat
-  | oneOf _ _ | real _ => False
+  | oneOf _ _ | real _ | text _ => False
 
 theorem allows_num {I : Itv} {b : Bits} {n : Int} :
     (num I b).Allows n ↔ n ∈ I ∧ b.Has n.toNat := Iff.rfl
@@ -100,13 +106,13 @@ theorem Allows.itv {d : Dom} {n : Int} (h : d.Allows n) : n ∈ d.itv := by
   cases d with
   | any => exact Itv.mem_top _
   | num => exact h.1
-  | oneOf | real => exact h.elim
+  | oneOf | real | text => exact h.elim
 
 theorem Allows.bits {d : Dom} {n : Int} (h : d.Allows n) : d.bits.Has n.toNat := by
   cases d with
   | any => exact Bits.has_default _
   | num => exact h.2
-  | oneOf | real => exact h.elim
+  | oneOf | real | text => exact h.elim
 
 instance : Membership SmtValue Dom where
   mem d v := match d with
@@ -114,6 +120,7 @@ instance : Membership SmtValue Dom where
     | num I b => ∃ n, num? v = some n ∧ n ∈ I ∧ b.Has n.toNat
     | oneOf _ s => ∃ c, built? v = some c ∧ s.testBit c = true
     | real S => ∃ x, v = .Real x ∧ x ∈ S
+    | text S => ∃ s, v = textValue s ∧ S.has s = true
 
 theorem mem_any (v : SmtValue) : v ∈ any := trivial
 
@@ -141,6 +148,21 @@ theorem not_mem_real {v : SmtValue} {m : Int} (hv : num? v = some m) (S : Span) 
   rintro ⟨x, rfl, _⟩
   simp [num?] at hv
 
+theorem mem_text {v : SmtValue} {S : TextSet} :
+    v ∈ text S ↔ ∃ s, v = textValue s ∧ S.has s = true := Iff.rfl
+
+theorem mem_text_of {s : Text} {S : TextSet} (h : S.has s = true) : textValue s ∈ text S :=
+  ⟨s, rfl, h⟩
+
+theorem not_mem_text {v : SmtValue} {m : Int} (hv : num? v = some m) (S : TextSet) :
+    v ∉ text S := by
+  rintro ⟨s, rfl, _⟩
+  simp at hv
+
+theorem has_of_mem_text {s : Text} {S : TextSet} (h : textValue s ∈ text S) : S.has s = true := by
+  obtain ⟨t, ht, h⟩ := h
+  rwa [textValue_inj ht]
+
 theorem mem_num {v : SmtValue} {I : Itv} {b : Bits} :
     v ∈ num I b ↔ ∃ n, num? v = some n ∧ n ∈ I ∧ b.Has n.toNat := Iff.rfl
 
@@ -149,7 +171,7 @@ theorem mem_of_allows {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom}
   cases d with
   | any => trivial
   | num => exact ⟨n, hv, h⟩
-  | oneOf | real => exact h.elim
+  | oneOf | real | text => exact h.elim
 
 theorem allows_of_mem {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom} (h : v ∈ d) :
     d.Allows n := by
@@ -161,6 +183,7 @@ theorem allows_of_mem {v : SmtValue} {n : Int} (hv : num? v = some n) {d : Dom} 
     exact hm ▸ h
   | oneOf => exact not_mem_oneOf hv _ _ h
   | real => exact not_mem_real hv _ h
+  | text => exact not_mem_text hv _ h
 
 theorem mem_num_of {v : SmtValue} {n : Int} (hv : num? v = some n) {I : Itv} (h : n ∈ I) :
     v ∈ num I := mem_of_allows hv (allows_itv.2 h)
@@ -189,6 +212,7 @@ theorem mem_meet {v : SmtValue} {d e : Dom} (hd : v ∈ d) (he : v ∈ e) : v �
       exact ⟨n, hn, Itv.mem_inter.2 ⟨hI, this.1⟩, Bits.has_meet hb this.2⟩
     | oneOf => exact absurd he (not_mem_oneOf hn _ _)
     | real => exact absurd he (not_mem_real hn _)
+    | text => exact absurd he (not_mem_text hn _)
   | real S =>
     obtain ⟨x, rfl, hS⟩ := hd
     cases e with
@@ -196,6 +220,18 @@ theorem mem_meet {v : SmtValue} {d e : Dom} (hd : v ∈ d) (he : v ∈ e) : v �
     | num => obtain ⟨n, hn, _⟩ := mem_num.1 he; simp [num?] at hn
     | oneOf => obtain ⟨c, hc, _⟩ := mem_oneOf.1 he; simp [built?, __smtx_apply_head_value] at hc
     | real T => exact mem_real_of (Span.mem_inter hS (mem_span he))
+    | text => obtain ⟨_, h, _⟩ := mem_text.1 he; simp [textValue] at h
+  | text S =>
+    obtain ⟨s, rfl, hS⟩ := hd
+    cases e with
+    | any => exact mem_text_of hS
+    | num => obtain ⟨n, hn, _⟩ := mem_num.1 he; simp at hn
+    | oneOf => obtain ⟨c, hc, _⟩ := mem_oneOf.1 he; simp at hc
+    | real => obtain ⟨_, h, _⟩ := mem_real.1 he; simp [textValue] at h
+    | text T =>
+      obtain ⟨U, hU, h⟩ := TextSet.has_inter hS (has_of_mem_text he)
+      simp only [meet, hU]
+      exact mem_text_of h
   | oneOf n s => cases e with
     | any => exact hd
     | num J c =>
@@ -210,6 +246,10 @@ theorem mem_meet {v : SmtValue} {d e : Dom} (hd : v ∈ d) (he : v ∈ e) : v �
       obtain ⟨x, rfl, _⟩ := he
       obtain ⟨c, hc, _⟩ := mem_oneOf.1 hd
       simp [built?, __smtx_apply_head_value] at hc
+    | text T =>
+      obtain ⟨s, rfl, _⟩ := he
+      obtain ⟨c, hc, _⟩ := mem_oneOf.1 hd
+      simp at hc
 
 theorem mem_join {v : SmtValue} {d e : Dom} (h : v ∈ d ∨ v ∈ e) : v ∈ d.join e := by
   cases d with
@@ -230,6 +270,12 @@ theorem mem_join {v : SmtValue} {d e : Dom} (h : v ∈ d ∨ v ∈ e) : v ∈ d.
       · exact mem_real_of (Span.mem_hull (.inl h))
       · exact mem_real_of (Span.mem_hull (.inr h))
     | _ => exact mem_any v
+  | text S => cases e with
+    | text T =>
+      rcases h with ⟨s, rfl, h⟩ | ⟨s, rfl, h⟩
+      · exact mem_text_of (TextSet.has_join (.inl h))
+      · exact mem_text_of (TextSet.has_join (.inr h))
+    | _ => exact mem_any v
 
 theorem not_mem_of_isEmpty {v : SmtValue} {d : Dom} (h : d.isEmpty = true) : v ∉ d := by
   cases d with
@@ -248,6 +294,7 @@ theorem not_mem_of_isEmpty {v : SmtValue} {d : Dom} (h : d.isEmpty = true) : v �
   | real S =>
     rintro ⟨x, _, hx⟩
     exact Span.not_mem_of_isEmpty h hx
+  | text => simp [isEmpty] at h
 
 theorem num?_of_point? {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : d.point? = some n) :
     num? v = some n := by
@@ -256,7 +303,15 @@ theorem num?_of_point? {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : d.
   | num I b =>
     obtain ⟨m, hm, hI, _⟩ := mem_num.1 hv
     rw [hm, Itv.eq_of_point? hI h]
-  | oneOf | real => simp [point?] at h
+  | oneOf | real | text => simp [point?] at h
+
+theorem eq_of_text? {v : SmtValue} {d : Dom} {s : Text} (hv : v ∈ d) (h : d.text? = some s) :
+    v = textValue s := by
+  unfold text? at h
+  split at h
+  · obtain ⟨t, rfl, ht⟩ := hv
+    rw [TextSet.has_only.1 ht, Option.some.inj h]
+  · cases h
 
 /-- Values of one type are equal if their domains have the same single value. -/
 theorem eq_of_samePoint {u v : SmtValue} {d e : Dom} (h : d.samePoint e = true) (hu : u ∈ d)
@@ -271,6 +326,7 @@ theorem eq_of_samePoint {u v : SmtValue} {d e : Dom} (h : d.samePoint e = true) 
     obtain ⟨x, rfl, hx⟩ := hu
     obtain ⟨y, rfl, hy⟩ := hv
     rw [Span.eq_of_point? hx hq, Span.eq_of_point? hy (h.2 ▸ hq)]
+  · rw [eq_of_text? hu rfl, eq_of_text? hv rfl, beq_iff_eq.1 h]
   · cases h
 
 theorem mem_without {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : num? v ≠ some n) :
@@ -280,7 +336,7 @@ theorem mem_without {v : SmtValue} {d : Dom} {n : Int} (hv : v ∈ d) (h : num? 
   | num I b =>
     obtain ⟨m, hm, hI, _⟩ := mem_num.1 hv
     exact mem_num_of hm (Itv.mem_without hI fun hmn => h (hmn ▸ hm))
-  | oneOf | real => exact hv
+  | oneOf | real | text => exact hv
 
 theorem mem_complement {v : SmtValue} {within d : Dom} (hw : v ∈ within) (h : v ∉ d) :
     v ∈ within.complement d := by
@@ -392,6 +448,15 @@ theorem mem_complement {v : SmtValue} {within d : Dom} (hw : v ∈ within) (h : 
           exact hl' ▸ hlx
         · next hl => exact absurd ⟨by simp [hl], hhi⟩ h
       · exact mem_any _
+  · next S T =>
+    obtain ⟨s, rfl, _⟩ := hw
+    have h : ¬ T.has s = true := fun hT => h (mem_text_of hT)
+    split
+    · exact mem_text_of (TextSet.has_except.2 fun h' => h (TextSet.has_only.2 (by simpa using h')))
+    · refine mem_text_of (TextSet.has_only.2 ?_)
+      simpa using fun h' => h (TextSet.has_except.2 h')
+    · exact absurd (TextSet.has_top s) h
+    · exact mem_any _
   · exact mem_any v
 
 theorem allows_reduce {d : Dom} {n : Int} (h : d.Allows n) : d.reduce.Allows n := by
@@ -422,7 +487,7 @@ theorem mem_reduce {v : SmtValue} {d : Dom} (h : v ∈ d) : v ∈ d.reduce := by
   | num I b =>
     obtain ⟨n, hn, h⟩ := mem_num.1 h
     exact mem_of_allows hn (allows_reduce h)
-  | oneOf | real => exact mem_any v
+  | oneOf | real | text => exact mem_any v
 
 end Dom
 
