@@ -448,7 +448,7 @@ def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.H
   let mut left := []
   for v in vars do
     if done.contains v || solutions.any (·.var == v) then continue
-    let isLeft := isInt v && !exact && !fixed.contains v && modulus.natAbs < 2 ^ 32
+    let isLeft := isInt v && !exact && !fixed.contains v && modulus.natAbs ≤ 4294967295
     if isLeft then left := v :: left
     else
       let t ← match c.values.getD v none with

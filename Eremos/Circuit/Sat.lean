@@ -495,10 +495,10 @@ def learn (s : Solver) : Solver := Id.run do
       a := a'
       bumped := bumped'
   -- A checker repeats the clauses in the order in which they made literals true.
-  let implied := (a.implied.map fun v => values.place[v]! <<< 32 ||| v).qsort (· < ·)
+  let implied := (a.implied.map fun v => values.place[v]! * 65536 * 65536 + v).qsort (· < ·)
   let mut hints := a.units
   for x in implied do
-    let v := x % 4294967296
+    let v := x &&& 4294967295
     hints := hints.push values.arena[Cause.clause values.cause[v]! - 3]!
   hints := a.used.foldr (fun id hints => hints.push id) hints
   let (log, id) := log.add kept hints
@@ -520,9 +520,9 @@ def learn (s : Solver) : Solver := Id.run do
       bump := bump * smallest
   else
     -- They keep their order.
-    let sorted := (bumped.map fun v => queue.time[v]! <<< 32 ||| v).qsort (· < ·)
+    let sorted := (bumped.map fun v => queue.time[v]! * 65536 * 65536 + v).qsort (· < ·)
     for x in sorted do
-      let v := x % 4294967296
+      let v := x &&& 4294967295
       if values.level v != 0 then queue := queue.bump v false
   let mut marks := a.marks
   for v in a.marked do marks := marks.set! v 0
@@ -668,7 +668,7 @@ def rephase (s : Solver) : Solver := Id.run do
       | 1 | 3 | 5 => if s.best > 0 then s.target.get! v else phase.get! v
       | 2 => 0
       | _ => if random / 65536 % 2 == 0 then 0 else 1
-    random := (random * 1103515245 + 12345) % 4294967296
+    random := (random * 1103515245 + 12345) &&& 4294967295
     phase := phase.set! v bit
   let rephases := s.rephases + 1
   return { s with phase, random, rephases, best := 0, rephaseAt := s.conflicts + 1000 * (rephases + 1) }

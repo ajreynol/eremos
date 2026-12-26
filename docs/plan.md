@@ -408,6 +408,10 @@ What was learned on the way:
 - **One pass of eliminating variables is better than three.** More passes with more clauses allowed take
   three times as long, and the search does not get faster. Clauses that define a gate must be
   recognized, since only their resolvents with others are needed.
+- **How much is eliminated matters little.** On 190 development files that are not solved within 1.5 seconds,
+  a quarter, a 16th and a 64th of the steps for this solve 89, 91 and 93 in 15 seconds, and 95 if a
+  variable with more than 30 pairs of clauses always stays, as it does now. That is close to noise. But
+  removing a clause from a long list took 70 % of the time in one family, so lists may be out of date now.
 - **Copies hide in functional code.** A step that builds a gate had the old circuit in its hands, so the
   time was quadratic: 4.9 seconds instead of 0.2 for 360,000 gates.
 - **A shift by a constant must only move wires.** The library's circuit for shifts makes and drops a

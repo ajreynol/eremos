@@ -23,7 +23,7 @@ structure Simplifier where
   ids : Array Nat := #[]
   /-- For each clause, some bits that say which variables it can have. -/
   masks : Array Nat := #[]
-  /-- For each literal, the clauses that have it, and maybe some that are gone. -/
+  /-- For each literal, the clauses that have it, and maybe some that are gone or had it. -/
   occurs : Array (Array Nat)
   /-- For each literal, how many clauses have it. -/
   counts : Array Nat
@@ -112,9 +112,12 @@ def enqueue (s : Simplifier) (v : Nat) : Simplifier :=
       { s with order := s.order.bump v by_ }
     else s
 
-/-- Remove a literal from a clause, because the clause with the number `hint` says so. `isLast` says
-that the clauses with the literal are not needed any more. -/
-def strengthen (s : Simplifier) (i l hint : Nat) (isLast : Bool := false) : Simplifier :=
+/-- Whether a clause is not gone, and has a literal. -/
+@[inline] def has (s : Simplifier) (i l : Nat) : Bool := s.clauses[i]!.contains l
+
+/-- Remove a literal from a clause, because the clause with the number `hint` says so. The clause stays in
+the list for the literal, since it can be long. -/
+def strengthen (s : Simplifier) (i l hint : Nat) : Simplifier :=
   let c := s.clauses[i]!.filter (· != l)
   let id := s.ids[i]!
   let (log, id) := s.log.add c #[hint, id]
@@ -123,10 +126,7 @@ def strengthen (s : Simplifier) (i l hint : Nat) (isLast : Bool := false) : Simp
   else
     let s := { s with
       clauses := s.clauses.set! i c, ids := s.ids.set! i id, masks := s.masks.set! i (maskOf c)
-      counts := s.counts.modify l (· - 1)
-      occurs := if isLast then s.occurs else s.occurs.modify l fun list => match list.idxOf? i with
-        | some k => list.swapIfInBounds k (list.size - 1) |>.pop
-        | none => list }
+      counts := s.counts.modify l (· - 1) }
     (s.enqueue (l / 2)).wait i
 
 /-- Use the literals that are true. -/
@@ -136,9 +136,9 @@ partial def propagate (s : Simplifier) : Simplifier := Id.run do
     let l := s.trail[s.next]!
     let id := s.units[l / 2]!
     s := { s with next := s.next + 1 }
-    for i in s.occurs[l]! do if !s.isGone i then s := s.remove i
+    for i in s.occurs[l]! do if s.has i l then s := s.remove i
     for i in s.occurs[l ^^^ 1]! do
-      if !s.isGone i && !s.refuted then s := s.strengthen i (l ^^^ 1) id true
+      if !s.refuted && s.has i (l ^^^ 1) then s := s.strengthen i (l ^^^ 1) id
     s := { s with occurs := (s.occurs.set! l #[]).set! (l ^^^ 1) #[] }
   return s
 
@@ -194,9 +194,15 @@ partial def subsumeAll (s : Simplifier) (limit : Nat) : Simplifier :=
 
 /-! ## Variables without which it goes -/
 
+/-- How many of the clauses have this size. -/
+def countSize (s : Simplifier) (list : Array Nat) (size : Nat) : Nat :=
+  list.foldl (init := 0) fun n i => if s.clauses[i]!.size == size then n + 1 else n
+
 /-- Clauses that say that `l` is a conjunction: one that has `l`, and pairs with its negation. -/
 def conjunction (s : Simplifier) (l : Nat) (positive negative : Array Nat) :
     Option (Array Nat × Array Nat) × Simplifier := Id.run do
+  let count := s.countSize negative 2
+  if count == 0 || !positive.any fun i => s.clauses[i]!.size ≤ count + 1 then return (none, s)
   let mut s := s
   let mut implied := #[]
   for j in negative do
@@ -206,51 +212,55 @@ def conjunction (s : Simplifier) (l : Nat) (positive negative : Array Nat) :
       implied := implied.push (m, j)
       s := { s with marks := s.marks.set! (m ^^^ 1) 1 }
   let mut found := none
-  if !implied.isEmpty then
-    for i in positive do
-      let c := s.clauses[i]!
-      if found.isNone && c.all fun m => m == l || s.marks.get! m == 1 then
-        found := some (#[i], implied.filterMap fun (m, j) =>
-          if c.contains (m ^^^ 1) then some j else none)
+  for i in positive do
+    let c := s.clauses[i]!
+    if found.isNone && c.all fun m => m == l || s.marks.get! m == 1 then
+      found := some (#[i], implied.filterMap fun (m, j) =>
+        if c.contains (m ^^^ 1) then some j else none)
   for (m, _) in implied do s := { s with marks := s.marks.set! (m ^^^ 1) 0 }
   return (found, s)
+
+/-- Two literals as a number. -/
+@[inline] private def pair (a b : Nat) : Nat := if a < b then a * 1073741824 + b else b * 1073741824 + a
+
+/-- For each clause with `l` and two other literals, these as a number, and the clause. -/
+private def pairs (s : Simplifier) (l : Nat) (list : Array Nat) : Array Nat × Array Nat := Id.run do
+  let mut keys := #[]
+  let mut ids := #[]
+  for i in list do
+    let c := s.clauses[i]!
+    if c.size == 3 then
+      let (x, y, z) := (c[0]!, c[1]!, c[2]!)
+      keys := keys.push (if x == l then pair y z else if y == l then pair x z else pair x y)
+      ids := ids.push i
+  return (keys, ids)
 
 /-- Clauses that say that `l` is a choice between two literals. -/
 def choice (s : Simplifier) (l : Nat) (positive negative : Array Nat) :
     Option (Array Nat × Array Nat) := Id.run do
-  let others (list : Array Nat) (l : Nat) : Array (Nat × Nat × Nat) := list.filterMap fun i =>
-    let c := s.clauses[i]!
-    if c.size != 3 then none
-    else match c.toList.filter (· != l) with
-      | [a, b] => some (i, a, b)
-      | _ => none
-  let ps := others positive l
-  if ps.size < 2 then return none
-  let ns := others negative (l ^^^ 1)
-  if ns.size < 2 then return none
-  let find (a b : Nat) : Option Nat :=
-    (ns.find? fun (_, c, d) => c == a && d == b || c == b && d == a).map (·.1)
+  if s.countSize positive 3 < 2 || s.countSize negative 3 < 2 then return none
+  let (ps, is) := s.pairs l positive
+  let (ns, js) := s.pairs (l ^^^ 1) negative
   for x in [0:ps.size] do
-    let (i, a, b) := ps[x]!
+    let (a, b) := (ps[x]! >>> 30, ps[x]! &&& 0x3fffffff)
     for (c, t) in [(a, b), (b, a)] do
       -- If `c` is false, `l` or `t` holds. Another clause says the same of the other case.
-      if let some j := find c (t ^^^ 1) then
+      if let some j := ns.idxOf? (pair c (t ^^^ 1)) then
         for y in [x + 1:ps.size] do
-          let (i', a', b') := ps[y]!
-          let e := if a' == c ^^^ 1 then some b' else if b' == c ^^^ 1 then some a' else none
-          if let some e := e then
-            if let some j' := find (c ^^^ 1) (e ^^^ 1) then return some (#[i, i'], #[j, j'])
+          let (a', b') := (ps[y]! >>> 30, ps[y]! &&& 0x3fffffff)
+          if a' == c ^^^ 1 || b' == c ^^^ 1 then
+            let e := if a' == c ^^^ 1 then b' else a'
+            if let some k := ns.idxOf? (pair (c ^^^ 1) (e ^^^ 1)) then
+              return some (#[is[x]!, is[y]!], #[js[j]!, js[k]!])
   return none
 
 /-- Clauses that say that `l` is an exclusive disjunction of three or four literals. -/
 def parity (s : Simplifier) (positive negative : Array Nat) : Option (Array Nat × Array Nat) :=
   Id.run do
-  let count (list : Array Nat) (size : Nat) : Nat :=
-    list.foldl (init := 0) fun n i => if s.clauses[i]!.size == size then n + 1 else n
   let isPossible (size : Nat) : Bool :=
     let half := 2 ^ (size - 2)
     positive.size ≥ half && negative.size ≥ half &&
-      count positive size ≥ half && count negative size ≥ half
+      s.countSize positive size ≥ half && s.countSize negative size ≥ half
   let (four, five) := (isPossible 4, isPossible 5)
   if !four && !five then return none
   for i in positive do
@@ -280,6 +290,8 @@ def parity (s : Simplifier) (positive negative : Array Nat) : Option (Array Nat 
 follow from the resolvents with these. -/
 def gate (s : Simplifier) (l : Nat) (positive negative : Array Nat) :
     Option (Array Nat × Array Nat) × Simplifier :=
+  -- All resolvents of a single clause are with one of the definition.
+  if positive.size == 1 || negative.size == 1 then (none, s) else
   match s.conjunction l positive negative with
   | (some g, s) => (some g, s)
   | (none, s) => match s.conjunction (l ^^^ 1) negative positive with
@@ -301,44 +313,47 @@ def resolvents (s : Simplifier) (l : Nat) (positive negative : Array Nat) (limit
     Option (Array (Array Nat × Nat × Nat)) × Simplifier := Id.run do
   let (gate, s) := s.gate l positive negative
   let mut s := s
+  let mut marks := s.marks
+  s := { s with marks := .empty }
   -- The pairs of clauses first: most variables stay, and then this is all there is to do.
   let mut pairs := #[]
   for i in positive do
     let c := s.clauses[i]!
     let isGate := gate.any fun (ps, _) => ps.contains i
-    for m in c do s := { s with marks := s.marks.set! m 1 }
+    for m in c do marks := marks.set! m 1
     let mut isTooMuch := false
+    let mut visits := s.visits
     for j in negative do
       if gate.any fun (_, ns) => ns.contains j == isGate then continue
       let d := s.clauses[j]!
-      s := { s with visits := s.visits + d.size }
-      if !isTrivial s.marks d l 0 then
+      visits := visits + d.size
+      if !isTrivial marks d l 0 then
         pairs := pairs.push (i, j)
         if pairs.size > limit || c.size + d.size > 100 then
           isTooMuch := true
           break
-    for m in c do s := { s with marks := s.marks.set! m 0 }
-    if isTooMuch then return (none, s)
+    for m in c do marks := marks.set! m 0
+    s := { s with visits }
+    if isTooMuch then return (none, { s with marks })
   let mut all := #[]
   for (i, j) in pairs do
     let c := s.clauses[i]!
-    for m in c do s := { s with marks := s.marks.set! m 1 }
-    let marks := s.marks
-    let r := s.clauses[j]!.foldl (init := c.filter (· != l)) fun r m =>
-      if m == l ^^^ 1 || marks.get! m == 1 then r else r.push m
+    for m in c do marks := marks.set! m 1
+    let mut r := Array.mkEmpty (c.size + s.clauses[j]!.size - 2)
+    for m in c do if m != l then r := r.push m
+    for m in s.clauses[j]! do if m != l ^^^ 1 && marks.get! m == 0 then r := r.push m
     all := all.push (r, s.ids[i]!, s.ids[j]!)
-    s := { s with marks := .empty }
-    s := { s with marks := c.foldl (init := marks) (·.set! · 0) }
-  return (some all, s)
+    for m in c do marks := marks.set! m 0
+  return (some all, { s with marks })
 
 /-- Eliminate a variable, if that does not add clauses. -/
 def eliminate (s : Simplifier) (v : Nat) : Simplifier := Id.run do
   let l := 2 * v
   if s.value.get! l != 0 || (v < s.frozen.size && s.frozen.get! v == 1) then return s
-  let positive := s.occurs[l]!.filter fun i => !s.isGone i
-  let negative := s.occurs[l + 1]!.filter fun i => !s.isGone i
+  let positive := s.occurs[l]!.filter fun i => s.has i l
+  let negative := s.occurs[l + 1]!.filter fun i => s.has i (l + 1)
   let mut s := { s with occurs := (s.occurs.set! l positive).set! (l + 1) negative }
-  if positive.size > 20 && negative.size > 20 || positive.size * negative.size > 1000 then return s
+  if positive.size > 20 && negative.size > 20 || positive.size * negative.size > 30 then return s
   let (all, s') := s.resolvents l positive negative (positive.size + negative.size)
   s := s'
   let some all := all | return s
@@ -350,14 +365,22 @@ def eliminate (s : Simplifier) (v : Nat) : Simplifier := Id.run do
     s := { s with kept := s.kept.push both }
   let mut touched := #[]
   for i in positive ++ negative do
-    for m in s.clauses[i]! do if m / 2 != v then touched := touched.push (m / 2)
-    s := s.remove i
+    let c := s.clauses[i]!
+    let mut marks := s.marks
+    s := { s with marks := .empty }
+    for m in c do
+      let m := m - m % 2
+      if m != l && marks.get! m == 0 then
+        marks := marks.set! m 1
+        touched := touched.push m
+    s := { s with marks }.remove i
   s := { s with occurs := (s.occurs.set! l #[]).set! (l + 1) #[] }
   for (r, first, second) in all do
     if !s.refuted then
       let (log, id) := s.log.add r #[first, second]
       s := { s with log }.add r id
-  for u in touched do s := s.enqueue u
+  for m in touched do s := { s with marks := s.marks.set! m 0 }
+  for m in touched do s := s.enqueue (m / 2)
   return s
 
 partial def eliminateAll (s : Simplifier) (limit : Nat) : Simplifier :=
