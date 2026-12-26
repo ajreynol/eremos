@@ -1348,16 +1348,35 @@ from the 369,673 files of all logics without floating point, 16 at a time and wi
 
 | | Files | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| All | 2,000 | 84.9 % | 79.7 % | 139 | 35 |
-| Without strings | 1,394 | 80.0 % | 73.9 % | 116 | 31 |
+| All | 2,000 | 86.1 % | 79.7 % | 163 | 36 |
+| Without strings | 1,394 | 81.6 % | 73.9 % | 140 | 32 |
 | Strings | 606 | 96.2 % | 93.1 % | 23 | 4 |
 
 The standard error of the difference is 0.7 % of all files, and no answers contradict each other. With 1
-second, the two solve 78.6 % and 71.7 %, and with 5 seconds 82.8 % and 76.8 %. Eremos leads most in QF_NIA
-(114 to 77 of 164), QF_SLIA (470 to 453 of 477), ABV (17 to 0 of 27) and ALIA (14 to 2 of 20). cvc5 leads in
-QF_UFIDL (3 to 0 of 3), AUFDTLIRA (49 to 47 of 53) and UF (14 to 12 of 32).
+second, the two solve 78.9 % and 71.7 %, and with 5 seconds 83.6 % and 76.8 %. Eremos leads most in QF_NIA
+(114 to 77 of 164), QF_LIA (67 to 49 of 75), QF_SLIA (470 to 453 of 477), ABV (17 to 0 of 27) and ALIA (14 to
+2 of 20). cvc5 leads in QF_UFIDL (3 to 0 of 3), AUFDTLIRA (49 to 47 of 53) and UF (14 to 12 of 32).
 
-**cvc5 gains more from time.** Between 5 and 20 seconds, it solves 59 more of these files, and Eremos 43.
+**Compared with other solvers.** These are the same files, and for each solver only those in the logics that
+it supports. The others may use 8 GB of memory, and Eremos 4 GB:
+
+| | Files | It solves | Eremos solves | Only it | Only Eremos |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| z3 5.5.0 | 2,000 | 1,747 | 1,721 | 88 | 62 |
+| cvc5, default options | 2,000 | 1,611 | 1,721 | 39 | 149 |
+| cvc5, safe mode | 2,000 | 1,594 | 1,721 | 36 | 163 |
+| Yices 2.8.0 | 752 | 655 | 646 | 33 | 24 |
+| Bitwuzla 0.11.1 | 388 | 372 | 343 | 31 | 2 |
+| OpenSMT 2.9.2 | 185 | 150 | 166 | 3 | 19 |
+| Vampire 5.1.2 | 498 | 322 | 383 | 17 | 78 |
+
+z3 solves 87.4 % of all files, and Eremos 86.1 %, with a standard error of 0.6 % for the difference. No
+answers contradict each other. 16 files are solved by Eremos alone, and 116 by some other solver but not by
+Eremos. z3 leads most in QF_S (121 to 112 of 128), QF_BV (221 to 212 of 233), QF_SLIA (475 to 470), QF_NIA
+(119 to 114) and LRA (10 to 5 of 12), and Bitwuzla solves 229 of the files in QF_BV. Eremos leads z3 in ALIA
+(14 to 7), QF_LIA (67 to 62), QF_NRA (62 to 57 of 69) and UFLIA (39 to 36 of 48).
+
+**cvc5 gains more from time.** Between 5 and 20 seconds, it solves 59 more of these files, and Eremos 49.
 Its portfolio tries several strategies in turn, as in the competition. Of 800 held-out files without
 strings, in proportion to the sizes of the logics, solved within these times, by a version of Eremos without
 [milestone 6](#milestone-6-less-time-for-each-conflict) and the [engine for

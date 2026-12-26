@@ -11,10 +11,10 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
-bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 20 seconds for a file, it solves 85
-% of a sample of SMT-LIB without floating point, and cvc5 80 % in its safe mode. cvc5 gains more from more
-time, above all with its portfolio of strategies. The [plan](docs/plan.md#measuring-success) has the
-comparison, and describes what comes next.
+bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 20 seconds for a file, it solves
+86 % of a sample of SMT-LIB without floating point, z3 87 %, and cvc5 80 % in its safe mode. The
+[plan](docs/plan.md#measuring-success) has the comparison, also with more time and with other solvers, and
+describes what comes next.
 
 ```console
 $ cat squares.smt2
