@@ -1108,6 +1108,64 @@ class Generator:
             lines.append(f"(assert (or {' '.join(clause)} false))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def roots(self):
+        """A question about real numbers that are roots of polynomials, with bounds close to them."""
+        rng = self.rng
+        lines = ["(push 1)"] + [f"(declare-const r{i} Real)" for i in range(4)] + ["(declare-const c Bool)"]
+        # A solution, which most often has irrational values.
+        value = {}
+
+        def decimal(x):
+            return f"(- {-x:.7f})" if x < 0 else f"{x:.7f}"
+
+        def equation(a, b):
+            a, b = (b, a) if rng.random() < 0.3 else (a, b)
+            return f"(= {a} {b})" if rng.random() < 0.8 else f"(and (<= {a} {b}) (<= {b} {a}))"
+
+        for i in range(rng.randint(1, 4)):
+            x, n = f"r{i}", rng.randint(1, 9)
+            y = rng.choice(list(value)) if value and rng.random() < 0.8 else None
+            if y is None or abs(value[y]) > 50:
+                degree = rng.choice([2, 2, 3, 5])
+                value[x] = n ** (1 / degree) * (rng.choice([-1, 1]) if degree == 2 else 1)
+                parts = [(f"(* {' '.join([x] * degree)})", f"{n}.0")]
+                if rng.random() < 0.3:
+                    # A root of a polynomial with more terms: (x - k) * x = n.
+                    k = rng.randint(-3, 3)
+                    value[x] = (k + rng.choice([-1, 1]) * (k * k + 4 * n) ** 0.5) / 2
+                    parts = [(f"(* {x} (- {x} {decimal(k)}))", f"{n}.0")]
+            else:
+                v = value[y]
+                kind = rng.choice(["square", "product", "linear", "circle", "power"])
+                if kind == "square" and v > 0:
+                    value[x], parts = rng.choice([-1, 1]) * v ** 0.5, [(f"(* {x} {x})", y)]
+                elif kind == "product" and abs(v) > 0.1:
+                    value[x], parts = n / v, [(f"(* {y} {x})", f"{n}.0")]
+                elif kind == "circle":
+                    r = int(v * v) + n
+                    value[x] = rng.choice([-1, 1]) * (r - v * v) ** 0.5
+                    parts = [(f"(+ (* {x} {x}) (* {y} {y}))", f"{r}.0")]
+                elif kind == "power":
+                    value[x], parts = v ** 3 - n, [(f"(+ {x} {n}.0)", f"(* {y} {y} {y})")]
+                else:
+                    value[x], parts = n - 2 * v, [(f"(+ {x} (* 2.0 {y}))", f"{n}.0")]
+            lines += [f"(assert {equation(*part)})" for part in parts]
+        # The sign of a square root is one more choice, so not all of these agree with the solution.
+        for _ in range(rng.randint(0, 5)):
+            x, y = rng.choice(list(value)), rng.choice(list(value))
+            t, v = rng.choice([(x, value[x])] * 2 + [
+                (f"(* {x} {y})", value[x] * value[y]), (f"(+ {x} {y})", value[x] + value[y]),
+                (f"(- (* {x} {x}) {y})", value[x] ** 2 - value[y])])
+            if abs(v) > 1e6:
+                continue
+            distance = rng.choice([1, 0.1, 0.01, 0.0001])
+            above = rng.random() < 0.5
+            bound = v + distance if above else v - distance
+            holds = rng.random() < 0.9
+            literal = f"({rng.choice(['<', '<=']) if above == holds else rng.choice(['>', '>='])} {t} {decimal(bound)})"
+            lines.append(f"(assert {rng.choice([literal, literal, f'(or c {literal})', f'(ite c {literal} (= {x} {y}))'])})")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def script(self):
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
@@ -1193,6 +1251,7 @@ class Generator:
             self.lines += self.mixture()
         for _ in range(10 if "Real" in self.sorts and not self.wired else 0):
             self.lines += self.products("Real")
+            self.lines += self.roots()
         for _ in range((25 if self.wired else 10) if "Int" in self.sorts else 0):
             self.lines += self.products("Int")
         self.lines.append("(check-sat)")

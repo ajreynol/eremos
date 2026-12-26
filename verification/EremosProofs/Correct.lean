@@ -2,6 +2,7 @@ import Eremos.Solve
 import EremosProofs.Bridge
 import EremosProofs.Circuit.Engine
 import EremosProofs.Cover.Check
+import EremosProofs.Roots
 
 /-!
 # The solver is correct
@@ -28,50 +29,105 @@ structure Engine.Sound (e : Engine) : Prop where
     e.run p limits = .sat m → ∃ M, model_wf M ∧ p.True M
 
 /-- The nodes that the search adds can be any at all: what follows from them is checked. -/
-theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
-    {completes : Bool} (h : attempt p rich limit completes = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+theorem Cover.conclude_unsat {p : Problem} (hp : p.wellFormed = true) {result : Verdict × Graph × Search}
+    (h : conclude p result = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
   intro M hM
-  unfold attempt at h
-  dsimp only at h
+  unfold conclude at h
   split at h
+  · dsimp only at h
+    split at h
+    · next hc =>
+      rw [Bool.and_eq_true] at hc
+      exact fun htrue => check_sound hc.1 hM (by simp) hc.2 (true_extend hp _ htrue)
+    · simp at h
+  · simp at h
+  · split at h <;> simp at h
+  · simp at h
+  · simp at h
+
+theorem Cover.conclude_sat {p : Problem} (hp : p.wellFormed = true) {result : Verdict × Graph × Search}
+    {m : Model} (h : conclude p result = .sat m) : ∃ M, model_wf M ∧ p.True M := by
+  unfold conclude at h
+  split at h
+  · dsimp only at h
+    split at h <;> simp at h
   · simp at h
   · split at h
-    · split at h
-      · next hc =>
-        rw [Bool.and_eq_true] at hc
-        exact fun htrue => check_sound hc.1 hM (by simp) hc.2 (true_extend hp _ htrue)
-      · simp at h
+    · next hc => exact Certificate.check_sound hp hc
     · simp at h
-    · split at h <;> simp at h
-    · simp at h
-    · simp at h
+  · simp at h
+  · simp at h
+
+theorem Cover.attempt_unsat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
+    {completes seeksModels : Bool} (h : attempt p rich limit completes seeksModels = .unsat) :
+    ∀ M, model_wf M → ¬ p.True M := by
+  unfold attempt at h
+  split at h
+  · simp at h
+  · exact conclude_unsat hp h
 
 theorem Cover.attempt_sat {p : Problem} (hp : p.wellFormed = true) {rich : Bool} {limit : Nat}
-    {completes : Bool} {m : Model} (h : attempt p rich limit completes = .sat m) : ∃ M, model_wf M ∧ p.True M := by
+    {completes seeksModels : Bool} {m : Model} (h : attempt p rich limit completes seeksModels = .sat m) :
+    ∃ M, model_wf M ∧ p.True M := by
   unfold attempt at h
-  dsimp only at h
   split at h
   · simp at h
-  · split at h
-    · split at h <;> simp at h
+  · exact conclude_sat hp h
+
+theorem Cover.refute_sound : Roots.Refutes refute := by
+  intro p hp h
+  unfold refute at h
+  split at h
+  · exact attempt_unsat hp (by assumption)
+  · cases h
+
+theorem Cover.attemptRoots_unsat {p : Problem} (hp : p.wellFormed = true) {limit more : Nat}
+    (h : attemptRoots p limit more = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+  induction more with
+  | zero => exact attempt_unsat hp h
+  | succ more ih =>
+    unfold attemptRoots at h
+    split at h
     · simp at h
-    · split at h
-      · next hc => exact Certificate.check_sound hp hc
-      · simp at h
+    · dsimp only at h
+      split at h
+      · exact conclude_unsat hp h
+      · split at h
+        · simp at h
+        · exact ih h
+
+theorem Cover.attemptRoots_sat {p : Problem} (hp : p.wellFormed = true) {limit more : Nat} {m : Model}
+    (h : attemptRoots p limit more = .sat m) : ∃ M, model_wf M ∧ p.True M := by
+  induction more with
+  | zero => exact attempt_sat hp h
+  | succ more ih =>
+    unfold attemptRoots at h
+    split at h
     · simp at h
-    · simp at h
+    · dsimp only at h
+      split at h
+      · exact conclude_sat hp h
+      · split at h
+        · next hright =>
+          obtain ⟨point, _, h⟩ := List.exists_of_findSome?_eq_some hright
+          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+          obtain ⟨⟨c, m⟩, _, h⟩ := h
+          split at h
+          · next hc => exact Roots.Certificate.check_sound refute_sound hp hc
+          · cases h
+        · exact ih h
 
 theorem Cover.engine_sound : Cover.engine.Sound where
   unsat p limits hp h := by
     unfold Cover.engine at h
     dsimp only at h
     repeat' split at h
-    all_goals exact attempt_unsat hp h
+    all_goals first | exact attempt_unsat hp h | exact attemptRoots_unsat hp h
   sat p limits m hp h := by
     unfold Cover.engine at h
     dsimp only at h
     repeat' split at h
-    all_goals exact attempt_sat hp h
+    all_goals first | exact attempt_sat hp h | exact attemptRoots_sat hp h
 
 /-- This engine only suggests models. -/
 theorem Repair.engine_sound : Repair.engine.Sound := by

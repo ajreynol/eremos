@@ -1129,6 +1129,32 @@ roots, with floating-point numbers. It solves equations for a variable first, or
 a circle a parameter. The values that they find are only suggestions, and the checker evaluates the
 problem with rational numbers.
 
+**A value can be a root of a polynomial (done).** `x * x = 2` has no rational solution. If the local search
+finds none, it [looks again](../Eremos/Cover/Near.lean) for a point at which the equations only nearly
+hold. Then each equation gets a variable of its own, in an order in which it has no other unknown one, and
+that variable is a root between two rational numbers. The certificate has one
+[step](../Eremos/Roots.lean) for each root, which makes two claims: from what is known already, the
+polynomial is not positive at one of the numbers, and not negative at the other. By the
+[intermediate value theorem](../verification/EremosProofs/Roots.lean), it is zero somewhere between them. A last
+claim says that the assertions follow from the bounds and equations. Covers refute the negation of each
+claim, so the checker needs no arithmetic with algebraic numbers. Four things matter:
+
+- **The polynomial is the term from the assertion.** With the same polynomial written in another way, the
+  last claim has to multiply out large monomials, and fails.
+- **Equations that depend on others are left out,** which the derivatives at the point show. The bounds of a
+  cell often repeat what an assertion says.
+- **An inequality that only nearly holds is an equation.** `x ≤ y * z` can have its only solutions where both
+  sides are equal.
+- **A claim needs no models.** Without the search for points in the cells of a claim, it takes a fifth of the
+  time.
+
+An engine of its own for this repeated the search with covers. It found the same models, but later, and
+took time from refutations.
+
+**Long numbers cost more steps.** Rows and values of the simplex with hundreds of digits counted as much as
+short ones, and a search for a point as one step for each polynomial. So one call with a limit of 20,000
+steps took more than a minute. A cell now also has a limit on the work for cuts.
+
 **What did not help:** adding all products of a low degree from the start, so that more products of
 inequalities are sums of known terms. That solved 202 files instead of 207. Some small problems need
 it, such as `x > y > 0` with `x² ≤ y²`, so there is a short second attempt with them.
@@ -1145,12 +1171,20 @@ it, such as `x > y > 0` with `x² ≤ y²`, so there is a short second attempt w
 On one held-out file (`UFNIRA`, `problem_U65`), Eremos finds a model although the recorded status is
 `unsat`. In the model, the function is `0` everywhere, and cvc5 confirms it.
 
-**What is missing:** a model with an irrational number, as `x * x = 2` needs. A model has rational
-numbers only, so the answer is `unknown`. In 17 of the 29 satisfiable development files that only
-cvc5 solves, its model has such a number. An answer without a value would do: a polynomial that
-changes its sign between two numbers has a root there. That is most of what cvc5 solves alone in
-QF_NRA: in 22 of 240 random files from its largest family, every model that cvc5 finds has such a
-number, and Eremos finds none. The other gap is in refutations that need products of high degree.
+These numbers are from before roots could be values. With roots, on development files of QF_NRA at 5
+seconds, by their recorded status:
+
+| | Files | Without roots | With roots | z3 5.5.0 |
+| --- | ---: | ---: | ---: | ---: |
+| `sat` or unknown | 313 | 161 | 212 | 230 |
+| Of these, `meti-tarski` | 130 | 102 | 128 | 130 |
+| `unsat` | 178 | 113 | 114 | |
+
+Of 300 random held-out files, 237 are solved instead of 210, by z3 254, and by cvc5 in safe mode 206.
+
+**What is missing:** equations that have to be solved together, such as `x * x + y * y = 3` and
+`x * y = 1`, since no order gives each of them one new variable. The other gap is in refutations that need
+products of high degree.
 
 ### Milestone 5: arrays
 

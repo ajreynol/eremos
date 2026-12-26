@@ -19,10 +19,12 @@ import Eremos.Cover.Check
 import Eremos.Cover.Classes
 import Eremos.Cover.Core
 import Eremos.Cover.Differences
+import Eremos.Cover.Engine
 import Eremos.Cover.Graph
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
 import Eremos.Cover.Model
+import Eremos.Cover.Near
 import Eremos.Cover.Nonlinear
 import Eremos.Cover.Project
 import Eremos.Cover.Sample
@@ -45,6 +47,8 @@ import Eremos.Rational
 import Eremos.Reader
 import Eremos.Regex
 import Eremos.Repair
+import Eremos.RootSteps
+import Eremos.Roots
 import Eremos.Rules
 import Eremos.Script
 import Eremos.Sexp

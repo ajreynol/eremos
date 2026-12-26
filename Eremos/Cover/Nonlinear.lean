@@ -1,5 +1,5 @@
 import Eremos.Cover.Arithmetic
-import Eremos.Cover.Sample
+import Eremos.Cover.Near
 
 /-!
 # Products of real numbers in a cell
@@ -254,13 +254,15 @@ where
 
 /-- The most variables, conditions and monomials for looking for a point. -/
 def maxVariables : Nat := 12
+/-- The most variables if values can be roots, which only the engine for roots looks for. -/
+def maxNearVariables : Nat := 40
 def maxConditions : Nat := 80
 def maxMonomials : Nat := 1500
 
-/-- Look for values of all real terms that meet what holds in the cell. Returns the values of the
-factors of products, and the work. `different` has the equations that are false. -/
-def sample (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (different : Array Nat) :
-    Option (Std.HashMap Nat Rat) × Nat := Id.run do
+/-- What holds in the cell, if it is only about a few real terms, with a number for each of these.
+`different` has the equations that are false. -/
+def conditions (a : Arithmetic) (g : Graph) (doms : Array Dom) (different : Array Nat) (most : Nat) :
+    Option (Array Nat × Array (Polynomial × Condition)) := Id.run do
   let monomials : Std.HashMap Nat Monomial := a.powers.foldl (fun m (i, x) => m.insert i x) {}
   let polynomial (x : Linear) : Polynomial :=
     let const : Polynomial := if x.const == 0 then [] else [([], x.const)]
@@ -273,7 +275,7 @@ def sample (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (differe
     if !holds then continue
     let x := polynomial b.expression
     size := size + x.length
-    if conditions.size > maxConditions || size > maxMonomials then return (none, 1)
+    if conditions.size > maxConditions || size > maxMonomials then return none
     -- The other half of an equation comes next to it.
     if conditions.back?.any fun (y, c) => c == .nonneg && x.add y == [] then
       conditions := conditions.pop.push (x, .zero)
@@ -285,7 +287,7 @@ def sample (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (differe
         conditions := conditions.push (polynomial x, .nonzero)
   let terms := ((conditions.toList.flatMap fun (x, _) => x.flatMap (·.1)) ++
     a.powers.toList.flatMap fun (_, m) => m).eraseDups
-  if terms.length > maxVariables || terms.any fun t => g.sorts[t]! != some .real then return (none, 1)
+  if terms.length > most || terms.any fun t => g.sorts[t]! != some .real then return none
   let place : Std.HashMap Nat Nat := terms.zipIdx.foldl (fun m (t, i) => m.insert t i) {}
   for t in terms do
     let S := (doms.getD t .any).span
@@ -293,11 +295,29 @@ def sample (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (differe
       conditions := conditions.push ([([], -l.value.num), ([t], l.value.den)], if l.strict then .pos else .nonneg)
     if let some h := S.hi then
       conditions := conditions.push ([([], h.value.num), ([t], -h.value.den)], if h.strict then .pos else .nonneg)
-  let placed := conditions.map fun (x, c) =>
-    (x.map fun (m, a) => ((m.map (place.getD · 0)).mergeSort, a), c)
-  let start := terms.toArray.map fun t => s.simplex.valueAt (a.varOf.getD t 0)
-  let (found, work) := Sample.search placed terms.length start
-  return (found.map fun point => terms.zipIdx.foldl (fun m (t, i) => m.insert t point[i]!) {}, work + 1)
+  return some (terms.toArray, conditions.map fun (x, c) =>
+    (x.map fun (m, a) => ((m.map (place.getD · 0)).mergeSort, a), c))
+
+/-- Look for values of all real terms that meet what holds in the cell. Returns the values of the
+factors of products, and the work. -/
+def sample (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (different : Array Nat) :
+    Option (Std.HashMap Nat Rat) × Nat :=
+  match conditions a g doms different maxVariables with
+  | none => (none, 1)
+  | some (terms, conditions) =>
+    let start := terms.map fun t => s.simplex.valueAt (a.varOf.getD t 0)
+    let (found, work) := Sample.search conditions terms.size start
+    (found.map fun point => terms.zipIdx.foldl (fun m (t, i) => m.insert t point[i]!) {}, work + 1)
+
+/-- The same with values that are roots. Also returns the terms that the variables stand for. -/
+def sampleNear (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (different : Array Nat) :
+    Option (Array Nat × List Near.Point) × Nat :=
+  match conditions a g doms different maxNearVariables with
+  | none => (none, 1)
+  | some (terms, conditions) =>
+    let start := terms.map fun t => s.simplex.valueAt (a.varOf.getD t 0)
+    let (found, work) := Near.search conditions terms.size start
+    (if found.isEmpty then none else some (terms, found), work + 1)
 
 /-- A large part of the domain of a factor that the simplex shows to be empty, if its domain has no end
 there. The search refutes that part, and then the domain has one. -/

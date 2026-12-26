@@ -298,6 +298,17 @@ def real (assertions : String) : List String := Script.output (
 -- Products and quotients by a term with one value.
 #guard real "(assert (= x 2.0)) (assert (= (* x y) 3.0)) (assert (> y 1.5))" == ["unsat"]
 #guard real "(assert (= (/ x y) 3.0)) (assert (= y 2.0)) (assert (distinct x 6.0))" == ["unsat"]
+-- Values that are roots of polynomials.
+#guard outputs "(declare-const x Real) (declare-const root Real) (assert (= (* x x) 2.0)) (assert (> x 0.0))
+  (assert (= (+ root 1.0) (* x x x))) (check-sat) (get-model)"
+  ["sat", "(\n  (define-fun x () Real (witness ((root Real)) (and (<= (/ 1493278.0 1055907.0) root " ++
+    "(/ 1055907.0 746639.0)) (= (+ 2.0 (* (- 1.0) root root)) 0.0))))\n" ++
+    "  (define-fun root () Real (witness ((root_1 Real)) (and (<= (/ 135033.0 73852.0) root_1 " ++
+    "(/ 160375.0 87712.0)) (= (+ 1.0 (* (- 1.0) x x x) root_1) 0.0))))\n)"]
+#guard real "(assert (= (* x x x) 2)) (assert (= (* y y) x)) (assert (< 0.89 z (/ 1 y)))" == ["sat"]
+#guard real "(assert (= (* x x x) 2)) (assert (= (* y y) x)) (assert (< 0.9 z (/ 1 y)))" == ["unsat"]
+#guard real "(assert (= (* x x) 2)) (assert (= (* y y) 3)) (assert (< 3.14 (+ x y) 3.15))" == ["sat"]
+#guard real "(assert (= (* x x) 2)) (assert (= (* y y) 3)) (assert (< 3.15 (+ x y)))" == ["unsat"]
 #guard real "(assert (< (* x x) 0))" == ["unsat"]
 -- Products of terms: signs, bounds and roots of squares.
 #guard real "(assert (<= x 0)) (assert (>= y 0)) (assert (> (* x y) 0))" == ["unsat"]

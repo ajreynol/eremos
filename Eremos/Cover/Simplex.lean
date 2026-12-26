@@ -188,6 +188,12 @@ def clean (s : Simplex) (v : Nat) : Simplex :=
     let s := { s with marks }
     { s with cols := s.cols.set! v col, stale := s.stale.set! v 0 }
 
+/-- How many steps it counts to work with `count` numbers, one of which is this long. With short ones,
+that is `1`. -/
+@[inline] def workFor (x : Nat) (count : Nat := 2) : Nat :=
+  let words := x.log2 / 64
+  if words == 0 then 1 else 1 + words * count
+
 /-- Move a variable that is not basic to a bound, and those that depend on it with it. -/
 def moveTo (s : Simplex) (v : Nat) (b : Limit) (lower : Bool) : Simplex := Id.run do
   let e := if lower then shiftOf b else -shiftOf b
@@ -200,7 +206,7 @@ def moveTo (s : Simplex) (v : Nat) (b : Limit) (lower : Bool) : Simplex := Id.ru
     let row := s.rows[r]!
     if let some k := row.find v then
       let c := Rational.ratio row.coeffs[k]! row.den
-      s := { s with work := s.work + 1 }
+      s := { s with work := s.work + workFor s.value[row.basic]!.den }
       if delta != 0 then
         let x := Rational.add s.value[row.basic]! (Rational.mul c delta)
         s := { s with value := s.value.set! row.basic x }
@@ -240,7 +246,7 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
     rowOf := (s.rowOf.set! x (some r)).set! old none
     cols := (s.cols.set! x #[]).set! old #[r]
     stale := (s.stale.set! x 0).set! old 0
-    work := s.work + 1 + new.den.natAbs.log2 / 64 }
+    work := s.work + workFor new.den.natAbs new.vars.size }
   for i in col do
     if i != r then
       let other := s.rows[i]!
@@ -253,7 +259,7 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
         let mut stale := s.stale
         s := { s with stale := #[] }
         for v in gone do stale := stale.modify v (· + 1)
-        let work := s.work + 1 + other.den.natAbs.log2 / 64
+        let work := s.work + workFor other.den.natAbs other.vars.size
         s := { s with rows := s.rows.set! i other, cols, stale, work }
         for v in gone do
           if s.cols[v]!.size < 2 * s.stale[v]! then s := s.clean v
@@ -266,14 +272,18 @@ inductive Outcome where
   | limit
 deriving Inhabited
 
+/-- After this much work, there are no more pivots. Only long numbers need that much. -/
+def maxWork : Nat := 1000000
+
 /-- Look for values within the bounds, with at most `fuel` pivots. -/
-partial def solve (s : Simplex) (fuel : Nat) (count : Nat := 0) : Outcome × Simplex := Id.run do
+partial def solve (s : Simplex) (fuel : Nat) (count : Nat := 0) (most : Nat := s.work + maxWork) :
+    Outcome × Simplex := Id.run do
   -- The first basic variable that is out of bounds.
   let suspects := s.suspects.filter fun v => s.rowOf[v]!.isSome && s.outOfBounds v
   let s := { s with suspects }
   let some v := suspects.min? | return (.feasible, s)
   let some r := s.rowOf[v]! | return (.limit, s)
-  if count ≥ fuel then return (.limit, s)
+  if count ≥ fuel || s.work > most then return (.limit, s)
   let lower := s.belowLo v
   let row := s.rows[r]!
   -- Something in the row that can move the right way. At first, one that is in few rows.
@@ -288,7 +298,7 @@ partial def solve (s : Simplex) (fuel : Nat) (count : Nat := 0) : Outcome × Sim
   let some (x, _) := entering | return (.infeasible r lower, s)
   let some target := (if lower then s.lo[v]! else s.hi[v]!) | return (.limit, s)
   let s := (s.pivot r x).moveTo v target lower
-  solve s fuel (count + 1)
+  solve s fuel (count + 1) most
 
 /-- Replace a bound, and move the variable to within it if it is not basic. If its bounds then
 contradict each other, it stays, so that it is within the older one when this one is removed. -/

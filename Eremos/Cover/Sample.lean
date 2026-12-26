@@ -113,9 +113,10 @@ def root? (q : Rat) : Option Rat :=
 /-- The most monomials in a polynomial after solving an equation. -/
 def maxTerms : Nat := 400
 
-/-- Solve equations for variables. Returns the conditions that are left. `fresh` is a new variable. -/
+/-- Solve equations for variables. Returns the conditions that are left. `fresh` is a new variable, for the
+points of a circle if `circles`. -/
 partial def solveEquations (conditions : Array (Polynomial × Condition)) (fresh : Nat)
-    (solved : List Solved := []) : Array (Polynomial × Condition) × List Solved := Id.run do
+    (solved : List Solved := []) (circles : Bool := true) : Array (Polynomial × Condition) × List Solved := Id.run do
   for i in [0:conditions.size] do
     let (e, .zero) := conditions[i]! | continue
     let atoms := (e.flatMap (·.1)).eraseDups
@@ -127,15 +128,15 @@ partial def solveEquations (conditions : Array (Polynomial × Condition)) (fresh
       let x := (e.filter (·.1 != [v])).map fun (m, b) => (m, -b)
       let next := rest.map fun (y, c) => (replace v x a y, c)
       if next.any (·.1.length > maxTerms) then continue
-      return solveEquations next fresh (.defined v x a :: solved)
+      return solveEquations next fresh (.defined v x a :: solved) circles
     -- A circle.
-    if let ([([], c)], squares) := e.partition (·.1.isEmpty) then
+    if let (true, [([], c)], squares) := (circles, e.partition (·.1.isEmpty)) then
       if let [([u, u'], a), ([v, v'], b)] := squares then
         if u == u' && v == v' && a == b then
           if let some r := root? (mkRat (-c * a.sign) a.natAbs) then
             let next := rest.map fun (y, c) => (replaceCircle u v fresh r y, c)
             if next.any (·.1.length > maxTerms) then continue
-            return solveEquations next (fresh + 1) (.circle u v fresh r :: solved)
+            return solveEquations next (fresh + 1) (.circle u v fresh r :: solved) circles
   return (conditions, solved)
 
 /-- A polynomial with floating-point numbers: a factor, and the variables with their powers. -/
@@ -189,10 +190,15 @@ partial def roots (p : FloatArray) (l h : Float) : Array Float := Id.run do
     if fa * fb < 0 then
       let mut x := a
       let mut y := b
-      for _ in [0:40] do
+      for _ in [0:50] do
         let z := (x + y) / 2
         if ((horner p z).1 < 0) == (fa < 0) then x := z else y := z
-      found := found.push ((x + y) / 2)
+      -- Newton's method gives the other digits.
+      let mut z := (x + y) / 2
+      for _ in [0:3] do
+        let next := z - (horner p z).1 / (horner derivative z).1
+        if a ≤ next && next ≤ b then z := next
+      found := found.push z
     else if fb.abs ≤ 1e-12 * size then found := found.push b
     a := b
     fa := fb
@@ -206,16 +212,29 @@ partial def roots (p : FloatArray) (l h : Float) : Array Float := Id.run do
     | .zero => some false
     | .nonzero => some true
 
+/-- The same if numbers need not be exact. Then an equation holds if the value is nearly `0`. Domains can be
+small already, so that inequalities need more digits. -/
+@[inline] def judgeNear (c : Condition) (value size : Float) : Bool :=
+  let least := 1e-13 * size
+  match c with
+  | .nonneg => -least ≤ value
+  | .pos => least < value
+  | .zero => value.abs ≤ 1e-9 * size
+  | .nonzero => least < value.abs
+
 /-- The most moves for one start. -/
 def maxMoves : Nat := 24
 
+/-- How many steps it counts to evaluate a polynomial with exact numbers. -/
+def exactWork : Nat := 10
+
 /-- Further from `0` than this, no number is tried. -/
-def farthest : Float := 1e6
+def farthest : Float := 1e9
 
 /-- Look for a point, first near `start`. `size` is the number of variables, and `active` has those
-that the conditions are about. -/
+that the conditions are about. With `isNear`, equations only have to hold nearly. -/
 def climb (conditions : Array (Polynomial × Condition)) (size : Nat) (active : List Nat)
-    (start : Array Rat) : Option (Array Rat) × Nat := Id.run do
+    (start : Array Rat) (isNear : Bool := false) : Option (Array Rat) × Nat := Id.run do
   let roughs := conditions.map fun (x, _) => rough x
   let mut point := start ++ Array.replicate (size - start.size) 0
   let mut fast : FloatArray := ⟨point.map toFloat⟩
@@ -224,8 +243,15 @@ def climb (conditions : Array (Polynomial × Condition)) (size : Nat) (active : 
   let exact (i : Nat) (point : Array Rat) : Bool :=
     let (x, c) := conditions[i]!
     c.holds (evaluate (point[·]!) x)
+  let holds (i : Nat) (point : Array Rat) (fast : FloatArray) : Bool :=
+    if isNear then
+      let (value, size) := roughs[i]!.foldl (init := (0.0, 0.0)) fun (sum, size) (a, m) =>
+        let a := m.foldl (init := a) fun a (t, k) => a * power (fast.get! t) k
+        (sum + a, size + a.abs)
+      judgeNear conditions[i]!.2 value size
+    else exact i point
   for move in [0:maxMoves] do
-    let wrong := (List.range conditions.size).filter fun i => !exact i point
+    let wrong := (List.range conditions.size).filter fun i => !holds i point fast
     if wrong.isEmpty then return (some point, work)
     let mut best : Option (Nat × Nat × Rat) := none
     for v in active do
@@ -238,11 +264,13 @@ def climb (conditions : Array (Polynomial × Condition)) (size : Nat) (active : 
           lines := lines.push (i, along roughs[i]! v fast)
         else if wrong.contains i then fixed := fixed + weights[i]!
       let mut places := #[]
-      for (_, p) in lines do
-        places := places ++ roots p (-farthest) farthest
-        work := work + 1
-      places := places.qsort (· < ·)
       let mut tries : Array Rat := #[]
+      for (i, p) in lines do
+        let found := roots p (-farthest) farthest
+        if isNear && conditions[i]!.2 == .zero then tries := tries ++ found.map ofFloat
+        places := places ++ found
+        work := work + 2 * p.size
+      places := places.qsort (· < ·)
       let mut last : Option Float := none
       for x in places do
         -- An equation can hold at the place itself.
@@ -260,10 +288,14 @@ def climb (conditions : Array (Polynomial × Condition)) (size : Nat) (active : 
       for q in tries do
         if q == point[v]! then continue
         let x := toFloat q
+        work := work + lines.size
         let mut cost := fixed
         for (i, p) in lines do
           let (value, size) := horner p x
-          let good := match judge conditions[i]!.2 value size with
+          let quick := if isNear then some (judgeNear conditions[i]!.2 value size)
+            else judge conditions[i]!.2 value size
+          if quick.isNone then work := work + exactWork
+          let good := match quick with
             | some good => good
             | none => exact i (point.set! v q)
           unless good do cost := cost + weights[i]!

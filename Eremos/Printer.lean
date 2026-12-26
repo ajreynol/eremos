@@ -84,12 +84,33 @@ def showTable (name : String) (params : List Srt) (result : Srt) (t : Table) : S
     s!"(ite {test} {showVal names v} {rest})"
   s!"  (define-fun {Sexp.quote name} ({" ".intercalate binders}) {showSort names result} {body})"
 
+/-- A definition of a constant that is a root of a polynomial. -/
+def showRoot (r : ModelRoot) : String :=
+  let number (q : Rat) := showVal {} (.real q)
+  let x := Sexp.quote r.name
+  let isUsed (y : String) : Bool := r.polynomial.any (·.1.contains y) || r.name == y
+  -- One of the first names is free, because there are more of them than names in the polynomial.
+  let names := (List.range (1 + r.polynomial.foldl (fun n (m, _) => n + m.length) 1)).map fun i =>
+    if i == 0 then "root" else s!"root_{i}"
+  let bound := (names.find? (!isUsed ·)).getD "root"
+  let summand (m : List String) (a : Int) : String :=
+    let factors := m.map fun y => if y == r.name then bound else Sexp.quote y
+    match (if a == 1 && !m.isEmpty then factors else number a :: factors) with
+    | [one] => one
+    | all => s!"(* {" ".intercalate all})"
+  let sum := match r.polynomial.map fun (m, a) => summand m a with
+    | [one] => one
+    | all => s!"(+ {" ".intercalate all})"
+  s!"  (define-fun {x} () Real (witness (({bound} Real)) \
+    (and (<= {number r.lower} {bound} {number r.upper}) (= {sum} 0.0))))"
+
 /-- The values of the symbols that are declared. -/
 def showModel (b : Builder) (m : Model) : String :=
   let names := Names.ofBuilder b
   let sizes := (m.sizes.toList.mergeSort fun a b => a.1 ≤ b.1).map fun (s, n) =>
     s!"  ; {showSort names (.declared s)} has {n} value{if n == 1 then "" else "s"}"
-  let lines := b.globals.toList.filterMap fun (x, g) =>
+  let isRoot (x : String) : Bool := m.roots.any (·.name == x)
+  let lines := (b.globals.toList.filter fun (x, g) => !(g matches .const .real) || !isRoot x).filterMap fun (x, g) =>
     let symbol : Option Symbol := match g with
       | .const s => some ⟨x, [], s⟩
       | .declared ps s => some ⟨x, ps, s⟩
@@ -97,6 +118,7 @@ def showModel (b : Builder) (m : Model) : String :=
     symbol.bind fun f =>
       let table : Option Table := m.tables[f]? <|> f.result.default.map fun v => { default := v }
       table.map (showTable names x f.params f.result)
-  "\n".intercalate (["("] ++ sizes ++ lines ++ [")"])
+  let roots := m.roots.filter fun r => b.globals.toList.any fun (x, g) => x == r.name && g matches .const .real
+  "\n".intercalate (["("] ++ sizes ++ lines ++ roots.map showRoot ++ [")"])
 
 end Eremos.Printer

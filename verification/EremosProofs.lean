@@ -4,6 +4,7 @@ import EremosProofs.Circuit.Clauses
 import EremosProofs.Circuit.Engine
 import EremosProofs.Circuit.Steps
 import EremosProofs.Circuit.Wires
+import EremosProofs.Constant
 import EremosProofs.Correct
 import EremosProofs.Cover.Axioms
 import EremosProofs.Cover.Check
@@ -21,6 +22,7 @@ import EremosProofs.Polynomial
 import EremosProofs.Products
 import EremosProofs.Quantifier
 import EremosProofs.Regex
+import EremosProofs.Roots
 import EremosProofs.Rules
 import EremosProofs.Semantics
 import EremosProofs.Text

@@ -50,9 +50,13 @@ commands such as `push` and `check-sat-assuming`. There are no constant arrays, 
 term for them. A regular expression has to be known: it cannot contain a string that is not.
 
 With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
-finitely many rows, and one value for everything else. Its real numbers are rational, so the answer
-is `unknown` where only irrational ones are a solution. `get-model` prints functions as such
+finitely many rows, and one value for everything else. `get-model` prints functions as such
 tables, and values of a declared sort `U` as `(as @0 U)`, since SMT-LIB has no names for them.
+
+A real constant can be a root of a polynomial, as `x * x = 2` needs. `get-model` then prints a term with
+`witness`, the number between two others for which the polynomial is zero. The coefficients can be constants
+that come before it in the model. Without functions and quantifiers, this finds many models, but not all:
+`unknown` is also the answer if several equations have to be solved together.
 
 Strings that no bound limits are searched from the shortest on, so an equation between them that has
 no solution can take forever. `str.replace_re`, `str.replace_re_all`, `str.<` and `str.<=` are only

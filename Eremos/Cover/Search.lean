@@ -77,6 +77,10 @@ structure Context where
   rich : Bool
   /-- Whether terms may be added for functions and quantifiers. -/
   grows : Bool := rich
+  /-- Whether to look for points that meet the inequalities of a cell. A refutation needs none. -/
+  seeksModels : Bool := true
+  /-- Whether the search ends when it finds a point with roots of polynomials. -/
+  seeksRoots : Bool := false
 
 /-- Terms to add. -/
 inductive Request where
@@ -211,6 +215,10 @@ structure Search extends Core where
   forProduct : Bool := true
   /-- How often the search split on each of the sums in `Graph.splits`. -/
   tried : Std.HashMap Nat Nat := {}
+  /-- The terms and values of a point with roots, and the cell's suggestion for a model. -/
+  point : Option (Array Nat × List Near.Point × Model) := none
+  /-- How many such points not to stop at. -/
+  skipped : Nat := 0
 
 abbrev SearchM := ReaderT Context (StateM Search)
 
@@ -1229,6 +1237,9 @@ def settle : SearchM Unit := modify fun s =>
 /-- The most times that a cell is cut. -/
 def maxCutRounds : Nat := 20
 
+/-- After this much work, a cell is not cut again. -/
+def maxCutWork : Nat := 300000
+
 /-- Add inequalities for terms that are equal because of functions, but not in the solution
 of the simplex. Each term is compared with its neighbor in the forest, so that the
 explanations are short. Returns whether there were any, or a conflict if two such terms are
@@ -1288,14 +1299,23 @@ def diveIn : SearchM Bool := do
     else
       let before := bounds.simplex.work
       let (found, bounds) := bounds.dive a maxDivePivots
-      if found then (found, { s with work := s.work + (bounds.simplex.work - before), bounds })
+      if found || !ctx.seeksModels then
+        (found, { s with work := s.work + (bounds.simplex.work - before), bounds })
       else
         let different := (ctx.comparisons.filter fun (e, _) => s.doms[e]!.itv.isFalse).map (·.1)
         let (point, work) := bounds.sample a ctx.graph s.doms different
         let (found, bounds) := match point with
           | some hints => bounds.dive a maxDivePivots hints
           | none => (false, bounds)
-        (found, { s with work := s.work + (bounds.simplex.work - before) + work, bounds })
+        let s := { s with work := s.work + (bounds.simplex.work - before) + work, bounds }
+        if found || !ctx.seeksRoots || s.point.isSome then (found, s)
+        else match s.bounds.sampleNear a ctx.graph s.doms different with
+          | (some (terms, points), work) =>
+            let s := { s with work := s.work + work }
+            if s.skipped > 0 then (false, { s with skipped := s.skipped - 1 })
+            -- The search ends here, so that nothing more is worth doing.
+            else (true, { s with point := some (terms, points, candidate ctx.problem a s true) })
+          | (none, work) => (false, { s with work := s.work + work })
 
 /-- Add inequalities about products and equal terms until the simplex has a solution that
 meets all that the cell implies, or until there is a contradiction. -/
@@ -1304,8 +1324,10 @@ def checkCuts : SearchM Unit := do
   settle
   if ctx.linear && ctx.equations.numbers.isEmpty && ctx.arithmetic.realProducts.isEmpty then return
   if ← diveIn then return
+  let start := (← get).work
   for _ in [0:maxCutRounds] do
     if (← get).conflict.isSome then return
+    if (← get).work > start + maxCutWork then break
     let found ← modifyGet fun s =>
       let bounds := s.bounds
       let s := { s with bounds := default }
@@ -2548,6 +2570,7 @@ def choose : SearchM Move := do
 partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome := do
   saturate
   if (← get).work > limit then return .done (.unknown "step limit reached")
+  if (← get).point.isSome then return .done (.unknown "the values are not rational")
   if (← get).conflict.isNone then checkLinear
   if let some conflict := (← get).conflict then
     if ← learn conflict then return .done .unsat
@@ -2984,54 +3007,25 @@ partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Mo
 
 end
 
+/-- What a search shows, after checking it. -/
+def conclude (p : Problem) : Verdict × Graph × Search → Claim
+  | (.refuted, g, s) =>
+    let q := p.extend (g.nodes.extract p.nodes.size)
+    if q.wellFormed && check q g.index s.steps then .unsat
+    else .unknown "the refutation was rejected"
+  | (.model m none, _) => .candidate m
+  | (.model m (some c), _) =>
+    if c.check p m then .sat m else .unknown "the certificate was rejected"
+  | (.found _, _) => .unknown "a model that was not examined"
+  | (.unknown r, _) => .unknown r
+
 /-- Search for a model or a refutation, and check a refutation. With `rich`, terms may be
-added. -/
-def attempt (p : Problem) (rich : Bool) (limit : Nat) (completes : Bool := false) : Claim :=
+added. Without `seeksModels`, it is mostly about a refutation. -/
+def attempt (p : Problem) (rich : Bool) (limit : Nat) (completes : Bool := false)
+    (seeksModels : Bool := true) : Claim :=
   if (initial p).empty then .unknown "an assertion that is not Boolean"
   else
-    let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich }
-    let (verdict, g, s) := rounds p limit { Graph.ofProblem p with completes } 0 #[] ctx {} rich
-    match verdict with
-    | .refuted =>
-      let q := p.extend (g.nodes.extract p.nodes.size)
-      if q.wellFormed && check q g.index s.steps then .unsat
-      else .unknown "the refutation was rejected"
-    | .model m none => .candidate m
-    | .model m (some c) =>
-      if c.check p m then .sat m else .unknown "the certificate was rejected"
-    | .found _ => .unknown "a model that was not examined"
-    | .unknown r => .unknown r
-
-/-- The limit for the first attempt, for each node. -/
-def firstLimit : Nat := 30
-
-/-- The limits for the first attempts with products of real terms. -/
-def firstProducts : Nat := 30000
-
-/-- Try without added terms first, unless there are quantifiers or products of real terms. That is
-enough for many problems, and in a large one the terms can cost more than the search.
-
-With products of real terms, a few problems need all products of a low degree, and the others are
-harder with them. So there is one short attempt with these. -/
-def engine : Engine where
-  name := "cover"
-  first _ := 400000
-  run p limits :=
-    let isLiteral (a : Nat) : Bool := p.nodes[a]!.op matches .real _
-    let isProduct (n : Node) : Bool := match n.op, n.args with
-      | .realMul, args => !args.any isLiteral
-      | .realDiv, [_, b] => !isLiteral b
-      | _, _ => false
-    if p.nodes.any isProduct then
-      let short := min limits.steps firstProducts
-      match attempt p true short with
-      | .unknown _ => match attempt p true short (completes := true) with
-        | .unknown _ => attempt p true limits.steps
-        | result => result
-      | result => result
-    else if p.nodes.any fun n => n.op matches .forall .. then attempt p true limits.steps
-    else match attempt p false (min limits.steps (firstLimit * p.nodes.size)) with
-      | .unknown _ => attempt p true limits.steps
-      | result => result
+    let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich, seeksModels }
+    conclude p (rounds p limit { Graph.ofProblem p with completes } 0 #[] ctx {} rich)
 
 end Eremos.Cover

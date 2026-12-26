@@ -27,15 +27,16 @@ GROUPS = {
         ),
         "Rules and certificate checking": (
             "Eremos/Bits Eremos/Dom Eremos/Equality Eremos/Itv Eremos/Linear Eremos/LinearReal "
-            "Eremos/Polynomial Eremos/Products Eremos/Quantifier Eremos/Rational Eremos/Rules "
-            "Eremos/Span Eremos/WordRules "
+            "Eremos/Polynomial Eremos/Products Eremos/Quantifier Eremos/Rational Eremos/Roots "
+            "Eremos/Rules Eremos/Span Eremos/WordRules "
             "Eremos/Cover/Axioms Eremos/Cover/Check Eremos/Cover/TextAxioms "
             "Eremos/Circuit/Clauses Eremos/Circuit/Steps Eremos/Circuit/Wires"
         ),
         "Cover search and model construction": (
             "Eremos/Cover/Arithmetic Eremos/Cover/Classes Eremos/Cover/Core "
-            "Eremos/Cover/Differences Eremos/Cover/Graph Eremos/Cover/Heap Eremos/Cover/Match Eremos/Cover/Model Eremos/Cover/Nonlinear "
-            "Eremos/Cover/Project "
+            "Eremos/Cover/Differences Eremos/Cover/Engine Eremos/Cover/Graph Eremos/Cover/Heap "
+            "Eremos/Cover/Match Eremos/Cover/Model Eremos/Cover/Near Eremos/Cover/Nonlinear "
+            "Eremos/Cover/Project Eremos/RootSteps "
             "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex "
                 "Eremos/Cover/Strings"
         ),

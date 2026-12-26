@@ -236,11 +236,23 @@ structure Table where
   /-- The value for all other arguments. -/
   default : Val
 
+/-- A constant whose value is a root of a polynomial between two numbers. Each summand of the polynomial has
+some constants and a factor. -/
+structure ModelRoot where
+  name : String
+  polynomial : List (List String × Int)
+  lower : Rat
+  upper : Rat
+deriving Inhabited
+
 /-- Values for the symbols of a problem. -/
 structure Model where
   tables : Std.HashMap Symbol Table := {}
   /-- How many values a declared sort has, if there are finitely many. -/
   sizes : Std.HashMap Nat Nat := {}
+  /-- Constants with other values than those in `tables`, which are only near. The polynomial of each one
+  can have constants from earlier in the list. -/
+  roots : List ModelRoot := []
 deriving Inhabited
 
 namespace Model
