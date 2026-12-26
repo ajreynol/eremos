@@ -154,6 +154,9 @@ inductive Meaning where
   | difference (e d : Nat)
   /-- The sides of the equation `e` do not have the character `c` equally often, as `differIn` says. -/
   | count (e c : Nat) (last : Bool) (m n : Nat)
+  /-- The strings `r` and `w` are the same whatever they are made of, as `isSame` says. The equation `e` says that
+  they are. -/
+  | same (r w e : Nat)
 deriving Repr, Inhabited
 
 /-- `x = y`, as two clauses that share other literals. -/
@@ -184,6 +187,24 @@ def differIn (ps qs : List (Text ⊕ Nat)) (c : Nat) (last : Bool) (m n : Nat) :
   s.count c != u.count c && (termsOf x).isPerm (termsOf y) &&
     -- If these are the whole strings, their lengths do not matter.
     (s.length == u.length || last && m == 0 && n == 0)
+
+/-- The terms that make the string of a node, if they always do. -/
+def sameAs (t : TextTables) (r : Nat) : List Nat :=
+  let isEmpty (i : Nat) : Bool := t.node i == some ⟨.text (.literal []), []⟩
+  match t.node r with
+  | some ⟨.text .append, [a, b]⟩ => if isEmpty a then [b] else if isEmpty b then [a] else []
+  | some ⟨.text .replace, [s, u, v]⟩ =>
+    if v = u then [s] else if s = u then [v] else if isEmpty u then [v, s] else []
+  | some ⟨.text .substr, [s, i, n]⟩ => if t.linear i = {} ∧ t.length s = some (t.linear n) then [s] else []
+  | _ => []
+
+/-- Two nodes always are the same string. -/
+def isSame (t : TextTables) (r w : Nat) : Bool := match sameAs t r with
+  | [a] => a == w
+  | [a, b] => t.node w == some ⟨.text .append, [a, b]⟩
+  | _ => match t.node r, t.node w with
+    | some ⟨.text .ofInt, [a]⟩, some ⟨.text .ofInt, [b]⟩ => t.linear a = t.linear b
+    | _, _ => false
 
 /-- How deep to look for pieces. -/
 def maxPieces : Nat := 100
@@ -345,6 +366,7 @@ def clausesOf (t : TextTables) : Meaning → List Clause
       | some x => if k = 0 then [] else [[.atMost x k, .atLeast (t.linear n) (10 ^ k : Nat)]]
       | none => []
     | _ => []
+  | .same r w e => if equates t e r w && isSame t r w then [[.is e true]] else []
   | .count e c last m n => match t.node e with
     | some ⟨.eq, [a, b]⟩ =>
       if t.sort a = some .string ∧ differIn (pieces t maxPieces a) (pieces t maxPieces b) c last m n then

@@ -166,6 +166,14 @@ def answer (asserts : String) : List String :=
   (assert (str.contains x \"V\")) (assert (str.contains v \"W\"))
   (assert (str.contains (str.substr v q (- (str.len v) q)) \"W\"))" == ["sat"]
 
+-- Terms that always are the same make others the same, for strings of any length.
+#guard ["(distinct (str.contains x (str.replace \"A\" \"A\" y)) (str.contains x y))",
+  "(distinct (str.contains (str.++ x \"\") y) (str.contains x (str.++ \"\" y)))",
+  "(distinct (str.replace x (str.replace y \"\" z) \"B\") (str.replace x (str.++ z y) \"B\"))",
+  "(distinct (str.replace x y y) (str.substr x 0 (str.len x)))",
+  "(distinct (str.from_int (+ i 1)) (str.from_int (+ 1 i 0)))",
+  "(str.contains (str.from_int i) \"A\")"].all fun t => answer s!"(assert {t})" == ["unsat"]
+
 -- The ends of the sides have the same strings and as many characters, but not the same ones.
 #guard answer "(assert (= (str.++ x \"deb\" y z) (str.++ y \"bcd\" x \"a\")))" == ["unsat"]
 

@@ -1359,6 +1359,13 @@ part cannot be anywhere, the clause says so, and does not depend on the position
 subfamily that needs this most (`add_binary`), 318 of 318 are solved instead of 275. Of 3,000 other held-out
 files with strings, the same number is solved as before.
 
+**Terms that always are the same.** `replace x x y` is `y`, `x ++ ""` is `x`, and `replace x "" y` is `y ++ x`. The
+search would see that for one length after the other. An equation between the two terms says it for all lengths,
+and makes other terms with these arguments equal. The same goes for the numerals of equal sums. Before a number
+is taken apart into digits, the search looks for a conflict in all that is known of the string, such as a letter
+in a numeral. Of 1,428 development files of `20190311-str-small-rw-Noetzli`, 1,378 are solved instead of 1,341
+(cvc5: 1,415). Most of the others need that `replace` and `contains` can be moved past `++`.
+
 **Bounds for lengths.** An assumption can be wrong for a string of each length. For example, if `x` must have
 two `W` and the search has assumed that no `W` comes after the first one, then it finds a longer `x` each time,
 without a conflict. So once a constant is long in the solution of the simplex, the search starts again and first

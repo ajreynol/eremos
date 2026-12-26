@@ -1134,7 +1134,8 @@ def apart (v : TextView) (e : Nat) : List TextNeed :=
             if (v.literalAt t).isSome || v.hasCode t i then none else some (.character t i)
   | _ => []
 
-/-- An axiom for a string that has a length which one of its regular expressions rules out. -/
+/-- An axiom for a string that has a length which its regular expressions rule out, alone or with what else is known
+of the string. -/
 def wrongLength (v : TextView) : Option TextAxiom := ((go v.graph.ground.toList).run {}).1
 where
   go : List Nat → AutomataM (Option TextAxiom)
@@ -1144,7 +1145,9 @@ where
       let some b := v.truth i | go rest
       unless v.matters i do return ← go rest
       let form := .fact i b
-      let some (lo, hi) ← v.ruledOut t form | go rest
+      let some (lo, hi) ← v.ruledOut t form
+        | if let some a ← v.explainLength t { exact := false, lengths := false } then return some a
+          go rest
       return some (.length t form lo hi)
 
 /-- Words for all strings, or what is missing for that. With `merge`, all expressions for a string are

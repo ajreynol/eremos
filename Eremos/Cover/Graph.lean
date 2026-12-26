@@ -795,6 +795,22 @@ partial def define (r : Nat) : GraphM Unit := do
   let node := (← get).nodes[r]!
   for a in node.args do
     if (← get).isText a then define a
+  -- An equation says it for all lengths at once.
+  let g ← get
+  let same ← match sameAs g.textTables r, node with
+    | [a], _ => pure (some a)
+    | [a, b], _ => some <$> add ⟨.text .append, [a, b]⟩
+    | _, ⟨.text .ofInt, [a]⟩ => pure <| g.defined.fold (init := none) fun found w => match g.nodes[w]! with
+      | ⟨.text .ofInt, [b]⟩ =>
+        if w < r && g.linears[a]! == g.linears[b]! then some (min w (found.getD w)) else found
+      | _ => found
+    | _, _ => pure none
+  if let some w := same then
+    let e ← addEquation r w
+    define w
+    define e
+    say (.meaning (.same r w e))
+    unless node.op matches .text .ofInt do return
   match node with
   | ⟨.eq, [a, b]⟩ =>
     say (.meaning (.equal r))

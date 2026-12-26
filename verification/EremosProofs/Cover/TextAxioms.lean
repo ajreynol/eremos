@@ -1019,6 +1019,116 @@ theorem count_sound {e c m n : ℕ} {last : Bool} :
     · exact all_nil
   · exact all_nil
 
+/-! ### Terms that are the same -/
+
+omit ht in
+theorem replace_same (s u : Text) : s.replace u u = s := by
+  unfold Text.replace
+  split
+  · next k h =>
+    obtain ⟨_, hpre, _⟩ := Text.findFrom_some h
+    rw [Nat.sub_zero, List.prefix_iff_eq_append] at hpre
+    rw [← List.drop_drop, List.append_assoc, hpre, List.take_append_drop]
+  · rfl
+
+omit ht in
+theorem replace_self (s u : Text) : s.replace s u = u := by
+  cases s <;> simp [Text.replace, Text.findFrom]
+
+omit ht in
+theorem replace_nil (s u : Text) : s.replace [] u = u ++ s := by
+  cases s <;> simp [Text.replace, Text.findFrom]
+
+omit ht in
+theorem substr_all (s : Text) : s.substr 0 s.length = s := by
+  cases s <;> simp [Text.substr]
+
+theorem sameAs_sound {r : ℕ} (h : sameAs t r ≠ []) : ∃ xs : List Text,
+    List.Forall₂ (fun i x => v i = textValue x) (sameAs t r) xs ∧ v r = textValue xs.flatten := by
+  unfold sameAs at h ⊢
+  dsimp only at h ⊢
+  split
+  · next a b hr =>
+    obtain ⟨x, y, hx, hy, hr⟩ := of_append ht hr
+    split
+    · next he =>
+      obtain rfl := text_inj hx (of_literal ht (by simpa using he))
+      exact ⟨[y], .cons hy .nil, by simpa using hr⟩
+    · split
+      · next he =>
+        obtain rfl := text_inj hy (of_literal ht (by simpa using he))
+        exact ⟨[x], .cons hx .nil, by simpa using hr⟩
+      · simp_all
+  · next s u w hr =>
+    obtain ⟨x, y, z, hx, hy, hz, hr⟩ := of_replace ht hr
+    split
+    · next he =>
+      subst he
+      obtain rfl := text_inj hy hz
+      exact ⟨[x], .cons hx .nil, by simpa [replace_same] using hr⟩
+    · split
+      · next he =>
+        subst he
+        obtain rfl := text_inj hx hy
+        exact ⟨[z], .cons hz .nil, by simpa [replace_self] using hr⟩
+      · split
+        · next he =>
+          obtain rfl := text_inj hy (of_literal ht (by simpa using he))
+          exact ⟨[z, x], .cons hz (.cons hx .nil), by simpa [replace_nil] using hr⟩
+        · simp_all
+  · next s i n hr =>
+    obtain ⟨x, j, k, hx, hj, hk, hr⟩ := of_substr ht hr
+    split
+    · next he =>
+      have h1 := linear_eq ht hj
+      have h2 := length_eq ht he.2 hx
+      rw [he.1] at h1
+      rw [linear_eq ht hk] at h2
+      obtain rfl : j = 0 := by rw [← h1]; rfl
+      exact ⟨[x], .cons hx .nil, by simpa [h2, substr_all] using hr⟩
+    · simp_all
+  · simp_all
+
+theorem isSame_sound {r w : ℕ} (h : isSame t r w = true) :
+    ∃ x : Text, v r = textValue x ∧ v w = textValue x := by
+  unfold isSame at h
+  split at h
+  · next a ha =>
+    obtain ⟨xs, hxs, hr⟩ := sameAs_sound ht (r := r) (by simp [ha])
+    rw [ha] at hxs
+    obtain rfl : a = w := by simpa using h
+    cases hxs with | cons hx hn => cases hn; exact ⟨_, by simpa using hr, hx⟩
+  · next a b ha =>
+    obtain ⟨xs, hxs, hr⟩ := sameAs_sound ht (r := r) (by simp [ha])
+    rw [ha] at hxs
+    obtain ⟨x, y, hx, hy, hw⟩ := of_append ht (by simpa using h)
+    cases hxs with | cons h1 hn => cases hn with | cons h2 hn =>
+      cases hn
+      obtain rfl := text_inj h1 hx
+      obtain rfl := text_inj h2 hy
+      exact ⟨_, by simpa using hr, hw⟩
+  · split at h
+    · next a b hr hw =>
+      obtain ⟨m, hm, hr⟩ := of_ofInt ht hr
+      obtain ⟨n, hn, hw⟩ := of_ofInt ht hw
+      have he : t.linear a = t.linear b := by simpa using h
+      have h1 := linear_eq ht hm
+      rw [he, linear_eq ht hn] at h1
+      exact ⟨_, hr, h1 ▸ hw⟩
+    · simp at h
+
+theorem same_sound {r w e : ℕ} : ∀ d ∈ clausesOf t (.same r w e), Clause.True v d := by
+  simp only [clausesOf]
+  split
+  · next h =>
+    rw [Bool.and_eq_true] at h
+    obtain ⟨x, hr, hw⟩ := isSame_sound ht h.2
+    clauses []
+    rcases of_equates ht h.1 hr hw with ⟨h, _⟩ | ⟨_, hne⟩
+    · exact h
+    · exact absurd rfl hne
+  · exact all_nil
+
 theorem Meaning.sound (m : Meaning) : ∀ c ∈ clausesOf t m, Clause.True v c := by
   cases m with
   | length => exact length_sound ht
@@ -1041,6 +1151,7 @@ theorem Meaning.sound (m : Meaning) : ∀ c ∈ clausesOf t m, Clause.True v c :
   | long => exact long_sound ht
   | difference => exact difference_sound' ht
   | count => exact count_sound ht
+  | same => exact same_sound ht
 
 /-! ## Chains -/
 
