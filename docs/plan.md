@@ -272,6 +272,11 @@ slowly if a problem has more cases than arithmetic.
   have for an empty cell. So the checker for covers accepts it, and the only new proof about arithmetic is
   that of a rule for sums that are too long to be expanded. An integer whose value is a fraction gets a
   comparison that splits there.
+- **An integer that is chosen from literals has wires too.** It is a word in two's complement, wide enough for
+  all its values, and so are its multiples and what differs from it by a literal. Then comparisons of such
+  integers are circuits, and no facts about numbers are needed. If other terms are among the choices, a
+  comparison is pushed into them as long as few comparisons without a literal come out: `ite(c, 3, x) ≤ 5`
+  is `ite(c, true, x ≤ 5)`.
 - **A product of integers has any value at first,** and [facts](../Eremos/Circuit/Products.lean) say
   where that is wrong. If a factor has the value `v` in the solution, then the product is at least, or at
   most, `v` times the other one on this side of `v`. That is enough if the factor has few values. If it has
@@ -511,6 +516,21 @@ Where cvc5 is ahead, equations between integers matter more than sums.
     conflict otherwise gives up thousands of levels. But it solves 317 files instead of 320, in 98 % of the
     time. In three such problems, most decisions that are still lost are so because the literal that joins
     the trail late contradicts something far below.
+
+**Choices between literals are values, not arithmetic.** In QF_LIA, programs whose loops are unrolled give
+terms with thousands of `ite` between literals, all of them compared with literals. As numbers for the
+simplex, none of 21 development files of this kind is solved in 10 seconds. Two steps change that:
+
+| | Solved | Gates of one file |
+| --- | --- | --- |
+| Before | 0 | |
+| A comparison is a choice between comparisons of the leaves | 4 | 3,900,000 choices |
+| Such integers have wires in two's complement | 14 | 837,000 |
+
+Of the held-out files of QF_LIA, 64 of 75 are solved in 10 seconds instead of 49. All 15 new ones are of this
+family, which has 19 there. In the 1,138 held-out files of other logics with integers, 974 are solved instead
+of 973. Three thousand generated questions about choices, sums and multiples of them have the same answers
+as cvc5 gives, except for two that need cuts, and all seven planted mistakes were found.
 
 **Products of integers are the next step up,** and most files about them come from one family, in which
 templates for invariants have small coefficients. These are held-out files, with 10 seconds for each:

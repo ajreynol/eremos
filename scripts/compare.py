@@ -1062,6 +1062,52 @@ class Generator:
             lines.append(f"(assert (distinct {' '.join(names)}))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def choices(self):
+        """A question about integers that are chosen from a few, most often from literals."""
+        rng = self.rng
+        lines = ["(push 1)"] + [f"(declare-const {c} Bool)" for c in ("c0", "c1", "c2", "c3", "c4")]
+        lines += [f"(declare-const {x} Int)" for x in ("k0", "k1")] + ["(declare-fun pick (Int) Int)"]
+        # What a script is about: only literals, or other integers too.
+        others = rng.choice([[], [], ["k0"], ["k0", "k1", "(+ k0 k1)", "(pick k0)", "(* 2 k1)"]])
+        near = rng.choice([1, 3, 3, 9, 200])
+        known = []
+
+        def number():
+            n = rng.choice([rng.randint(-near, near)] * 6 + [rng.choice([-1, 1]) * 2 ** rng.randint(1, 70)])
+            return f"(- {-n})" if n < 0 else str(n)
+
+        def leaf():
+            return rng.choice(others) if others and rng.random() < 0.3 else number()
+
+        def term(depth):
+            if known and rng.random() < 0.3:
+                return rng.choice(known)
+            if depth == 0:
+                return leaf()
+            a = term(depth - 1)
+            return rng.choice([lambda: f"(ite {condition(depth - 1)} {a} {term(depth - 1)})"] * 6 + [
+                lambda: f"(+ {a} {number()})", lambda: f"(+ {number()} {a} {number()})",
+                lambda: f"(* {number()} {a})", lambda: f"(- {a})", lambda: f"(- {a} {term(depth - 1)})",
+                lambda: f"(+ {a} {term(depth - 1)})", lambda: f"(pick {a})" if others else a])()
+
+        def condition(depth):
+            if depth <= 0 or rng.random() < 0.5:
+                return rng.choice(["c0", "c1", "c2", "c3", "c4"])
+            return comparison(depth - 1)
+
+        def comparison(depth):
+            op = rng.choice(["=", "=", "=", "<=", "<", ">", ">=", "distinct"])
+            return f"({op} {term(depth)} {rng.choice([number(), leaf(), term(depth)])})"
+
+        for i in range(rng.randint(1, 5)):
+            t = term(rng.randint(1, 3))
+            lines.append(f"(define-fun chosen{i} () Int {t})")
+            known.append(f"chosen{i}")
+        for _ in range(rng.randint(1, 6)):
+            clause = [comparison(rng.randint(1, 3)) for _ in range(rng.choice([1, 1, 2, 3]))]
+            lines.append(f"(assert (or {' '.join(clause)} false))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def script(self):
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
@@ -1069,6 +1115,7 @@ class Generator:
         # These come first, since later ones share assertions with sums.
         for _ in range(0 if self.wired and "Int" not in self.sorts else 10):
             self.lines += self.orders()
+            self.lines += self.choices()
         for i, sort in enumerate(self.declared):
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
         self.lines += self.declarations

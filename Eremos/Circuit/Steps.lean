@@ -50,6 +50,8 @@ structure Context where
   problem : Problem
   sorts : Array (Option Srt)
   known : Known
+  /-- Each integer as a sum. -/
+  linears : Thunk (Array Linear)
   /-- Each bit-vector as a sum. -/
   sums : Thunk (Array Linear)
   /-- What the rules and axioms about numbers and other sorts need. -/
@@ -63,6 +65,7 @@ def Context.of (p : Problem) : Context where
   problem := p
   sorts := p.sorts
   known := facts p
+  linears := .mk fun _ => p.linears
   sums := .mk fun _ => p.sums p.linears
   tables := .mk fun _ => p.tables
   root := .mk fun _ => { doms := p.sorts.map Cover.domOfSort }
@@ -99,6 +102,20 @@ def areDifferent (x y : Nat) : Bool :=
 def isEquation (e x y : Nat) : Bool :=
   t.node e == some ⟨.eq, [x, y]⟩ || t.node e == some ⟨.eq, [y, x]⟩
 
+/-- An integer as a sum. The table may not have literals that a search has added. -/
+def number (a : Nat) : Linear :=
+  match t.node a with
+  | some ⟨.int k, []⟩ => { const := k }
+  | _ => t.linears.get.getD a (.term a)
+
+/-- What a node says about integers: `(true, x)` is `x = 0`, and `(false, x)` is `x ≤ 0`. -/
+def comparison (i : Nat) : Option (Bool × Linear) :=
+  match t.node i with
+  | some ⟨.eq, [x, y]⟩ =>
+    if t.sort x == some .int then some (true, (t.number x).sub (t.number y)) else none
+  | some ⟨.le, [x, y]⟩ => some (false, (t.number x).sub (t.number y))
+  | _ => none
+
 def isTrue (i : Nat) : Bool := t.known.values[i]? == some (some true)
 
 /-- Whether a term has a declared sort. Such a term has no wires. -/
@@ -124,6 +141,8 @@ inductive Why where
   | through (e : Nat)
   /-- They are equations between the same terms, in the other order. -/
   | mirrored
+  /-- They compare integers whose difference is the same, or the opposite one in two equations. -/
+  | rearranged
 deriving Repr, Inhabited
 
 def Why.holds (t : Context) (i j : Nat) : Why → Bool
@@ -144,6 +163,25 @@ def Why.holds (t : Context) (i j : Nat) : Why → Bool
   | mirrored => match t.node i, t.node j with
     | some ⟨.eq, [x, y]⟩, some ⟨.eq, [u, v]⟩ => x == v && y == u
     | _, _ => false
+  | rearranged => match t.comparison i, t.comparison j with
+    | some (e, x), some (f, y) => e == f && (decide (x = y) || e && decide (x = y.scale (-1)))
+    | _, _ => false
+
+/-- Whether the arguments `xs` are `us` if `c` is true, and otherwise `vs`. -/
+def areChosen (t : Context) (c : Nat) : (xs us vs : List Nat) → Bool
+  | [], [], [] => true
+  | x :: xs, u :: us, v :: vs =>
+    (x == u && x == v || t.node x == some ⟨.ite, [c, u, v]⟩) && areChosen t c xs us vs
+  | _, _, _ => false
+
+/-- Whether the nodes say the same about their arguments, and those of `i` are those of `x` if `c` is true, and
+otherwise those of `y`. -/
+def isDistributed (t : Context) (i c x y : Nat) : Bool :=
+  match t.node i, t.node x, t.node y with
+  | some ⟨f, xs⟩, some ⟨g, us⟩, some ⟨h, vs⟩ =>
+    f == g && f == h && f.binds.isNone && t.sort c == some .bool && t.sort x == some .bool &&
+      t.sort y == some .bool && areChosen t c xs us vs
+  | _, _, _ => false
 
 /-- Whether the node `i` is `x` if `c` is true, and otherwise `y`, because it reads an array that is
 such a choice, or in which something was written. -/
@@ -163,6 +201,8 @@ inductive Step where
   | same (i j : Nat) (why : Why)
   /-- The node `i` is `x` if `c` is true, and otherwise `y`. -/
   | choice (i c x y : Nat)
+  /-- The node `i` compares integers whose difference is a number. -/
+  | constant (i : Nat)
   /-- The value of a Boolean node is known. -/
   | known (i : Nat)
 deriving Inhabited
@@ -180,11 +220,19 @@ def Build.step (t : Context) : Build → Step → Build
     if why.holds t i j then extend done fits i ⟨g, .rfl, wires ⟨g, done, fits⟩ j⟩
     else ⟨g, done, fits⟩
   | ⟨g, done, fits⟩, .choice i c x y =>
-    if isChoice t i c x y then
+    if isChoice t i c x y || isDistributed t i c x y then
       match [c, x, y].mapM (wires ⟨g, done, fits⟩) with
       | some args => extend done fits i (circuit g i none .ite args)
       | none => ⟨g, done, fits⟩
     else ⟨g, done, fits⟩
+  | ⟨g, done, fits⟩, .constant i =>
+    match t.comparison i with
+    | some (isEquation, x) =>
+      if x.terms.isEmpty then
+        let v := if isEquation then x.const == 0 else decide (x.const ≤ 0)
+        extend done fits i (.here (.bool (g.mkConstCached v)))
+      else ⟨g, done, fits⟩
+    | none => ⟨g, done, fits⟩
   | ⟨g, done, fits⟩, .known i =>
     match t.known.values[i]? with
     | some (some v) => extend done fits i (.here (.bool (g.mkConstCached v)))

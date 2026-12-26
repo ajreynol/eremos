@@ -28,6 +28,8 @@ inductive Wires (g : Gates) where
   | bool (r : AIG.Ref g)
   /-- The lowest bit comes first. -/
   | word (width : Nat) (bits : AIG.RefVec g width)
+  /-- An integer in two's complement. -/
+  | number (width : Nat) (bits : AIG.RefVec g width)
 
 theorem isPrefix_trans {a b c : Array (AIG.Decl BVBit)} (h : AIG.IsPrefix a b)
     (h' : AIG.IsPrefix b c) : AIG.IsPrefix a c :=
@@ -56,6 +58,10 @@ def nothing : Extension g := ⟨g, .rfl, none⟩
 @[inline] def ofWord {w : Nat} (e : AIG.RefVecEntry BVBit w)
     (h : AIG.IsPrefix g.decls e.aig.decls) : Extension g :=
   ⟨e.aig, h, some (.word w e.vec)⟩
+
+@[inline] def ofNumber {w : Nat} (e : AIG.RefVecEntry BVBit w)
+    (h : AIG.IsPrefix g.decls e.aig.decls) : Extension g :=
+  ⟨e.aig, h, some (.number w e.vec)⟩
 
 end Extension
 
@@ -134,6 +140,34 @@ def wordBinary : WordBinary → Extension g
 
 end
 
+/-! ## Integers
+
+An integer that has few possible values is a word in two's complement. Its width is not a part of its
+sort, so an operator makes its arguments equally wide first. -/
+
+/-- The same integer with `w` bits, which are at least as many. -/
+def widen {g : Gates} {u : Nat} (v : AIG.RefVec g u) (w : Nat) : AIG.RefVec g w :=
+  pick w fun i => bitOr v i (bitOr v (u - 1) (g.mkConstCached false))
+
+/-- The word with the other sign, so that the order of integers is the one of words. -/
+def flipSign {g : Gates} {w : Nat} (v : AIG.RefVec g w) : AIG.RefVec g w :=
+  pick w fun i =>
+    let r := bitOr v i (g.mkConstCached false)
+    if i + 1 = w then r.not else r
+
+/-- Wider integers than this are not made into circuits. -/
+def maxWidth : Nat := 128
+
+/-- How many bits an integer needs, or one more. -/
+def widthOf (k : Int) : Nat := (if k < 0 then -k else k).toNat.log2 + 2
+
+/-- Whether the first integer is at most the second one. -/
+def isAtMost (g : Gates) {w : Nat} (a b : AIG.RefVec g w) : Extension g :=
+  match h : BVPred.mkUlt g ⟨flipSign b, flipSign a⟩ with
+  | ⟨g₁, r⟩ => ⟨g₁, by
+      have := AIG.LawfulOperator.isPrefix_aig (f := BVPred.mkUlt) g ⟨flipSign b, flipSign a⟩
+      rwa [h] at this, some (.bool r.not)⟩
+
 /-- An input for each bit of the value of a node. -/
 def inputs (g : Gates) (i : Nat) : Option Srt → Extension g
   | some .bool => .ofBit (g.mkAtomCached ⟨i, (0 : Fin 1)⟩)
@@ -181,6 +215,24 @@ def circuit (g : Gates) (i : Nat) (sort : Option Srt) : Op → List (Wires g) �
     .here (.word (k + w) (pick _ fun i => bitOr a i (g.mkConstCached false)))
   | .signExtend _ k, [.word w a] =>
     .here (.word (k + w) (pick _ fun i => bitOr a i (bitOr a (w - 1) (g.mkConstCached false))))
+  | .int k, [] =>
+    let w := widthOf k
+    if 0 < w ∧ -2 ^ (w - 1) ≤ k ∧ k < 2 ^ (w - 1) then .here (.number w (blastConst g (.ofInt w k)))
+    else inputs g i sort
+  | .ite, [.bool c, .number u a, .number v b] =>
+    let w := max u v
+    .ofNumber (AIG.RefVec.ite g ⟨c, widen a w, widen b w⟩)
+      (AIG.LawfulVecOperator.isPrefix_aig (f := AIG.RefVec.ite) ..)
+  | .eq, [.number u a, .number v b] => equalWords g (widen a (max u v)) (widen b (max u v))
+  | .le, [.number u a, .number v b] =>
+    let w := max (max u v) 1
+    isAtMost g (widen a w) (widen b w)
+  | .add, [.number u a, .number v b] =>
+    let w := max (max u v) 1 + 1
+    .ofNumber (blastAdd g ⟨widen a w, widen b w⟩) (AIG.LawfulVecOperator.isPrefix_aig (f := blastAdd) ..)
+  | .mul, [.number u a, .number v b] =>
+    let w := max u 1 + max v 1
+    .ofNumber (blastMul g ⟨widen a w, widen b w⟩) (AIG.LawfulVecOperator.isPrefix_aig (f := blastMul) ..)
   | _, _ => inputs g i sort
 
 /-! ## The nodes of a problem -/
@@ -189,29 +241,32 @@ def circuit (g : Gates) (i : Nat) (sort : Option Srt) : Op → List (Wires g) �
 inductive Bundle where
   | bool (r : AIG.Fanin)
   | word (width : Nat) (bits : Vector AIG.Fanin width)
+  | number (width : Nat) (bits : Vector AIG.Fanin width)
 
 namespace Bundle
 
 /-- Whether a circuit with `n` gates has the wires. -/
 def Fits (n : Nat) : Bundle → Prop
   | bool r => r.gate < n
-  | word w v => ∀ i, (h : i < w) → v[i].gate < n
+  | word w v | number w v => ∀ i, (h : i < w) → v[i].gate < n
 
 theorem Fits.mono {m n : Nat} (h : m ≤ n) : {b : Bundle} → b.Fits m → b.Fits n
   | bool _, hb => Nat.lt_of_lt_of_le hb h
-  | word _ _, hb => fun i hi => Nat.lt_of_lt_of_le (hb i hi) h
+  | word _ _, hb | number _ _, hb => fun i hi => Nat.lt_of_lt_of_le (hb i hi) h
 
 def ofWires {g : Gates} : Wires g → Bundle
   | .bool r => .bool (.mk r.gate r.invert)
   | .word w v => .word w v.refs
+  | .number w v => .number w v.refs
 
 theorem fits_ofWires {g : Gates} : (w : Wires g) → (ofWires w).Fits g.decls.size
   | .bool r => by simpa [ofWires, Fits] using r.hgate
-  | .word _ v => fun _ hi => v.hrefs hi
+  | .word _ v | .number _ v => fun _ hi => v.hrefs hi
 
 def wires (g : Gates) : (b : Bundle) → b.Fits g.decls.size → Wires g
   | bool r, h => .bool ⟨r.gate, r.invert, h⟩
   | word w v, h => .word w ⟨v, fun {i} hi => h i hi⟩
+  | number w v, h => .number w ⟨v, fun {i} hi => h i hi⟩
 
 end Bundle
 

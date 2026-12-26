@@ -49,6 +49,8 @@ def value (g : Guess) (i : Nat) : Option Val :=
   | some (some (.bool r)) => some (.bool (get r))
   | some (some (.word w bits)) =>
     some (.word w (.ofNat w (bits.toArray.foldr (init := 0) fun r n => 2 * n + (get r).toNat)))
+  | some (some (.number w bits)) =>
+    some (.int (BitVec.ofNat w (bits.toArray.foldr (init := 0) fun r n => 2 * n + (get r).toNat)).toInt)
   | _ => match g.planner.context.sort i with
     | some (.declared s) => some (.element s (g.classes.find i))
     | some .int | some .real => g.numbers.value i

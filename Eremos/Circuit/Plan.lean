@@ -70,6 +70,106 @@ partial def replacements (t : Context) (roots : Array Nat) : Array (Option (Nat 
       | _, _ => stack := stack.pop
   return replaced
 
+/-! ## Comparisons of choices -/
+
+/-- How many different sums an integer chooses between in the end, if it is a choice. -/
+structure Leaves where
+  all : Nat
+  /-- Those that are not literals. -/
+  sums : Nat
+deriving Inhabited
+
+/-- If a term has more leaves than this, comparisons are about the term. -/
+def maxLeaves : Nat := 1000
+
+/-- The same for leaves that are not literals. -/
+def maxSums : Nat := 300
+
+/-- If two terms are compared, how many pairs of leaves can be compared instead that are not both literals,
+and how many without a literal. -/
+def maxPairs : Nat × Nat := (1000, 32)
+
+/-- The union of two sets as sorted lists. -/
+private def union (xs ys : Array Nat) : Array Nat := Id.run do
+  let mut zs := Array.mkEmpty (xs.size + ys.size)
+  let mut j := 0
+  for x in xs do
+    while j < ys.size && ys[j]! < x do
+      zs := zs.push ys[j]!
+      j := j + 1
+    if j < ys.size && ys[j]! == x then j := j + 1
+    zs := zs.push x
+  return zs ++ ys.extract j
+
+/-- For each integer that is a choice, its leaves, or none if they are too many. -/
+def leavesOf (t : Context) : Array (Option Leaves) := Id.run do
+  -- Even numbers are for literals.
+  let mut names : Std.HashMap Linear Nat := {}
+  let mut sums : Array Linear := #[]
+  let mut sets : Array (Option (Array Nat)) := Array.mkEmpty t.problem.nodes.size
+  for h : i in [0:t.problem.nodes.size] do
+    let mut set := none
+    if let ⟨.ite, [_, x, y]⟩ := t.problem.nodes[i] then
+      if t.sort i == some .int then
+        let mut parts : Option (Array (Array Nat)) := some #[]
+        for a in [x, y] do
+          let sum := t.number a
+          let single (sum : Linear) (names : Std.HashMap Linear Nat) (sums : Array Linear) :
+              Nat × Std.HashMap Linear Nat × Array Linear :=
+            match names[sum]? with
+            | some k => (k, names, sums)
+            | none =>
+              let k := 2 * sums.size + (if sum.terms.isEmpty then 0 else 1)
+              (k, names.insert sum k, sums.push sum)
+          let inner : Option (Int × Option (Array Nat)) := match sum.terms with
+            | [(u, c)] => if t.node u matches some ⟨.ite, _⟩ then some (c, sets.getD u none) else none
+            | _ => none
+          match inner with
+          | none =>
+            let (k, names', sums') := single sum names sums
+            names := names'
+            sums := sums'
+            parts := parts.map (·.push #[k])
+          | some (_, none) => parts := none
+          | some (c, some below) =>
+            if c == 1 && sum.const == 0 then parts := parts.map (·.push below)
+            else
+              let mut moved := #[]
+              for l in below do
+                let (k, names', sums') := single ((sums[l / 2]!.scale c).add { const := sum.const }) names sums
+                names := names'
+                sums := sums'
+                moved := moved.push k
+              parts := parts.map (·.push (moved.qsort (· < ·)))
+        if let some #[xs, ys] := parts then
+          let zs := union xs ys
+          if zs.size ≤ maxLeaves && zs.countP (· % 2 == 1) ≤ maxSums then set := some zs
+    sets := sets.push set
+  return sets.map (·.map fun ks => { all := ks.size, sums := ks.countP (· % 2 == 1) })
+
+/-- For each integer that has wires, how many bits it needs, or more. These are the choices between literals,
+and multiples of these. -/
+def widthsOf (t : Context) : Array (Option Nat) :=
+  t.problem.nodes.size.fold (init := Array.mkEmpty t.problem.nodes.size) fun i _ widths =>
+    let width (a : Nat) : Option Nat := widths.getD a none
+    let isLiteral (a : Nat) : Bool := (t.number a).terms.isEmpty
+    widths.push <| (match t.problem.nodes[i] with
+      | ⟨.int k, []⟩ => some (widthOf k)
+      | ⟨.ite, [_, a, b]⟩ => return max (← width a) (← width b)
+      | ⟨.add, [a, b]⟩ => if isLiteral a || isLiteral b then return max (← width a) (← width b) + 1 else none
+      | ⟨.mul, [a, b]⟩ => if isLiteral a || isLiteral b then return (← width a) + (← width b) else none
+      | _ => none).filter (· ≤ maxWidth)
+
+/-- Another way to say what a comparison of integers says. -/
+inductive Pushed where
+  | constant
+  /-- Compare these terms, or a term with a number. -/
+  | terms (x y : Nat)
+  | upper (x : Nat) (k : Int)
+  | lower (x : Nat) (k : Int)
+  /-- Compare the terms of the first pair if `c` is true, and otherwise those of the second one. -/
+  | choice (c : Nat) (u v : Nat × Nat)
+
 /-! ## Steps -/
 
 structure Planner where
@@ -80,6 +180,8 @@ structure Planner where
   replaced : Array (Option (Nat × Nat))
   /-- For each node, `1` if it waits for others, and `2` if it is done. -/
   state : ByteArray
+  /-- Numbers that have been looked at because sums are about them. -/
+  seen : Std.HashSet Nat := {}
   steps : Array Step := #[]
   /-- Terms to look at that no other step needs. -/
   waiting : Array Nat := #[]
@@ -99,6 +201,10 @@ structure Planner where
   distincts : Array Nat := #[]
   /-- Nodes that say something about sums of numbers: comparisons, equations, choices and the like. -/
   sums : Array Nat := #[]
+  /-- The leaves of choices between integers, for the nodes of the problem. -/
+  leaves : Array (Option Leaves) := #[]
+  /-- The integers that have wires, as `widthsOf` says. -/
+  widths : Array (Option Nat) := #[]
   /-- Products of two integers that are not sums. Any other product is a sum of these. -/
   products : Array Nat := #[]
   /-- The node for each product of terms, and for each of these nodes the terms. -/
@@ -119,6 +225,8 @@ def start (t : Context) (roots : Array Nat) (isOpen : Bool) : Planner where
   index := if isOpen then t.problem.nodes.size.fold (init := {}) fun i h index =>
     index.insertIfNew t.problem.nodes[i] i else {}
   replaced := replacements t roots
+  leaves := if isOpen then leavesOf t else #[]
+  widths := if isOpen then widthsOf t else #[]
   state := ⟨Array.replicate t.problem.nodes.size 0⟩
 
 /-- The index of a node, which is added if it is new. -/
@@ -126,19 +234,20 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   match s.index[n]? with
   | some i => (i, s)
   | none =>
-    let { context, index, replaced, state, steps, waiting, calls, equations, indices, arrays,
-          elements, links, distincts, sums := all, products, monomials, factors, neighbors, hits } := s
-    let { problem, sorts, known, sums, tables, root, index := places } := context
+    let { context, index, replaced, state, seen, steps, waiting, calls, equations, indices, arrays,
+          elements, links, distincts, sums := all, leaves, widths, products, monomials, factors, neighbors
+          hits } := s
+    let { problem, sorts, known, linears, sums, tables, root, index := places } := context
     let { nodes, asserts, patterns } := problem
     let { values, isRefuted } := known
     let i := nodes.size
     (i, {
       context := { problem := { nodes := nodes.push n, asserts, patterns }, sorts := sorts.push sort
-                   known := { values := values.push none, isRefuted }, sums, tables, root
+                   known := { values := values.push none, isRefuted }, linears, sums, tables, root
                    index := places }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
-      steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
-      products, monomials, factors, neighbors, hits })
+      seen, steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
+      leaves, widths, products, monomials, factors, neighbors, hits })
 
 /-- A node that says that two terms are equal. -/
 def equation (s : Planner) (x y : Nat) : Nat × Planner :=
@@ -236,9 +345,9 @@ def visitProduct (s : Planner) (i : Nat) : Planner :=
 
 /-- Look at a number. A remainder needs a term that says what it is. -/
 def visitNumber (s : Planner) (i : Nat) : Planner :=
-  if s.state.get! i != 0 then s
+  if s.seen.contains i then s
   else
-    let s := { s with state := s.state.set! i 2 }
+    let s := { s with seen := s.seen.insert i }
     let n := s.context.problem.nodes[i]!
     match n with
     | ⟨.mod k, [a]⟩ =>
@@ -268,6 +377,71 @@ partial def visitArray (s : Planner) (a : Nat) : Planner :=
       { s with waiting := (s.waiting.push i).push e, indices := s.indices.push i }.visitArray b
     | none, ⟨.ite, [c, x, y]⟩ => ({ s with waiting := s.waiting.push c }.visitArray x).visitArray y
     | none, _ => s
+
+/-- Whether a number has wires. -/
+def isBounded (s : Planner) (i : Nat) : Bool :=
+  if h : i < s.widths.size then s.widths[i].isSome
+  else match s.context.problem.nodes[i]! with
+    | ⟨.int k, _⟩ => widthOf k ≤ maxWidth
+    | _ => false
+
+/-- A comparison of a choice with few leaves is a choice between comparisons, so it says nothing about
+numbers if the leaves are literals. -/
+def pushed (s : Planner) (i : Nat) : Option Pushed := do
+  let t := s.context
+  let (isEquation, d) ← t.comparison i
+  let [x, y] := t.problem.nodes[i]!.args | none
+  let isLiteral (x : Nat) : Bool := t.problem.nodes[x]!.op matches .int _
+  let leaves (x : Nat) : Option Leaves := s.leaves.getD x none
+  match d.terms with
+  | [] => return .constant
+  | [(u, c)] =>
+    if c.natAbs == 1 && (leaves u).isSome && !(x == u && isLiteral y || y == u && isLiteral x) then
+      return if c == 1 || isEquation then .upper u (-c * d.const) else .lower u d.const
+  | [(u, c), (v, e)] =>
+    if d.const == 0 && c + e == 0 && c.natAbs == 1 && ((leaves u).isSome || (leaves v).isSome) &&
+        !(x == u && y == v || x == v && y == u) then
+      return if c == 1 then .terms u v else .terms v u
+  | _ => pure ()
+  -- Circuits compare numbers that have wires.
+  guard !(s.isBounded x && s.isBounded y)
+  let (m, n) := (leaves x, leaves y)
+  guard (m.isSome || n.isSome)
+  -- If one of two leaves is not a literal, comparing them says something about numbers.
+  unless isLiteral x || isLiteral y do
+    let count (l : Option Leaves) : Nat × Nat := l.elim (1, 1) fun l => (l.sums, l.all)
+    let ((a, b), (c, d)) := (count m, count n)
+    guard (a * c ≤ maxPairs.2 && a * d + c * b ≤ maxPairs.1)
+  let z := if m.isSome then x else y
+  let [c, a, b] := t.problem.nodes[z]!.args | none
+  return if m.isSome then .choice c (a, y) (b, y) else .choice c (x, a) (x, b)
+
+/-- A node that compares two terms in the same way as `i` does. -/
+private def compareAs (s : Planner) (i x y : Nat) : Nat × Planner :=
+  match s.context.problem.nodes[i]!.op with
+  | .eq => s.equation x y
+  | op => s.add ⟨op, [x, y]⟩ .bool
+
+/-- How to build the node `i` as another way to say it. -/
+private def push (s : Planner) (i : Nat) : Pushed → Step × List Nat × Planner
+  | .constant => (.constant i, [], s)
+  | .terms x y =>
+    let (j, s) := s.compareAs i x y
+    (.same i j .rearranged, [j], s)
+  | .upper x k =>
+    let (k, s) := s.add ⟨.int k, []⟩ .int
+    let (j, s) := s.compareAs i x k
+    (.same i j .rearranged, [j], s)
+  | .lower x k =>
+    let (k, s) := s.add ⟨.int k, []⟩ .int
+    let (j, s) := s.compareAs i k x
+    (.same i j .rearranged, [j], s)
+  | .choice c (x, y) (u, v) =>
+    -- The order of the arguments has to be the same.
+    let op := s.context.problem.nodes[i]!.op
+    let (j, s) := s.add ⟨op, [x, y]⟩ .bool
+    let (k, s) := s.add ⟨op, [u, v]⟩ .bool
+    (.choice i c j k, [c, j, k], s)
 
 /-- How to build a node, and which others that needs. -/
 def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
@@ -303,7 +477,11 @@ def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
       let (e, s) := s.equation x y
       if e != i then (.same i e .mirrored, [e], s) else
       (.node i, [], { s with links := s.links.push i, waiting := (s.waiting.push x).push y })
+    else if let some way := s.pushed i then s.push i way
+    else if s.isBounded x && s.isBounded y then (.node i, [x, y], s)
     else if s.context.isNumber x then
+      let (e, s) := s.equation x y
+      if e != i then (.same i e .mirrored, [e], s) else
       -- Two numbers are equal if none is less.
       let op : Op := if s.context.sort x == some .real then .realLe else .le
       let (j, s) := s.add ⟨op, [x, y]⟩ .bool
@@ -312,7 +490,9 @@ def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
         sums := s.sums.push i, waiting := (((s.waiting.push x).push y).push j).push k })
     else (.node i, [x, y], s)
   | none, ⟨.le, [x, y]⟩ | none, ⟨.realLe, [x, y]⟩ =>
-    (.node i, [], { s with sums := s.sums.push i, waiting := (s.waiting.push x).push y })
+    if let some way := s.pushed i then s.push i way
+    else if s.isBounded x && s.isBounded y then (.node i, [x, y], s)
+    else (.node i, [], { s with sums := s.sums.push i, waiting := (s.waiting.push x).push y })
   | none, ⟨.distinct, args⟩ =>
     (.node i, [], { s with distincts := s.distincts.push i, waiting := s.waiting ++ args.toArray })
   | none, n => (.node i, n.args, s)
@@ -330,7 +510,8 @@ partial def visit (s : Planner) (root : Nat) : Planner := Id.run do
     match step with
     | some step => s := { s with steps := s.steps.push step, state := s.state.set! i 2 }
     | none =>
-      if s.state.get! i != 0 && !(s.state.get! i == 3 && i == root) || !hasWires s.context i then
+      if s.state.get! i != 0 && !(s.state.get! i == 3 && i == root) ||
+          !(hasWires s.context i || s.isBounded i) then
         continue
       if s.context.known.values[i]!.isSome && i != root then
         s := { s with steps := s.steps.push (.known i), state := s.state.set! i 3 }

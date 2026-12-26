@@ -192,6 +192,54 @@ theorem equation_holds (hknown : (facts p).Holds (p.den M)) {e x y : Nat}
   rw [SmtValue.Boolean.injEq] at this
   exact hiff.1 this.symm
 
+theorem number_sound (x : Nat) :
+    ((Context.of p).number x).eval (numOf (p.den M)) = numOf (p.den M) x := by
+  unfold Context.number
+  split
+  · next k h =>
+    have := spec_int (spec_node hp hM h)
+    simp [numOf_numeral this]
+  · exact linears_sound (fun i hi => p.spec hp hM (i := i) hi) x
+
+/-- What a node says that compares integers. -/
+theorem comparison_sound {i : Nat} {isEquation : Bool} {x : Linear}
+    (h : (Context.of p).comparison i = some (isEquation, x)) :
+    p.den M i = .Boolean (if isEquation then decide (x.eval (numOf (p.den M)) = 0)
+      else decide (x.eval (numOf (p.den M)) ≤ 0)) := by
+  unfold Context.comparison at h
+  split at h
+  · next a b hi =>
+    split at h
+    · next hsort =>
+      rw [beq_iff_eq] at hsort
+      cases h
+      obtain ⟨u, v, c, hargs, hr, hiff⟩ := spec_eq (spec_node hp hM hi)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      obtain ⟨m, hm⟩ := eq_numeral_of_typeof (p.typeof_den hM (show p.sortOf a = some .int from hsort))
+      have hspec := spec_node hp hM hi
+      simp only [List.map_cons, List.map_nil, hm] at hspec
+      obtain ⟨n, hn⟩ : ∃ n, p.den M b = .Numeral n := by
+        generalize p.den M b = w at hspec
+        generalize p.den M i = r at hspec
+        cases hspec with
+        | eq ht _ => exact eq_numeral_of_typeof (ht.symm.trans rfl)
+      rw [hr]
+      congr 1
+      rw [Bool.eq_iff_iff, hiff, ← hargs.1, ← hargs.2, hm, hn]
+      simp only [ite_true, decide_eq_true_eq, SmtValue.Numeral.injEq, Linear.eval_sub,
+        number_sound hp hM, numOf_numeral hm, numOf_numeral hn, sub_eq_zero]
+    · cases h
+  · next a b hi =>
+    cases h
+    obtain ⟨m, n, hargs, hr⟩ := spec_le (spec_node hp hM hi)
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+    rw [hr]
+    congr 1
+    simp only [Bool.false_eq_true, ite_false, decide_eq_decide, Linear.eval_sub, number_sound hp hM,
+      numOf_numeral hargs.1, numOf_numeral hargs.2]
+    omega
+  · cases h
+
 theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
     (h : why.holds (Context.of p) i j = true) : p.den M i = p.den M j := by
   cases why <;> simp only [Why.holds] at h
@@ -253,6 +301,62 @@ theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
       obtain ⟨c, hc, hiff'⟩ := isEquation_sound hp hM heq'
       rw [hb, hc, SmtValue.Boolean.injEq, Bool.eq_iff_iff, hiff, hiff']
     · cases h
+  case rearranged =>
+    split at h
+    · next e x f y hi hj =>
+      rw [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨rfl, h⟩ := h
+      rw [comparison_sound hp hM hi, comparison_sound hp hM hj]
+      rw [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with rfl | ⟨rfl, rfl⟩
+      · rfl
+      · simp only [ite_true, Linear.eval_scale]
+        congr 2
+        rw [eq_iff_iff]
+        omega
+    · cases h
+
+theorem areChosen_sound {c : Nat} {d : Bool} (hc : p.den M c = .Boolean d) :
+    ∀ {xs us vs : List Nat}, areChosen (Context.of p) c xs us vs = true →
+      xs.map (p.den M) = (if d then us else vs).map (p.den M)
+  | [], [], [], _ => by cases d <;> rfl
+  | x :: xs, u :: us, v :: vs, h => by
+    simp only [areChosen, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    have ih := areChosen_sound hc h.2
+    have hx : p.den M x = p.den M (if d then u else v) := by
+      rcases h.1 with ⟨rfl, rfl⟩ | h
+      · cases d <;> rfl
+      · have hite := spec_node hp hM h
+        simp only [List.map_cons, List.map_nil, hc] at hite
+        generalize p.den M x = w at hite ⊢
+        cases hite
+        cases d <;> rfl
+    cases d <;> simp_all
+
+theorem isDistributed_sound {i c x y : Nat} (h : isDistributed (Context.of p) i c x y = true) :
+    Op.Spec .ite [p.den M c, p.den M x, p.den M y] (p.den M i) := by
+  unfold isDistributed at h
+  split at h
+  · next f xs g us k vs hi hx hy =>
+    simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h
+    obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hbinds⟩, hsort⟩, hsx⟩, hsy⟩, hargs⟩ := h
+    obtain ⟨d, hd⟩ := eq_boolean_of_typeof (p.typeof_den hM (show p.sortOf c = some .bool from hsort))
+    obtain ⟨hi', hin⟩ := Array.getElem?_eq_some_iff.1 (show p.nodes[i]? = _ from hi)
+    obtain ⟨hx', hxn⟩ := Array.getElem?_eq_some_iff.1 (show p.nodes[x]? = _ from hx)
+    obtain ⟨hy', hyn⟩ := Array.getElem?_eq_some_iff.1 (show p.nodes[y]? = _ from hy)
+    have hargs := areChosen_sound hp hM hd hargs
+    have htype : __smtx_typeof_value (p.den M x) = __smtx_typeof_value (p.den M y) :=
+      (p.typeof_den hM (show p.sortOf x = some .bool from hsx)).trans
+        (p.typeof_den hM (show p.sortOf y = some .bool from hsy)).symm
+    have hsame : p.den M i = if d = true then p.den M x else p.den M y := by
+      cases d
+      · refine den_congr hp (.refl M) hi' hy' (by rw [hin, hyn]) (by rw [hin]; exact hbinds) (.inl rfl) ?_
+        rw [hin, hyn]; exact hargs
+      · refine den_congr hp (.refl M) hi' hx' (by rw [hin, hxn]) (by rw [hin]; exact hbinds) (.inl rfl) ?_
+        rw [hin, hxn]; exact hargs
+    rw [hd, hsame]
+    exact .ite htype
+  · cases h
 
 theorem isChoice_sound {i c x y : Nat} (h : isChoice (Context.of p) i c x y = true) :
     Op.Spec .ite [p.den M c, p.den M x, p.den M y] (p.den M i) := by
@@ -345,13 +449,26 @@ theorem step_reads {inputs_ : BVExpr.Assignment}
   case choice i c x y =>
     split
     · next hc =>
+      rw [Bool.or_eq_true] at hc
       split
       · next args hargs =>
-        refine Build.reads_extend h (circuit_reads (isChoice_sound hp hM hc) ?_ ?_)
+        refine Build.reads_extend h
+          (circuit_reads (hc.elim (isChoice_sound hp hM) (isDistributed_sound hp hM)) ?_ ?_)
         · rw [show [p.den M c, p.den M x, p.den M y] = [c, x, y].map (p.den M) from rfl,
             List.forall₂_map_right_iff]
           exact (forall₂_of_mapM hargs).imp fun w a hw => h a w hw
         · intro w hw; cases hw
+      · exact h
+    · exact h
+  case constant i =>
+    split
+    · next isEquation x hx =>
+      split
+      · next hterms =>
+        refine Build.reads_extend h (reads_here ?_)
+        rw [Wires.Reads, AIG.denote_mkConstCached, comparison_sound hp hM hx,
+          Linear.eval_of_isEmpty _ hterms]
+        cases isEquation <;> simp [Bool.beq_eq_decide_eq]
       · exact h
     · exact h
   case known i =>
