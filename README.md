@@ -12,7 +12,7 @@ not use.
 
 **Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
 bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 20 seconds for a file, it solves
-86 % of a sample of SMT-LIB without floating point, z3 87 %, and cvc5 80 % in its safe mode. The
+86.5 % of a sample of SMT-LIB without floating point, z3 87.4 %, and cvc5 79.7 % in its safe mode. The
 [plan](docs/plan.md#measuring-success) has the comparison, also with more time and with other solvers, and
 describes what comes next.
 

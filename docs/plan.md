@@ -143,7 +143,8 @@ Mathlib.
 Engines run in rounds. In the first, each gets a share of steps that takes it well under a second on most
 files. Only circuits get several seconds if there are numbers, because they are the most likely to solve
 such a problem. In each later round an engine starts again with eight times as many. Steps count work and
-not time, so an answer does not depend on the machine. If only one engine [handles](../Eremos/Engine.lean) a
+not time, so an answer does not depend on the machine. They have to be about equally long for that, so a cover's
+visit to an operator on bit-vectors counts as 16 of them. If only one engine [handles](../Eremos/Engine.lean) a
 problem, it gets all steps at once: starting again took about half of the time on large files with
 quantifiers. An engine also says after how many steps it is not worth going on, and the last one that is
 left gets the rest.
@@ -247,6 +248,11 @@ slowly if a problem has more cases than arithmetic.
   [`Wires`](../verification/EremosProofs/Circuit/Wires.lean) proves that these read the values that
   Logos gives the terms, and [`Steps`](../verification/EremosProofs/Circuit/Steps.lean) that this is so
   for any list of steps that a search may choose.
+- **Sums and products of words are made small first.** An adder needs about nine gates for each bit, so a
+  word is [flattened](../Eremos/Circuit/Rows.lean) into a sum of terms with factors, and built again with as
+  few adders as possible: `65599 * x` is `x * 2 ^ 16 + x * 2 ^ 6 - x`, and terms that cancel are gone. The
+  checker expands both sums and compares them. A product of two words that repeat their sign in most
+  bits has few bits too, so it is the product of their absolute values, and gets its sign afterwards.
 - **The search writes down each clause that it learns,** with the clauses that it follows from. The
   checker is the one of `bv_decide`, which is also proven. Only the steps that the refutation needs
   are given to it.
@@ -420,6 +426,36 @@ What was learned on the way:
   that has a known value was built as a constant and never again, and constants that replace each other
   in a cycle left a term without its arguments. A third time, a term was asserted together with its
   opposite, and one of the two was forgotten.
+
+**A smaller problem is worth more than a faster search.** Of 715 development files, the rounds left 116
+unsolved in 20 seconds. Bitwuzla solves 53 of these in 5 seconds. The search of this engine needs about as long
+for a conflict as CaDiCaL, which Bitwuzla uses. But of 19 of the files, Bitwuzla only solves 8 without its
+simplification. These are 213 files that are hard for circuits, with 5 seconds for each and no other engine.
+Each block was measured at one time:
+
+| | Solved |
+| --- | ---: |
+| Before | 66 |
+| Decide the inputs before the gates, among variables that no conflict has used | 74 |
+| Also start in the mode that restarts rarely | 82 |
+| | |
+| The same as the last one, on a busier machine | 76 |
+| Also sums with few adders, and products of words with few bits | 102 |
+
+The rounds now solve 626 of the 715 files instead of 599, and 220 of the 233 held-out ones instead of 212.
+
+- **The order of variables that no conflict has used matters for models.** Gates near the assertions came
+  first, so the search assumed what they are, and found out late that no inputs give that. Another
+  solver found models for the same clauses in up to 1,200 conflicts that this one missed in 100,000, only because
+  it prefers small numbers of variables, which are the inputs.
+- **What helps with words can hurt with numbers.** Ten numbers, each one or two more than the last, cannot be
+  21 apart. If the search starts in the mode that restarts rarely, it needs 1.2 million steps for that instead of
+  4,000. So it only starts there if a problem has no numbers. Of 346 files with numbers, this solves 158 in 6
+  seconds and the other way 153.
+- **The square of a difference of two bytes** had 6,300 gates in 32 bits, and has 930 now. Programs that compare
+  bytes have many of these.
+- **Larger circuits do not help.** With 12 million gates instead of 3.2 million, four files that are too large
+  take 3 to 5 GB of memory, and none is solved in 30 seconds.
 
 **The same engine does well with arrays and functions of words.** These are the 131 files of QF_ABV,
 QF_UFBV and QF_AUFBV in the development sample, with 20 seconds for each:
@@ -1348,13 +1384,13 @@ from the 369,673 files of all logics without floating point, 16 at a time and wi
 
 | | Files | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| All | 2,000 | 86.1 % | 79.7 % | 163 | 36 |
-| Without strings | 1,394 | 81.6 % | 73.9 % | 140 | 32 |
+| All | 2,000 | 86.5 % | 79.7 % | 170 | 34 |
+| Without strings | 1,394 | 82.3 % | 73.9 % | 147 | 30 |
 | Strings | 606 | 96.2 % | 93.1 % | 23 | 4 |
 
 The standard error of the difference is 0.7 % of all files, and no answers contradict each other. With 1
-second, the two solve 78.9 % and 71.7 %, and with 5 seconds 83.6 % and 76.8 %. Eremos leads most in QF_NIA
-(114 to 77 of 164), QF_LIA (67 to 49 of 75), QF_SLIA (470 to 453 of 477), ABV (17 to 0 of 27) and ALIA (14 to
+second, the two solve 80.2 % and 71.7 %, and with 5 seconds 84.8 % and 76.8 %. Eremos leads most in QF_NIA
+(114 to 77 of 164), QF_LIA (66 to 49 of 75), QF_SLIA (470 to 453 of 477), ABV (17 to 0 of 27) and ALIA (14 to
 2 of 20). cvc5 leads in QF_UFIDL (3 to 0 of 3), AUFDTLIRA (49 to 47 of 53) and UF (14 to 12 of 32).
 
 **Compared with other solvers.** These are the same files, and for each solver only those in the logics that
@@ -1362,19 +1398,19 @@ it supports. The others may use 8 GB of memory, and Eremos 4 GB:
 
 | | Files | It solves | Eremos solves | Only it | Only Eremos |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| z3 5.5.0 | 2,000 | 1,747 | 1,721 | 88 | 62 |
-| cvc5, default options | 2,000 | 1,611 | 1,721 | 39 | 149 |
-| cvc5, safe mode | 2,000 | 1,594 | 1,721 | 36 | 163 |
-| Yices 2.8.0 | 752 | 655 | 646 | 33 | 24 |
-| Bitwuzla 0.11.1 | 388 | 372 | 343 | 31 | 2 |
-| OpenSMT 2.9.2 | 185 | 150 | 166 | 3 | 19 |
+| z3 5.5.0 | 2,000 | 1,747 | 1,730 | 84 | 67 |
+| cvc5, default options | 2,000 | 1,611 | 1,730 | 34 | 153 |
+| cvc5, safe mode | 2,000 | 1,594 | 1,730 | 34 | 170 |
+| Yices 2.8.0 | 752 | 655 | 654 | 27 | 26 |
+| Bitwuzla 0.11.1 | 388 | 372 | 353 | 22 | 3 |
+| OpenSMT 2.9.2 | 185 | 150 | 165 | 3 | 18 |
 | Vampire 5.1.2 | 498 | 322 | 383 | 17 | 78 |
 
-z3 solves 87.4 % of all files, and Eremos 86.1 %, with a standard error of 0.6 % for the difference. No
-answers contradict each other. 16 files are solved by Eremos alone, and 116 by some other solver but not by
-Eremos. z3 leads most in QF_S (121 to 112 of 128), QF_BV (221 to 212 of 233), QF_SLIA (475 to 470), QF_NIA
-(119 to 114) and LRA (10 to 5 of 12), and Bitwuzla solves 229 of the files in QF_BV. Eremos leads z3 in ALIA
-(14 to 7), QF_LIA (67 to 62), QF_NRA (62 to 57 of 69) and UFLIA (39 to 36 of 48).
+z3 solves 87.4 % of all files, and Eremos 86.5 %, with a standard error of 0.6 % for the difference. No
+answers contradict each other. 17 files are solved by Eremos alone, and 108 by some other solver but not by
+Eremos. z3 leads most in QF_S (121 to 112 of 128), QF_SLIA (475 to 470), QF_NIA (119 to 114) and LRA (10 to 5
+of 12). In QF_BV, Eremos solves 220 of 233 files, z3 221 and Bitwuzla 229. Eremos leads z3 in ALIA (14 to 7),
+QF_NRA (62 to 57 of 69), QF_LIA (66 to 62) and UFLIA (39 to 36 of 48).
 
 **cvc5 gains more from time.** Between 5 and 20 seconds, it solves 59 more of these files, and Eremos 49.
 Its portfolio tries several strategies in turn, as in the competition. Of 800 held-out files without

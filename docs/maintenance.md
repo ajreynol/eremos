@@ -110,6 +110,10 @@ a rule must not report a zero bit above the width: use `Dom.narrow`. A rule must
 monotone: smaller domains for the arguments must not give a larger result, because
 explanations repeat the rule with larger ones.
 
+If an operator on words is a sum with literal factors, give it a case in `Node.sum` in
+[`Linear.lean`](../Eremos/Linear.lean), which every engine uses, and one in `Flat.addNode` in
+[`Rows.lean`](../Eremos/Circuit/Rows.lean), so that circuits need fewer gates for it.
+
 The engine for circuits needs a case of `circuit` in [`Wires.lean`](../Eremos/Circuit/Wires.lean) for
 an operator on words, its proof in `circuit_reads` in
 [its counterpart](../verification/EremosProofs/Circuit/Wires.lean), and the operator in `handles` in
