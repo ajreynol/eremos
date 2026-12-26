@@ -1359,6 +1359,16 @@ part cannot be anywhere, the clause says so, and does not depend on the position
 subfamily that needs this most (`add_binary`), 318 of 318 are solved instead of 275. Of 3,000 other held-out
 files with strings, the same number is solved as before.
 
+**Bounds for lengths.** An assumption can be wrong for a string of each length. For example, if `x` must have
+two `W` and the search has assumed that no `W` comes after the first one, then it finds a longer `x` each time,
+without a conflict. So once a constant is long in the solution of the simplex, the search starts again and first
+assumes a bound for the lengths of all constants. The bound is 8, or twice the greatest length that a constant
+has to have whatever is assumed. If it is refuted, it doubles. Of 3,000 held-out files with strings, 2,889 are
+solved within 4 seconds instead of 2,870, one of the others is lost. An equation without a solution of any length
+can take longer than without bounds. Two variants are worse: to bound only the constants that got long, since
+others then grow instead, and to count those with a fixed length, since these can be long and say nothing of
+the rest.
+
 **Counting characters.** If the sides of an equation have the same terms, but their literals do not have a
 character equally often, they are different. That also holds for beginnings or ends of both sides with the same
 terms and equally long literals. So `x ++ "deb" ++ y ++ … = y ++ "bcd" ++ x ++ …` has no solution of any length.

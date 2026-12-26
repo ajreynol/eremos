@@ -158,6 +158,17 @@ def answer (asserts : String) : List String :=
   (assert (exists ((u String) (v String)) (exists ((u String)) (=> (= v \"ba\") (= u \"b\")))))
   (assert (or b (forall ((u String)) b)))" == ["sat"]
 
+-- Without bounds for the lengths, there is a longer string for each wrong assumption.
+#guard answer "(define-fun p () Int (+ (str.indexof x \"V\" 0) 1))
+  (define-fun u () String (str.replace (str.substr x 0 p) \"V\" \"v\"))
+  (define-fun v () String (str.++ u (str.substr x p (- (str.len x) p))))
+  (define-fun q () Int (+ (str.indexof v \"W\" 0) 1))
+  (assert (str.contains x \"V\")) (assert (str.contains v \"W\"))
+  (assert (str.contains (str.substr v q (- (str.len v) q)) \"W\"))" == ["sat"]
+
+-- The ends of the sides have the same strings and as many characters, but not the same ones.
+#guard answer "(assert (= (str.++ x \"deb\" y z) (str.++ y \"bcd\" x \"a\")))" == ["unsat"]
+
 -- Long strings are made of shortest ones for the parts of their expression.
 def repeated (rest : String) : String := s!"(assert (= z (str.++ x y))) (assert (str.in_re x (re.++
   (re.+ re.allchar) ((_ re.loop 400 400) (re.inter (re.+ re.allchar) (re.* (str.to_re \" \"))))

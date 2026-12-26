@@ -94,6 +94,8 @@ structure Context where
   structural : Array Nat := #[]
   /-- The terms of datatypes whose constructors have no fields. -/
   enumerated : Array Nat := #[]
+  /-- The constants that are strings. -/
+  textNames : Array Nat := #[]
   /-- The divisions by terms. -/
   divisions : Array Nat := #[]
   /-- The bit-vectors, and the terms with arguments that are bit-vectors. -/
@@ -236,6 +238,8 @@ structure Search extends Core where
   /-- The place in `Context.numberSides` or `Context.wordSides` of the last one that was split on because its
   sides were equal. -/
   separated : Nat := 0
+  /-- How long the constants that are strings can be, or `0` if that is not bounded (`boundLengths`). -/
+  longest : Int := 0
   /-- Whether a model was examined in this graph, without a result. -/
   examined : Bool := false
   /-- How many models were examined. -/
@@ -2447,6 +2451,23 @@ def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
   let chosen := chosen.toList.mergeSort fun a b => a.generation ≤ b.generation
   return ((chosen.take maxInstances).map .instance, early.size < found.size)
 
+/-- The lengths of the constants that are strings. -/
+def Context.lengthTerms (ctx : Context) : Array Nat := ctx.textNames.filterMap fun t =>
+  match ctx.graph.lengths.getD t none with
+  | some ⟨0, [(l, 1)]⟩ => some l
+  | _ => none
+
+/-- How long strings can be at first if their lengths are bounded. -/
+def firstLength : Int := 8
+
+/-- A bound for all constants that are strings, if one of them is longer in the solution of the simplex. It is
+twice as long as the longest one has to be whatever is assumed, except for those that can only have one length. -/
+def tooLong (ctx : Context) (s : Search) : Option Int :=
+  let lengths := ctx.lengthTerms.filter fun l => s.root[l]!.point?.isNone
+  let bound := lengths.foldl (init := firstLength) fun n l => max n (2 * (s.root[l]!.itv.lo.getD 0))
+  let isLong (l : Nat) : Bool := bound < ((solutionOf ctx s (.term l)).getD 0).floor
+  if lengths.any isLong then some bound else none
+
 /-- What to do in a cell in which every Boolean that matters has a value. The search does that when this has
 returned, because a reference to an old state would let every change copy what is in it. -/
 def choose : SearchM Move := do
@@ -2522,7 +2543,13 @@ def choose : SearchM Move := do
       | .needs (.split t d :: _) =>
         return .guess t d
       | .needs [] => return .stop <| .done (.unknown "strings that differ in the cell")
-      | .needs needs => return .stop <| .grow (needs.map .text)
+      | .needs needs =>
+        if s.longest == 0 then
+          if let some n := tooLong ctx s then
+            modify fun s => { s with longest := n }
+            backtrack 0
+            return .again
+        return .stop <| .grow (needs.map .text)
       | .words all => words := all
       | .unknown why => return .stop <| .done (.unknown why)
     let (undecided, pairs) := shared ctx s
@@ -2634,6 +2661,22 @@ def choose : SearchM Move := do
     let v := closest 0 I
     return .guess t (.num (if I.hi == some v then .atLeast v else .atMost v))
 
+/-- The next length to bound, with the bound. The search could look for a string of each length without end, where
+only another assumption is wrong. So once a string is long (`tooLong`), the lengths of all constants are bounded
+before anything else is assumed. If one of them has to be longer, the bound doubles. -/
+def boundLengths : SearchM (Option (Nat × Dom)) := do
+  let ctx ← read
+  let s ← get
+  -- Later assumptions come after these bounds.
+  if s.longest == 0 || s.levels.size > ctx.textNames.size then return none
+  let lengths := ctx.lengthTerms.filter fun l => s.root[l]!.point?.isNone
+  let least := lengths.foldl (init := 0) fun n l => max n (s.doms[l]!.itv.lo.getD 0)
+  if s.longest < least then
+    modify fun s => { s with longest := 2 * least }
+    backtrack 0
+  let s ← get
+  return (lengths.find? fun l => s.doms[l]!.itv.hi.all (s.longest < ·)).map (·, .num (.atMost s.longest))
+
 partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome := do
   saturate
   if (← get).work > limit then return .done (.unknown "step limit reached")
@@ -2647,6 +2690,9 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     loop limit (restarts + 1) ((← get).conflicts + 100 * luby (restarts + 1))
   else if ← follow then
     -- This comes before the next split, so that going back does not lose what follows.
+    loop limit restarts nextRestart
+  else if let some (t, d) ← boundLengths then
+    guess t d
     loop limit restarts nextRestart
   else if let some (t, first) ← nextSplit then
     guess t (.bool first)
@@ -2724,6 +2770,8 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
     comparisons := ctx.comparisons ++ comparisons
     structural := u.structural, divisions := u.divisions, words := u.words, gates
     numbers := u.constants, linear := u.linear
+    textNames := ctx.textNames ++ nodes.filter fun i =>
+      g.sorts[i]! == some .string && g.nodes[i]!.op matches .const ..
     enumerated := ctx.enumerated ++ nodes.filter fun i => match g.sorts[i]! with
       | some (.datatype d) => (List.range d.size).all fun c => d.fields c == some []
       | _ => false
