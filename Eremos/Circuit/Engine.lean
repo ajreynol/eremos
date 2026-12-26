@@ -87,6 +87,8 @@ private def hasNumbers (sorts : Array (Option Srt)) : Bool :=
 private def hasProducts (p : Problem) : Bool :=
   p.nodes.any fun n => n.op matches .mul && !n.args.any fun a => p.nodes[a]!.op matches .int _
 
+private def hasFunctions (p : Problem) : Bool := p.nodes.any (·.op matches .apply ..)
+
 /-- Whether there is more than a circuit. -/
 private def isOpen (p : Problem) : Bool :=
   p.nodes.any fun n => n.op matches .apply .. | .read | .write | .distinct | .const _ (.array ..) |
@@ -248,8 +250,10 @@ def engine : Engine where
   name := "circuit"
   -- Linear arithmetic with many cases is what covers are slow at, and clause learning needs time for.
   -- Each round starts again, so one long turn is worth more than two. With products, the covers solve more
-  -- of the problems that this engine does not, so they get another turn sooner.
-  first p := if !hasNumbers p.sorts then 100000000 else if hasProducts p then 300000000 else 800000000
+  -- of the problems that this engine does not, so they get another turn sooner. Even more so with functions.
+  first p :=
+    if !hasNumbers p.sorts || hasFunctions p then 100000000
+    else if hasProducts p then 300000000 else 800000000
   handles := handles
   run p limits :=
     if !handles p then .hopeless "there are sorts, operators or products of real numbers that circuits do not know"

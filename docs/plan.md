@@ -553,6 +553,12 @@ Where cvc5 is ahead, equations between integers matter more than sums.
   solves in 5 seconds: 298 with the turns that bit-vectors get, 318 if this engine gets 8 times as much
   first, and 324 with the best order for each file. A first turn that is only 4 times as long is worse than
   either with 20 seconds.
+- **Not so with functions.** There, the search over covers solves more alone, so circuits get the turn that
+  problems without numbers get. Of 99 held-out files that take long, 30 are solved within a minute instead of 22.
+  All but one of the 9 gained are from QF_UFIDL, and one is lost. Within 30 seconds there is no difference.
+- **Other turns gain little.** The same was computed for 542 development files of 18 logics that take longer than
+  0.4 seconds. The turns above solve 300 in 29 seconds, and no other ones more than 302. One of the engines alone
+  could solve 323. If they went on in each turn where they stopped, it would be up to 306.
 - **Implied comparisons gain little.** If the bounds in a row of the simplex decide a comparison, the
   search learns that. Of 240 development files it solves 173 in 5 seconds, instead of 172.
 - **Four more ideas gain nothing,** and are not in the solver. They were compared side by side on 407
