@@ -66,18 +66,15 @@ the proof calculus that Logos checks. It may also use parts of CPC, but is
 expected to diverge from it, and uses none today.
 [The audit](../verification/EremosAudit.lean) enforces this.
 
-**What is available.** At the pinned revision, 18 Logos modules are CPC-free:
-the semantics, and lemmas about evaluation, typing, default values and real
-arithmetic. That is enough for the current solver.
+**What is available.** At the pinned revision, 43 Logos modules are CPC-free: the semantics, and
+lemmas about evaluation, typing, default values and real arithmetic. Two general results are among them:
+`Smtm.type_preservation`, that evaluating any well-typed term gives a value of its type, and
+`Smtm.model_wf_nonvacuous`, that a well-formed model exists.
 
-**What would help later.** Two results do not mention CPC but import it: that
-evaluating any well-typed term gives a value of its type, and that a well-formed
-model exists. Eremos proves the cases it needs itself: values have the right sort
-because `Problem` has its own sorts, and
-[a model exists](../verification/EremosProofs/Interpretation.lean) in which each symbol is
-any function that has values of the right sort. A
-[small change to Logos](../logos-cpc-free-lemmas.md) makes both available in general, which matters more as
-sorts are added. Logos has it, in a revision after the pinned one.
+**Eremos uses neither of the two so far.** Values have the right sort because `Problem` has its own sorts,
+and [a model exists](../verification/EremosProofs/Interpretation.lean) in which each symbol is any function
+that has values of the right sort, which says more than that some model exists. The general results may save
+work when sorts are added.
 
 ### Follow the Eunoia ecosystem's conventions, not its goals
 

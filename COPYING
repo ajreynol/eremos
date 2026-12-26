@@ -35,4 +35,4 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The solver uses only Lean. The proofs in verification/ are built with Logos
 (https://github.com/cvc5/logos), which is under the same license as eremos, and
 with Mathlib (https://github.com/leanprover-community/mathlib4), which is under
-the Apache License 2.0. The file logos-cpc-free-lemmas.md quotes Logos.
+the Apache License 2.0.

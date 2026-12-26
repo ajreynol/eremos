@@ -115,7 +115,6 @@ code that the compiler would replace.
 | [`docs/plan.md`](docs/plan.md) | the design, the milestones and the decisions behind them |
 | [`docs/brainstorm.md`](docs/brainstorm.md) | ideas for engines that nobody has committed to |
 | [`docs/maintenance.md`](docs/maintenance.md) | the rules for changing this repository, and how to add an engine |
-| [`logos-cpc-free-lemmas.md`](logos-cpc-free-lemmas.md) | a change to Logos that would let Eremos use more of its lemmas, with the patch |
 
 ## The name
 
