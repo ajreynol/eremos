@@ -148,11 +148,15 @@ def TextOp.range : TextOp → Itv
   | indexOf | toInt | indexIn _ => .atLeast (-1)
   | _ => .top
 
+/-- The longest string that is computed from others. Each part of a sum of strings has its own copy, so that a
+sum of thousands could take gigabytes. -/
+def maxImplied : Nat := 20000
+
 /-- What an operator on strings implies: its value, if those of all arguments are known. -/
 def impliedText (get : Nat → Dom) (i : Nat) (f : TextOp) (args : List Nat) : List (Nat × Dom) :=
   given (f.result == .int) [(i, .num f.range)] ++
     match (args.zip f.params).mapM fun (a, s) => (get a).value? s with
-    | some vs => match (f.eval vs).bind Val.dom with
+    | some vs => if maxImplied < f.bound vs then [] else match (f.eval vs).bind Val.dom with
       | some d => [(i, d)]
       | none => []
     | none => []

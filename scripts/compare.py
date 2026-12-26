@@ -643,6 +643,28 @@ class Generator:
             lines.append(f"(assert {atom() if rng.random() < 0.8 else f'(or {atom()} {atom()})'})")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def sides(self):
+        """Equations whose sides have mostly the same strings in another order, of any length."""
+        rng = self.rng
+        names = ["w0", "w1", "w2"][:rng.randint(1, 3)]
+
+        def side(some):
+            pieces = some + [f'"{"".join(rng.choices("ab", k=rng.randint(1, 3)))}"' for _ in range(rng.randint(0, 2))]
+            rng.shuffle(pieces)
+            return f"(str.++ {' '.join(pieces)} {rng.choice(['w0', '\"\"', '\"a\"'])})"
+
+        lines = ["(push 1)"] + [f"(declare-const {x} String)" for x in names]
+        for _ in range(rng.choice([1, 1, 2])):
+            some = rng.choices(names, k=rng.randint(1, 4))
+            other = some if rng.random() < 0.8 else rng.choices(names, k=rng.randint(1, 4))
+            t = f"(= {side(list(some))} {side(list(other))})"
+            lines.append(f"(assert {t if rng.random() < 0.9 else f'(not {t})'})")
+        if rng.random() < 0.3:
+            x = rng.choice(names)
+            lines.append(rng.choice([f"(assert (> (str.len {x}) {rng.randint(0, 3)}))", f"(assert (<= (str.len {x}) 3))",
+                                     f'(assert (str.contains {x} "{rng.choice(["a", "b", "ab"])}"))']))
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def characters(self):
         """Assertions about short parts of strings that match an expression and can have any length."""
         rng = self.rng
@@ -1385,6 +1407,7 @@ class Generator:
             self.lines += self.texts()
             if self.rng.random() < 0.5:
                 self.lines += self.characters()
+                self.lines += self.sides()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
         for _ in range(10 if "Real" in self.sorts and not self.wired else 0):

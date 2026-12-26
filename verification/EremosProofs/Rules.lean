@@ -634,6 +634,8 @@ theorem impliedText_sound {f : TextOp} {args : List Nat} (h : Op.Spec (.text f) 
     · next us hus =>
       obtain rfl := mapM_value? hv hvs hargs hus
       split
+      · simp
+      split
       · next d hd =>
         obtain ⟨u, hu, hd⟩ := Option.bind_eq_some_iff.1 hd
         obtain rfl := (TextOp.eval_spec hu).2.2 _ h

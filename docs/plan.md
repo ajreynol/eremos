@@ -1359,6 +1359,11 @@ part cannot be anywhere, the clause says so, and does not depend on the position
 subfamily that needs this most (`add_binary`), 318 of 318 are solved instead of 275. Of 3,000 other held-out
 files with strings, the same number is solved as before.
 
+**Counting characters.** If the sides of an equation have the same terms, but their literals do not have a
+character equally often, they are different. That also holds for beginnings or ends of both sides with the same
+terms and equally long literals. So `x ++ "deb" ++ y ++ … = y ++ "bcd" ++ x ++ …` has no solution of any length.
+Of 442 development files of `QF_SLIA/2018-Kepler`, 329 are solved instead of 218 (cvc5: 266), each in no time.
+
 **Results.** At 5 seconds and 16 files at a time, on 864 held-out files from 25 families, where cvc5
 runs in its safe mode:
 
@@ -1372,8 +1377,13 @@ estimated files, Eremos leads most in `redos_attack_detection` (2,800) and `stri
 
 **What is missing:**
 
-- Equations that have no solution of any length. Eremos tries one length after the other, so it only
-  answers `unsat` if something bounds them.
+- Other equations that have no solution of any length. Eremos tries one length after the other, so it only
+  answers `unsat` if something bounds them, or if characters can be counted.
+- Looking for a long text in a longer one. The search in a sum of 2,500 strings with 150 characters takes
+  quadratic time if both repeat one character, as in `sub-matching` in QF_S. The values of such sums are not
+  computed from 20,000 characters on, because each part of the sum would have its own copy, which took 6 GB.
+  If the reader nested sums to the right, the copies would be shared. That solves none of these files either, and
+  loses 4 of 900 others.
 - Axioms for `str.replace_re` and `str.replace_re_all`, which are in 98 and 97 files of SMT-LIB.
 - Lengths with a remainder: `(bb)*` only has words of even length, but a clause can only rule out one
   range of lengths after the other.

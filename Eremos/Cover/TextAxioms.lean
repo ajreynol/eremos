@@ -152,24 +152,38 @@ inductive Meaning where
   | long (r k : Nat)
   /-- The strings in the equation `e` differ at `d`, or they are equal. -/
   | difference (e d : Nat)
-  /-- The sides of the equation `e` are made of the same strings and of literals, but these do not have the
-  character `c` equally often. -/
-  | count (e c : Nat)
+  /-- The sides of the equation `e` do not have the character `c` equally often, as `differIn` says. -/
+  | count (e c : Nat) (last : Bool) (m n : Nat)
 deriving Repr, Inhabited
 
 /-- `x = y`, as two clauses that share other literals. -/
 def both (x y : Linear) (rest : Clause) : List Clause := [.le x y :: rest, .le y x :: rest]
 
-/-- What a string is made of: terms, and how often literals have the character `c`. -/
-def pieces (t : TextTables) (c : Nat) : Nat → Nat → List Nat × Nat
-  | 0, i => ([i], 0)
+/-- What a string is made of, in order: literals and terms. -/
+def pieces (t : TextTables) : Nat → Nat → List (Text ⊕ Nat)
+  | 0, i => [.inr i]
   | fuel + 1, i => match t.node i with
-    | some ⟨.text .append, [a, b]⟩ =>
-      let (xs, m) := pieces t c fuel a
-      let (ys, n) := pieces t c fuel b
-      (xs ++ ys, m + n)
-    | some ⟨.text (.literal s), []⟩ => ([], s.count c)
-    | _ => ([i], 0)
+    | some ⟨.text .append, [a, b]⟩ => pieces t fuel a ++ pieces t fuel b
+    | some ⟨.text (.literal s), []⟩ => [.inl s]
+    | _ => [.inr i]
+
+/-- The characters of the literals among some pieces, and the terms. -/
+def literalsOf (ps : List (Text ⊕ Nat)) : Text := ps.flatMap fun | .inl s => s | .inr _ => []
+
+def termsOf (ps : List (Text ⊕ Nat)) : List Nat := ps.filterMap fun | .inl _ => none | .inr i => some i
+
+/-- The pieces from `k` on, or those before. -/
+def cutAt (last : Bool) (k : Nat) (ps : List (Text ⊕ Nat)) : List (Text ⊕ Nat) :=
+  if last then ps.drop k else ps.take k
+
+/-- Two strings made of these pieces are not equal, because the ends that start with the pieces `m` and `n` have
+the same length, but not the character `c` equally often. The same goes for what is before them. -/
+def differIn (ps qs : List (Text ⊕ Nat)) (c : Nat) (last : Bool) (m n : Nat) : Bool :=
+  let (x, y) := (cutAt last m ps, cutAt last n qs)
+  let (s, u) := (literalsOf x, literalsOf y)
+  s.count c != u.count c && (termsOf x).isPerm (termsOf y) &&
+    -- If these are the whole strings, their lengths do not matter.
+    (s.length == u.length || last && m == 0 && n == 0)
 
 /-- How deep to look for pieces. -/
 def maxPieces : Nat := 100
@@ -331,11 +345,11 @@ def clausesOf (t : TextTables) : Meaning → List Clause
       | some x => if k = 0 then [] else [[.atMost x k, .atLeast (t.linear n) (10 ^ k : Nat)]]
       | none => []
     | _ => []
-  | .count e c => match t.node e with
+  | .count e c last m n => match t.node e with
     | some ⟨.eq, [a, b]⟩ =>
-      let (xs, m) := pieces t c maxPieces a
-      let (ys, n) := pieces t c maxPieces b
-      if m ≠ n ∧ t.sort a = some .string ∧ xs.isPerm ys then [[.is e false]] else []
+      if t.sort a = some .string ∧ differIn (pieces t maxPieces a) (pieces t maxPieces b) c last m n then
+        [[.is e false]]
+      else []
     | _ => []
   | .difference e d => match t.node e, t.node d with
     | some ⟨.eq, [a, b]⟩, some ⟨.text .difference, [a', b']⟩ => match t.length a, t.length b with

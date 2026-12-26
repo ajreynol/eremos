@@ -822,6 +822,8 @@ partial def formOf (v : TextView) (detail : Detail) (t : Nat) (seen : List Nat) 
       if let ⟨.text .substr, [s, i, _]⟩ := g.nodes[r]! then
         if s == t && v.matters r && v.lengthOf r > 0 then
           let f ← v.formOf detail r [] (depth - 1)
+          let n := v.lengthOf r
+          let f := if f == .any || !detail.lengths then f else .both f (.within n n)
           if f != .any then parts := .part r (v.placeOf t r i) f :: parts
     for (u, l) in v.neighbours t do
       if let .equation e := l then

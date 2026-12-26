@@ -772,13 +772,19 @@ def addCoincidence (d : Nat) : GraphM Unit := do
 def addPart (s : Nat) (i n : Linear) : GraphM Nat := do
   add ⟨.text .substr, [s, ← addLinear i, ← addLinear n]⟩
 
-/-- The characters of the literals that a string is made of. -/
-def literals (t : TextTables) : Nat → Nat → List Nat
-  | 0, _ => []
-  | fuel + 1, i => match t.node i with
-    | some ⟨.text .append, [a, b]⟩ => literals t fuel a ++ literals t fuel b
-    | some ⟨.text (.literal s), []⟩ => s
-    | _ => []
+/-- The most pieces of a string of which to compare all beginnings and ends. -/
+def maxCompared : Nat := 12
+
+/-- Where two strings differ in how often they have a character (`differIn`). -/
+def miscount (ps qs : List (Text ⊕ Nat)) : Option (Nat × Bool × Nat × Nat) :=
+  let letters := (literalsOf ps ++ literalsOf qs).eraseDups
+  let at_ (last : Bool) (m n : Nat) : Option (Nat × Bool × Nat × Nat) :=
+    (letters.find? (differIn ps qs · last m n)).map (·, last, m, n)
+  at_ true 0 0 <|>
+    if ps.length ≤ maxCompared && qs.length ≤ maxCompared then
+      [false, true].findSome? fun last => (List.range ps.length).findSome? fun m =>
+        (List.range qs.length).findSome? fun n => at_ last m n
+    else none
 
 /-- Say what the operator of a node on strings means, and those below it. What needs more terms without
 an end is only added when it is asked for. -/
@@ -793,9 +799,8 @@ partial def define (r : Nat) : GraphM Unit := do
   | ⟨.eq, [a, b]⟩ =>
     say (.meaning (.equal r))
     let t := (← get).textTables
-    let different := (literals t maxPieces a ++ literals t maxPieces b).eraseDups.find? fun c =>
-      (pieces t c maxPieces a).2 != (pieces t c maxPieces b).2
-    if let some c := different then say (.meaning (.count r c))
+    if let some (c, last, m, n) := miscount (pieces t maxPieces a) (pieces t maxPieces b) then
+      say (.meaning (.count r c last m n))
   | ⟨.ite, _⟩ => say (.meaning (.branch r))
   | ⟨.text f, args⟩ => match f, args with
     | .length, [_] => say (.meaning (.length r))

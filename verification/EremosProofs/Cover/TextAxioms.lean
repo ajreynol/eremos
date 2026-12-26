@@ -938,48 +938,84 @@ theorem difference_sound' {e d : ℕ} : ∀ c ∈ clausesOf t (.difference e d),
 /-! ### Counting -/
 
 open Classical in
-/-- How often a term has a character. -/
-noncomputable def countOf (v : ℕ → SmtValue) (c i : ℕ) : ℕ :=
-  if h : ∃ s : Text, v i = textValue s then (Classical.choose h).count c else 0
+/-- The string that a piece stands for. -/
+noncomputable def pieceOf (v : ℕ → SmtValue) : Text ⊕ ℕ → Text
+  | .inl s => s
+  | .inr i => if h : ∃ s : Text, v i = textValue s then Classical.choose h else []
 
 omit ht in
-theorem countOf_eq {c i : ℕ} {s : Text} (h : v i = textValue s) : countOf v c i = s.count c := by
+theorem pieceOf_eq {i : ℕ} {s : Text} (h : v i = textValue s) : pieceOf v (.inr i) = s := by
   have hex : ∃ s : Text, v i = textValue s := ⟨s, h⟩
-  rw [countOf, dite_eq_left hex, text_inj (Classical.choose_spec hex) h]
+  rw [pieceOf, dite_eq_left hex, text_inj (Classical.choose_spec hex) h]
 
-theorem pieces_sound {c : ℕ} : ∀ (fuel i : ℕ) {s : Text}, v i = textValue s →
-    s.count c = ((pieces t c fuel i).1.map (countOf v c)).sum + (pieces t c fuel i).2
-  | 0, i, s, h => by simp [pieces, countOf_eq h]
+theorem pieces_sound : ∀ (fuel i : ℕ) {s : Text}, v i = textValue s →
+    s = (pieces t fuel i).flatMap (pieceOf v)
+  | 0, i, s, h => by simp [pieces, pieceOf_eq h]
   | fuel + 1, i, s, h => by
     rw [pieces]
     split
     · next a b hi =>
       obtain ⟨x, y, hx, hy, hi⟩ := of_append ht hi
       obtain rfl := text_inj h hi
-      rw [List.count_append, pieces_sound fuel a hx, pieces_sound fuel b hy]
-      simp only [List.map_append, List.sum_append]
-      omega
+      rw [List.flatMap_append, ← pieces_sound fuel a hx, ← pieces_sound fuel b hy]
     · next u hi =>
       obtain rfl := text_inj h (of_literal ht hi)
-      simp
-    · simp [countOf_eq h]
+      simp [pieceOf]
+    · simp [pieceOf_eq h]
 
-theorem count_sound {e c : ℕ} : ∀ d ∈ clausesOf t (.count e c), Clause.True v d := by
+omit ht in
+/-- What adds up over strings is the sum for the literals and for the terms. -/
+theorem sum_pieces {f : Text → ℕ} (h0 : f [] = 0) (hf : ∀ x y, f (x ++ y) = f x + f y) :
+    ∀ ps : List (Text ⊕ ℕ), f (ps.flatMap (pieceOf v)) =
+      f (literalsOf ps) + ((termsOf ps).map fun i => f (pieceOf v (.inr i))).sum
+  | [] => by simp [literalsOf, termsOf, h0]
+  | .inl s :: ps => by
+    change f (s ++ ps.flatMap (pieceOf v)) = f (s ++ literalsOf ps) + ((termsOf ps).map _).sum
+    rw [hf, hf, sum_pieces h0 hf ps, Nat.add_assoc]
+  | .inr i :: ps => by
+    change f (pieceOf v (.inr i) ++ ps.flatMap (pieceOf v)) =
+      f (literalsOf ps) + ((i :: termsOf ps).map _).sum
+    rw [hf, sum_pieces h0 hf ps, List.map_cons, List.sum_cons]
+    omega
+
+omit ht in
+theorem differIn_sound {ps qs : List (Text ⊕ ℕ)} {c m n : ℕ} {last : Bool}
+    (h : differIn ps qs c last m n = true) : ps.flatMap (pieceOf v) ≠ qs.flatMap (pieceOf v) := by
+  intro heq
+  simp only [differIn, Bool.and_eq_true, bne_iff_ne, Bool.or_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hne, hperm⟩, hlen⟩ := h
+  have hsum (f : Text → ℕ) := ((List.isPerm_iff.1 hperm).map fun i => f (pieceOf v (.inr i))).sum_eq
+  have hcut : (cutAt last m ps).flatMap (pieceOf v) = (cutAt last n qs).flatMap (pieceOf v) := by
+    rcases hlen with hlen | ⟨⟨rfl, rfl⟩, rfl⟩
+    · have hlen : ((cutAt last m ps).flatMap (pieceOf v)).length = ((cutAt last n qs).flatMap (pieceOf v)).length := by
+        rw [sum_pieces rfl fun _ _ => List.length_append, sum_pieces rfl fun _ _ => List.length_append, hlen,
+          hsum List.length]
+      have hsplit : (ps.take m).flatMap (pieceOf v) ++ (ps.drop m).flatMap (pieceOf v) =
+          (qs.take n).flatMap (pieceOf v) ++ (qs.drop n).flatMap (pieceOf v) := by
+        rw [← List.flatMap_append, ← List.flatMap_append, List.take_append_drop, List.take_append_drop, heq]
+      cases last with
+      | true => exact (List.append_inj' hsplit hlen).2
+      | false => exact (List.append_inj hsplit hlen).1
+    · simpa [cutAt] using heq
+  have := congrArg (List.count c) hcut
+  rw [sum_pieces List.count_nil fun _ _ => List.count_append, sum_pieces List.count_nil fun _ _ => List.count_append,
+    hsum (List.count c)] at this
+  omega
+
+theorem count_sound {e c m n : ℕ} {last : Bool} :
+    ∀ d ∈ clausesOf t (.count e c last m n), Clause.True v d := by
   simp only [clausesOf]
   split
   · next a b he =>
     split
     · next h =>
-      obtain ⟨hne, hsort, hperm⟩ := h
+      obtain ⟨hsort, h⟩ := h
       obtain ⟨s, hs⟩ := ht.string _ hsort
       obtain ⟨x, he, hx⟩ := of_eq ht he
       clauses [he, SmtValue.Boolean.injEq]
       by_contra hx'
       have hb : v b = textValue s := by rw [← hx.1 (by simpa using hx')]; exact hs
-      have h1 := pieces_sound ht (c := c) maxPieces a hs
-      have h2 := pieces_sound ht (c := c) maxPieces b hb
-      rw [((List.isPerm_iff.1 hperm).map _).sum_eq] at h1
-      omega
+      exact differIn_sound (v := v) h ((pieces_sound ht _ a hs).symm.trans (pieces_sound ht _ b hb))
     · exact all_nil
   · exact all_nil
 
