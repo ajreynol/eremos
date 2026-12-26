@@ -824,6 +824,10 @@ and the median file of the samples less than half of what it took.
   all 18 families of these, with 8 seconds for each, 275 are solved instead of 254, none of those solved before
   is lost, and none needs more than 1.1 GB instead of 2.5. It was one constraint of 1,226 terms that made 2.2
   million nodes of a file with 420 KB, which took 15 seconds and 3 GB, and now 0.1 seconds.
+- **Its equations have to be cheap.** Before the search is content with a cell, it compares the sides of every
+  equation that is false, and all neighbors in the classes. With 60,000 equations that was three quarters of the
+  time. For integers that are a variable and a number, it now only looks at the two variables. Of 40 files of
+  `UFNIA/spec_sharp`, 29 are solved within 10 seconds instead of 25. In 18 other logics it changes nothing.
 
 **Candidates for a pattern.** Most patterns have an argument that is known: one without variables,
 or one with a variable that an earlier term of the pattern has bound. Trying all applications of

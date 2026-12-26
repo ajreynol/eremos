@@ -40,6 +40,30 @@ structure Conflict where
   /-- The reason that shows it. -/
   hint : Option Reason := none
 
+/-- What two integers or bit-vectors are. -/
+inductive SidesShape where
+  /-- Each is a variable of the simplex and a number. -/
+  | variables
+  /-- One is, and the other one is only a number. -/
+  | number
+  | other
+deriving Inhabited
+
+/-- An equation between two terms with values in the simplex, and what tells its sides apart. -/
+structure Sides where
+  equation : Nat
+  /-- The nodes that say that the first side is at most the second one, and the other way around. -/
+  less : Nat
+  greater : Nat
+  left : Nat
+  right : Nat
+  shape : SidesShape := .other
+  /-- These variables, and how much more the first side adds. -/
+  first : Nat := 0
+  second : Nat := 0
+  offset : Int := 0
+deriving Inhabited
+
 structure Context where
   graph : Graph := {}
   /-- The problem with the nodes of the graph. -/
@@ -60,6 +84,12 @@ structure Context where
   added : Nat
   /-- An equality `a = b` with the nodes `a ≤ b` and `b ≤ a`, for each one of numbers. -/
   comparisons : Array (Nat × Nat × Nat) := #[]
+  /-- Those of numbers, and those of bit-vectors of which both are sums or fields. -/
+  numberSides : Array Sides := #[]
+  wordSides : Array Sides := #[]
+  /-- For each integer that is a variable of the simplex and a number, one more than the variable, and `0` for
+  other terms. -/
+  places : Array Nat := #[]
   /-- The equations between terms of datatypes. -/
   structural : Array Nat := #[]
   /-- The terms of datatypes whose constructors have no fields. -/
@@ -203,7 +233,8 @@ structure Search extends Core where
   generation : Nat := 1
   /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
   compared : Nat := 0
-  /-- The place in `Context.comparisons` of the last one that was split on because its sides were equal. -/
+  /-- The place in `Context.numberSides` or `Context.wordSides` of the last one that was split on because its
+  sides were equal. -/
   separated : Nat := 0
   /-- Whether a model was examined in this graph, without a result. -/
   examined : Bool := false
@@ -1248,6 +1279,14 @@ def maxCutRounds : Nat := 20
 /-- After this much work, a cell is not cut again. -/
 def maxCutWork : Nat := 300000
 
+/-- Whether two integers have the same value in the solution of the simplex. `false` can also mean that this takes
+more than looking at two variables. -/
+@[inline] def areSame (ctx : Context) (bounds : Bounds) (t u : Nat) : Bool :=
+  let (v, w) := (ctx.places[t]!, ctx.places[u]!)
+  v != 0 && w != 0 &&
+    let (x, y) := (bounds.simplex.value[v - 1]!, bounds.simplex.value[w - 1]!)
+    x.den == 1 && y.den == 1 && x.num + ctx.linears[t]!.const == y.num + ctx.linears[u]!.const
+
 /-- Add inequalities for terms that are equal because of functions, but not in the solution
 of the simplex. Each term is compared with its neighbor in the forest, so that the
 explanations are short. Returns whether there were any, or a conflict if two such terms are
@@ -1258,6 +1297,7 @@ def cutClasses (ctx : Context) (s : Search) (before bounds : Bounds) :
   let mut found := false
   for t in ctx.equations.numbers do
     let some (u, _) := s.classes.edge t | continue
+    if areSame ctx before t u then continue
     if ctx.sorts[t]! == some .real then
       let (x, y) := (ctx.graph.quotients[u]!, ctx.graph.quotients[t]!)
       let value (x : Quotient) : Rat := before.realValueOf ctx.arithmetic (ctx.graph.flatten x)
@@ -1643,16 +1683,18 @@ equation that was asked for. -/
 def matters (ctx : Context) (s : Search) (i : Nat) : Bool :=
   !ctx.justify || s.relevant[i]! || ctx.graph.shared.contains i
 
-/-- Whether two numbers are equal in the solution of the simplex. -/
-def areEqualIn (ctx : Context) (s : Search) (a b : Nat) : Bool :=
-  if ctx.sorts[a]! == some .real then numberIn ctx s a == numberIn ctx s b
-  else match ctx.linears[a]!, ctx.linears[b]! with
-    | ⟨c, [(t, 1)]⟩, ⟨d, [(u, 1)]⟩ => match ctx.arithmetic.varOf[t]?, ctx.arithmetic.varOf[u]? with
-      | some v, some w =>
-        let (x, y) := (s.bounds.simplex.value[v]!, s.bounds.simplex.value[w]!)
-        if x.den == 1 && y.den == 1 then x.num + c == y.num + d else x + c == y + d
-      | _, _ => t == u && c == d
-    | x, y => solutionOf ctx s (x.sub y) == some 0
+/-- Whether the sides of an equation are equal in the solution of the simplex. -/
+@[inline] def areEqualIn (ctx : Context) (s : Search) (q : Sides) : Bool :=
+  match q.shape with
+  | .variables =>
+    let (x, y) := (s.bounds.simplex.value[q.first]!, s.bounds.simplex.value[q.second]!)
+    if x.den == 1 && y.den == 1 then x.num + q.offset == y.num else x + q.offset == y
+  | .number =>
+    let x := s.bounds.simplex.value[q.first]!
+    x.den == 1 && x.num + q.offset == 0
+  | .other =>
+    if ctx.sorts[q.left]! == some .real then numberIn ctx s q.left == numberIn ctx s q.right
+    else solutionOf ctx s (ctx.linears[q.left]!.sub ctx.linears[q.right]!) == some 0
 
 /-- A comparison to split on, because two integers have to be different, and
 
@@ -1663,26 +1705,21 @@ def areEqualIn (ctx : Context) (s : Search) (a b : Nat) : Bool :=
 If `words` is true, this is about bit-vectors instead, of which both are sums or fields. Also returns the
 place of the comparison. The next search starts there (`Search.separated`), since there can be many. -/
 def separate (ctx : Context) (s : Search) (words : Bool := false) : Option (Nat × Nat) :=
-  let numeric (t : Nat) : Bool := match ctx.sorts[t]! with
-    | some .int | some .real => !words
-    | some (.word _) => words &&
-      (ctx.graph.index.contains ⟨.wordToInt, [t]⟩ || ctx.linears[t]!.terms.isEmpty)
-    | _ => false
   let undecided (t : Nat) : Bool := s.doms[t]!.point?.isNone
   let factors := wrongFactors ctx s
+  let all := if words then ctx.wordSides else ctx.numberSides
   let look (n : Nat) : Option (Nat × Nat) :=
-    let (i, j, k) := ctx.comparisons[n]!
-    if s.truth.get! i != isFalse || !undecided j || !undecided k then none
-    else if !ctx.graph.nodes[i]!.args.all numeric then none
-    else if !matters ctx s i then none
-    else match ctx.graph.nodes[i]! with
-      | ⟨.eq, [a, b]⟩ =>
-        let multiplied := !factors.isEmpty &&
-          let x := ctx.linears[a]!.sub ctx.linears[b]!
-          !x.terms.isEmpty && x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
-        if multiplied || areEqualIn ctx s a b then some (if s.phase[j]! then k else j, n) else none
-      | _ => none
-  let size := ctx.comparisons.size
+    let q := all[n]!
+    if s.truth.get! q.equation != isFalse then none
+    else
+      let multiplied := !factors.isEmpty &&
+        let x := ctx.linears[q.left]!.sub ctx.linears[q.right]!
+        !x.terms.isEmpty && x.terms.all fun (t, _) => factors.contains s.classes.root[t]!
+      if (multiplied || areEqualIn ctx s q) && undecided q.less && undecided q.greater &&
+          matters ctx s q.equation then
+        some (if s.phase[q.less]! then q.greater else q.less, n)
+      else none
+  let size := all.size
   let start := if s.separated < size then s.separated else 0
   first look start size <|> first look 0 start
 where
@@ -2628,6 +2665,37 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
 
 /-! ## Rounds -/
 
+/-- What `Context.places` says about a term. -/
+def placeOf (g : Graph) (a : Arithmetic) (t : Nat) : Nat :=
+  if g.sorts[t]! == some .int then
+    match g.linears[t]! with
+    | ⟨_, [(u, 1)]⟩ => match a.varOf[u]? with
+      | some v => v + 1
+      | none => 0
+    | _ => 0
+  else 0
+
+/-- What `separate` looks at for a comparison. `true` says that it is about bit-vectors. -/
+def sidesOf (g : Graph) (a : Arithmetic) : Nat × Nat × Nat → Option (Bool × Sides)
+  | (equation, less, greater) => match g.nodes[equation]! with
+    | ⟨.eq, [left, right]⟩ => do
+      let q : Sides := { equation, less, greater, left, right }
+      let isKnown (t : Nat) : Bool := g.index.contains ⟨.wordToInt, [t]⟩ || g.linears[t]!.terms.isEmpty
+      let simple : Sides := match g.linears[left]!, g.linears[right]! with
+        | ⟨c, [(t, 1)]⟩, ⟨d, [(u, 1)]⟩ => match a.varOf[t]?, a.varOf[u]? with
+          | some v, some w => { q with shape := .variables, first := v, second := w, offset := c - d }
+          | _, _ => q
+        | ⟨c, [(t, 1)]⟩, ⟨d, []⟩ | ⟨d, []⟩, ⟨c, [(t, 1)]⟩ => match a.varOf[t]? with
+          | some v => { q with shape := .number, first := v, offset := c - d }
+          | none => q
+        | _, _ => q
+      match g.sorts[left]! with
+      | some .int => some (false, simple)
+      | some .real => some (false, q)
+      | some (.word _) => if isKnown left && isKnown right then some (true, simple) else none
+      | _ => none
+    | _ => none
+
 /-- The most cuts to keep in the next round. With more, the simplex starts again without any. -/
 def maxKeptCuts : Nat := 1000
 
@@ -2713,7 +2781,12 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
     else bounds.extend arithmetic g problem start
       (joined.filter (g.sorts[·]! matches some .int | some .real | some (.word _)))
   s := { s with bounds }
-  ctx := { ctx with arithmetic }
+  let sides := ctx.comparisons.filterMap (sidesOf g arithmetic)
+  let select (words : Bool) : Array Sides :=
+    sides.filterMap fun (isWord, q) => if isWord == words then some q else none
+  let places := equations.numbers.foldl (init := Array.replicate n 0) fun places t =>
+    places.set! t (placeOf g arithmetic t)
+  ctx := { ctx with arithmetic, numberSides := select false, wordSides := select true, places }
   let batch := { level := s.levels.size, nodes, covers, terms, bounds := causes }
   s := s.look ctx batch
   unless s.levels.isEmpty do s := { s with batches := s.batches.push batch }
