@@ -1037,6 +1037,58 @@ class Generator:
                 lines.append(f"(assert (bvule (_ bv{rng.randrange(2 ** width)} {width}) {x}))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def multiples(self):
+        """A question about sums of words with factors, and products of words with few bits."""
+        rng = self.rng
+        width = rng.choice([4, 6, 8, 9, 12])
+        short = rng.randint(1, width // 2)
+        lines = ["(push 1)"] + [f"(declare-const {x} (_ BitVec {width}))" for x in ("m0", "m1", "m2")]
+        lines += [f"(declare-const {x} (_ BitVec {short}))" for x in ("s0", "s1")]
+
+        def literal():
+            place = rng.randrange(width)
+            n = rng.choice([rng.randint(0, 3), 2 ** place, 2 ** place - 1, 2 ** place + 1, -2 ** place - 1,
+                            2 ** place + 2 ** rng.randrange(width) - 1, -rng.randint(1, 4), rng.randrange(2 ** width)])
+            return f"(_ bv{n % 2 ** width} {width})"
+
+        def narrow():
+            extend = f"(_ {rng.choice(['zero_extend', 'sign_extend'])} {width - short})"
+            x, y = (f"({extend} {rng.choice(['s0', 's1'])})" for _ in range(2))
+            return rng.choice([x, x, f"(bvsub {x} {y})", f"(bvsub {literal()} {x})", f"(bvadd {x} {y})"])
+
+        def term(depth):
+            if depth == 0 or rng.random() < 0.1:
+                return rng.choice(["m0", "m0", "m1", "m2", literal(), narrow()])
+            a, b = term(depth - 1), term(rng.randrange(depth))
+            return rng.choice([
+                lambda: f"(bvmul {literal()} {a})", lambda: f"(bvmul {a} {literal()})",
+                lambda: f"(bvadd {a} {b})", lambda: f"(bvadd {a} {b})", lambda: f"(bvsub {a} {b})",
+                lambda: f"({rng.choice(['bvneg', 'bvnot'])} {a})",
+                lambda: f"(bvshl {a} (_ bv{rng.randrange(width + 1)} {width}))",
+                lambda: f"(bvmul {narrow()} {narrow()})",
+                lambda: f"(bvadd {a} (bvmul {narrow()} {rng.choice([narrow(), 'm0'])}))",
+                lambda: f"(let ((square {narrow()})) (bvmul square square))",
+            ])()
+
+        def atom():
+            if rng.random() < 0.4:
+                # Both sides are the same sum, or nearly.
+                a, b, c, k = term(2), term(1), term(1), literal()
+                last = c if rng.random() < 0.7 else f"(bvadd {c} {literal()})"
+                left, right = rng.choice([
+                    (f"(bvmul {k} (bvadd {a} {b}))", f"(bvadd (bvmul {k} {b}) (bvmul {a} {k}))"),
+                    (f"(bvsub {a} {b})", f"(bvneg (bvadd {b} (bvneg {a})))"),
+                    (f"(bvadd {a} {k})", f"(bvsub (bvadd {a} {b}) (bvsub {b} {k}))"),
+                    (f"(bvnot {a})", f"(bvsub (bvsub {k} {a}) (bvadd {k} (_ bv1 {width})))"),
+                ])
+                return f"(= (bvadd {left} {c}) (bvadd {last} {right}))"
+            op = rng.choice(["=", "=", "=", "distinct", "bvult", "bvslt"])
+            return f"({op} {term(rng.randint(1, 3))} {term(rng.randint(0, 2))})"
+
+        for _ in range(rng.randint(1, 3)):
+            lines.append(f"(assert {atom() if rng.random() < 0.6 else f'(not {atom()})'})")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def orders(self):
         """A question about bounds on the differences of a few numbers."""
         rng = self.rng
@@ -1245,6 +1297,8 @@ class Generator:
             self.lines += self.calls()
         for _ in range(6 if self.words() else 0):
             self.lines += self.pieces()
+            self.lines += self.multiples()
+            self.lines += self.multiples()
         for _ in range(12 if "String" in self.sorts else 0):
             self.lines += self.texts()
         for _ in range(4 if "Real" in self.sorts else 0):

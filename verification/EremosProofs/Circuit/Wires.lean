@@ -239,6 +239,145 @@ theorem quotientWord_reads (hx : x < 2 ^ w) (hy : y < 2 ^ w)
       rw [← hq i hi]
       exact AIG.denote.eq_of_isPrefix ⟨g₁, q.get i hi⟩ _ h₂
 
+/-! ### Products -/
+
+theorem eq_of_same {r s : AIG.Ref g} (h : same r s = true) : r = s := by
+  cases r; cases s
+  simpa [same] using h
+
+theorem denote_bit {x : BitVec w} (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i) (i : Nat) :
+    ⟦g, bitOr b i (g.mkConstCached false), a⟧ = x.getLsbD i := by
+  unfold bitOr
+  split
+  · exact hb i ‹_›
+  · rw [AIG.denote_mkConstCached, BitVec.getLsbD_of_ge _ _ (by omega)]
+
+/-- The word with the bits of `r`, in a circuit with more gates. -/
+theorem denote_cast {g₁ : Gates} (h : AIG.IsPrefix g.decls g₁.decls) {x : BitVec w}
+    (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i) (i : Nat) (hi : i < w) :
+    ⟦g₁, (b.cast h.size_le).get i hi, a⟧ = x.getLsbD i :=
+  (AIG.denote.eq_of_isPrefix ⟨g, b.get i hi⟩ g₁ h).trans (hb i hi)
+
+theorem denote_bit_cast {g₁ : Gates} (h : AIG.IsPrefix g.decls g₁.decls) {r : AIG.Ref g} {p : Bool}
+    (hr : ⟦g, r, a⟧ = p) : ⟦g₁, r.cast h.size_le, a⟧ = p :=
+  (AIG.denote.eq_of_isPrefix ⟨g, r⟩ g₁ h).trans hr
+
+theorem chooseWord_reads {x y : BitVec w} {s : AIG.Ref g}
+    (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i)
+    (hc : ∀ i (hi : i < w), ⟦g, c.get i hi, a⟧ = y.getLsbD i) :
+    (chooseWord g b c s).Reads a (wordValue w (if ⟦g, s, a⟧ then x else y).toNat) := by
+  unfold chooseWord
+  dsimp only
+  refine reads_here ⟨_, rfl, fun i hi => ?_⟩
+  rw [get_pick]
+  split
+  · next hsame =>
+    rw [denote_bit_cast (AIG.LawfulVecOperator.isPrefix_aig (f := AIG.RefVec.ite) ..) (denote_bit hb i)]
+    have := denote_bit (a := a) hb i
+    rw [eq_of_same hsame, denote_bit hc] at this
+    split
+    · rfl
+    · exact this.symm
+  · next hne =>
+    rw [bitOr, dite_eq_left hi, AIG.RefVec.denote_ite]
+    simp only [get_pick, hne, Bool.false_eq_true, ite_false, denote_bit hb, denote_bit hc]
+    split <;> rfl
+
+theorem denote_negateIf {x : BitVec w} {s : AIG.Ref g} {p : Bool}
+    (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i) (hs : ⟦g, s, a⟧ = p) :
+    ∀ i (hi : i < w), ⟦(negateIf g b s).gates, (negateIf g b s).bits.get i hi, a⟧ =
+      (if p then -x else x).getLsbD i := by
+  unfold negateIf
+  dsimp only
+  intro i hi
+  refine (denote_blastAdd _ (if p then ~~~x else x) (.ofNat w p.toNat) a ⟨_, _⟩ (fun i hi => ?_)
+    (fun i hi => ?_) i hi).trans ?_
+  · rw [AIG.RefVec.denote_zip, AIG.denote_mkXorCached]
+    dsimp only
+    rw [hb, get_pick, hs]
+    cases p <;> simp [hi]
+  · rw [get_pick]
+    split
+    · next h0 =>
+      subst h0
+      rw [denote_bit_cast (.of (AIG.RefVec.zip_le_size ..) fun _ _ => AIG.RefVec.zip_decl_eq _ _ _ _ _) hs]
+      cases p <;> simp [hi]
+    · next h0 =>
+      rw [AIG.denote_mkConstCached]
+      have h1 : Nat.testBit 1 i = false :=
+        Bool.eq_false_iff.2 (mt Nat.testBit_one_eq_true_iff_self_eq_zero.1 h0)
+      cases p <;> simp [BitVec.getLsbD_ofNat, h1]
+  · cases p <;> simp [BitVec.neg_eq_not_add]
+
+theorem denote_signedProduct {x y : BitVec w} {s t : AIG.Ref g} {p q : Bool}
+    (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i)
+    (hc : ∀ i (hi : i < w), ⟦g, c.get i hi, a⟧ = y.getLsbD i) (hs : ⟦g, s, a⟧ = p) (ht : ⟦g, t, a⟧ = q) :
+    ∀ i (hi : i < w), ⟦(signedProduct g b c s t).gates, (signedProduct g b c s t).bits.get i hi, a⟧ =
+      (x * y).getLsbD i := by
+  unfold signedProduct
+  dsimp only
+  have hu := denote_negateIf hb hs
+  generalize negateIf g b s = r₁ at hu ⊢
+  have hv := denote_negateIf (denote_cast r₁.extends_ hc) (denote_bit_cast r₁.extends_ ht)
+  generalize negateIf r₁.gates (c.cast _) (t.cast _) = r₂ at hv ⊢
+  have hz := denote_blastMul _ _ _ a ⟨r₁.bits.cast r₂.extends_.size_le, r₂.bits⟩
+    (denote_cast r₂.extends_ hu) hv
+  have h₃ := isPrefix_trans (isPrefix_trans r₁.extends_ r₂.extends_)
+    (AIG.LawfulVecOperator.isPrefix_aig (f := blastMul) _ ⟨r₁.bits.cast r₂.extends_.size_le, r₂.bits⟩)
+  have ho := (AIG.denote_mkXorCached (assign := a) (input := ⟨_, _⟩)).trans
+    (congrArg₂ Bool.xor (denote_bit_cast h₃ hs) (denote_bit_cast h₃ ht))
+  have hr := denote_negateIf (denote_cast (AIG.LawfulOperator.isPrefix_aig (f := AIG.mkXorCached) ..) hz) ho
+  intro i hi
+  refine (hr i hi).trans ?_
+  cases p <;> cases q <;> simp [BitVec.neg_mul, BitVec.mul_neg]
+
+/-- If the bits from the one before `n` on are the same, then the others are enough. -/
+theorem signExtend_low {n : Nat} {x : BitVec w} (hn : 0 < n)
+    (h : ∀ i, n ≤ i → i < w → x.getLsbD i = x.getLsbD (n - 1)) : (x.setWidth n).signExtend w = x := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  rw [BitVec.getLsbD_signExtend, BitVec.msb_eq_getLsbD_last, BitVec.getLsbD_setWidth,
+    BitVec.getLsbD_setWidth]
+  split
+  · next hlt => simp [hi, hlt]
+  · next hge => rw [h i (by omega) hi]; simp [hi, hn]
+
+theorem repeats_sound {n : Nat} {x : BitVec w} (h : repeats b n = true)
+    (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i) (i : Nat) (hn : n ≤ i) (hi : i < w) :
+    x.getLsbD i = x.getLsbD (n - 1) := by
+  have := List.all_eq_true.1 h i (List.mem_range.2 hi)
+  rw [Bool.or_eq_true, decide_eq_true_eq] at this
+  have := eq_of_same (this.resolve_left (by omega))
+  rw [← denote_bit hb i, this, denote_bit hb]
+
+theorem denote_low {x : BitVec w} (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i)
+    (n i : Nat) (hi : i < n) :
+    ⟦g, (pick n fun i => bitOr b i (g.mkConstCached false)).get i hi, a⟧ = (x.setWidth n).getLsbD i := by
+  rw [get_pick, denote_bit hb, BitVec.getLsbD_setWidth]
+  simp [hi]
+
+theorem productWord_reads {x y : BitVec w}
+    (hb : ∀ i (hi : i < w), ⟦g, b.get i hi, a⟧ = x.getLsbD i)
+    (hc : ∀ i (hi : i < w), ⟦g, c.get i hi, a⟧ = y.getLsbD i) :
+    (productWord g b c).Reads a (wordValue w (x * y).toNat) := by
+  unfold productWord
+  dsimp only
+  generalize signedWidth b = n
+  generalize signedWidth c = m
+  split
+  · next h =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨-, hn⟩, hm⟩, hrb⟩, hrc⟩ := h
+    refine reads_here ⟨x * y, rfl, fun i hi => ?_⟩
+    rw [denote_widen (denote_signedProduct (denote_widen (denote_low hb n)) (denote_widen (denote_low hc m))
+      (denote_bit hb (n - 1)) (denote_bit hc (m - 1))) i hi]
+    congr 1
+    rw [BitVec.signExtend, toInt_widen_mul, BitVec.ofInt_mul]
+    exact congrArg₂ (· * ·) (signExtend_low hn (repeats_sound hrb hb)) (signExtend_low hm (repeats_sound hrc hc))
+  · split
+    · exact reads_here ⟨x * y, rfl, denote_signedProduct hb hc rfl rfl⟩
+    · exact reads_ofWord _ rfl (denote_blastMul g _ _ a ⟨b, c⟩ hb hc)
+
 theorem testBit_number : ∀ (rs : List AIG.Fanin) (i : Nat),
     (rs.foldr (init := 0) fun (r : AIG.Fanin) n => 2 * n + r.invert.toNat).testBit i =
       (rs[i]?.map AIG.Fanin.invert).getD false
@@ -294,8 +433,8 @@ theorem wordBinary_reads (hx : x < 2 ^ w) (hy : y < 2 ^ w)
     exact reads_ofWord (.ofNat w x + .ofNat w y) (by simp)
       (denote_blastAdd g _ _ a ⟨b, c⟩ hb hc)
   case mul =>
-    exact reads_ofWord (.ofNat w x * .ofNat w y) (by simp [Nat.mul_mod])
-      (denote_blastMul g _ _ a ⟨b, c⟩ hb hc)
+    rw [show x * y % 2 ^ w = (BitVec.ofNat w x * BitVec.ofNat w y).toNat by simp [Nat.mul_mod]]
+    exact productWord_reads hb hc
   case udiv => exact quotientWord_reads hx hy hb hc
   case urem =>
     exact reads_ofWord (.ofNat w x % .ofNat w y) (by
@@ -416,13 +555,10 @@ theorem circuit_reads {i : Nat} {sort : Option Srt} {op : Op} {ws : List (Wires 
       obtain _ | ⟨hc, _ | ⟨⟨x, hx, hb⟩, _ | ⟨⟨y, hy, hb'⟩, _ | _⟩⟩⟩ := hargs
       cases hspec with | ite h => ?_
       cases hc
-      refine reads_ofWord (if ⟦g, c, a⟧ then x else y) ?_ fun i hi => ?_
-      · split <;> assumption
-      · rw [AIG.RefVec.denote_ite]
-        dsimp only
-        split
-        · exact hb i hi
-        · exact hb' i hi
+      have := chooseWord_reads (s := c) hb hb'
+      split
+      · next hc => rw [hx]; simpa [hc] using this
+      · next hc => rw [hy]; simpa [hc] using this
     · exact hinputs
   -- The operators on words.
   · next w n =>

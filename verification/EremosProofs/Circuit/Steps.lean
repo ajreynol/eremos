@@ -92,6 +92,18 @@ theorem forall₂_of_mapM {α β : Type} {f : α → Option β} : {l : List α} 
     obtain ⟨b, hb, l', hl, rfl⟩ := h
     exact .cons hb (forall₂_of_mapM hl)
 
+/-- Numbers below `2 ^ w` are equal if they are equal modulo `2 ^ w`. -/
+theorem sub_modEq_zero {w m n : Nat} (hm : m < 2 ^ w) (hn : n < 2 ^ w) :
+    (m : Int) - n ≡ 0 [ZMOD (2 ^ w : Nat)] ↔ m = n := by
+  constructor
+  · intro h
+    have : (m : Int) ≡ n [ZMOD (2 ^ w : Nat)] := by simpa using h.add_right (n : Int)
+    have := this.eq
+    rwa [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hm),
+      Int.emod_eq_of_lt (by omega) (by exact_mod_cast hn), Int.natCast_inj] at this
+  · rintro rfl
+    rw [sub_self]
+
 section
 
 variable {p : Problem} (hp : p.wellFormed = true) {M : SmtModel} (hM : model_wf M)
@@ -240,6 +252,36 @@ theorem comparison_sound {i : Nat} {isEquation : Bool} {x : Linear}
     omega
   · cases h
 
+theorem expand_sound (terms : List Nat) : ∀ depth i : Nat,
+    IsSum (p.den M) i ((Context.of p).expand terms depth i)
+  | 0, i => isSum_exact (Linear.eval_term _ i)
+  | depth + 1, i => by
+    unfold Context.expand
+    split
+    · exact isSum_exact (Linear.eval_term _ i)
+    · split
+      · next n hn =>
+        refine sum_node_sound (fun a => ?_) (expand_sound terms depth) (spec_node hp hM hn)
+        split
+        · next k hk =>
+          obtain ⟨w, hlt, ha⟩ := literal_sound (fun i hi => p.spec hp hM (i := i) hi) a k hk
+          rw [Linear.eval_const, numOf_word ha hlt]
+        · exact Linear.eval_term _ a
+      · exact isSum_exact (Linear.eval_term _ i)
+
+/-- What the sums of two words that differ by `d` say. -/
+theorem expand_sub_sound {terms : List Nat} {depth w x y : Nat} (hx : p.sortOf x = some (.word w))
+    (hxy : __smtx_typeof_value (p.den M x) = __smtx_typeof_value (p.den M y)) :
+    ∃ m n : Nat, m < 2 ^ w ∧ n < 2 ^ w ∧ p.den M x = wordValue w m ∧ p.den M y = wordValue w n ∧
+      (((Context.of p).expand terms depth x).sub ((Context.of p).expand terms depth y)).eval
+        (numOf (p.den M)) ≡ (m : Int) - n [ZMOD (2 ^ w : Nat)] := by
+  have ht := Problem.typeof_den hM hx
+  obtain ⟨m, hm, hmx⟩ := eq_wordValue_of_typeof ht
+  obtain ⟨n, hn, hny⟩ := eq_wordValue_of_typeof (hxy.symm.trans ht)
+  refine ⟨m, n, hm, hn, hmx, hny, ?_⟩
+  rw [Linear.eval_sub]
+  exact (expand_sound hp hM terms depth x w m hmx hm).sub (expand_sound hp hM terms depth y w n hny hn)
+
 theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
     (h : why.holds (Context.of p) i j = true) : p.den M i = p.den M j := by
   cases why <;> simp only [Why.holds] at h
@@ -314,6 +356,63 @@ theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
         congr 2
         rw [eq_iff_iff]
         omega
+    · cases h
+  case summed terms depth =>
+    split at h
+    · next w hi =>
+      rw [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      have hi : p.sortOf i = some (.word w) := hi
+      have hj : p.sortOf j = some (.word w) := h.1
+      obtain ⟨m, n, hm, hn, hmi, hnj, hd⟩ := expand_sub_sound hp hM (terms := terms) (depth := depth) hi
+        ((p.typeof_den hM hi).trans (p.typeof_den hM hj).symm)
+      have := Linear.eval_wrap (f := numOf (p.den M)) w
+        (((Context.of p).expand terms depth i).sub ((Context.of p).expand terms depth j))
+      rw [h.2, Linear.eval_const] at this
+      rw [hmi, hnj, (sub_modEq_zero hm hn).1 (hd.symm.trans this.symm)]
+    · cases h
+  case balanced terms depth =>
+    split at h
+    · next x y u v hi hj =>
+      split at h
+      · next w hx =>
+        rw [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, decide_eq_true_eq, decide_eq_true_eq] at h
+        have hx : p.sortOf x = some (.word w) := hx
+        have hu : p.sortOf u = some (.word w) := h.1
+        have hi := spec_node hp hM hi
+        have hj := spec_node hp hM hj
+        obtain ⟨m, n, hm, hn, hmx, hny, hd⟩ := expand_sub_sound hp hM (terms := terms) (depth := depth) hx
+          (spec_eq_typeof hi)
+        obtain ⟨k, l, hk, hl, hku, hlv, he⟩ := expand_sub_sound hp hM (terms := terms) (depth := depth) hu
+          (spec_eq_typeof hj)
+        obtain ⟨_, _, b, hargs, hb, hiff⟩ := spec_eq hi
+        obtain ⟨_, _, c, hargs', hc, hiff'⟩ := spec_eq hj
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs hargs'
+        rw [← hargs.1, ← hargs.2, hmx, hny] at hiff
+        rw [← hargs'.1, ← hargs'.2, hku, hlv] at hiff'
+        rw [hb, hc]
+        congr 1
+        rw [Bool.eq_iff_iff, hiff, hiff']
+        have hmn : wordValue w m = wordValue w n ↔ m = n := ⟨fun h => (wordValue_inj h).2, fun h => h ▸ rfl⟩
+        have hkl : wordValue w k = wordValue w l ↔ k = l := ⟨fun h => (wordValue_inj h).2, fun h => h ▸ rfl⟩
+        rw [hmn, hkl, ← sub_modEq_zero hm hn, ← sub_modEq_zero hk hl]
+        rcases h.2 with h | h
+        · have := Linear.eval_wrap (f := numOf (p.den M)) w
+            ((((Context.of p).expand terms depth x).sub ((Context.of p).expand terms depth y)).sub
+              (((Context.of p).expand terms depth u).sub ((Context.of p).expand terms depth v)))
+          rw [h, Linear.eval_const, Linear.eval_sub] at this
+          have key := this.trans (hd.sub he)
+          constructor <;> intro h0
+          · simpa using (h0.sub key.symm)
+          · simpa using (key.symm.add h0)
+        · have := Linear.eval_wrap (f := numOf (p.den M)) w
+            ((((Context.of p).expand terms depth x).sub ((Context.of p).expand terms depth y)).add
+              (((Context.of p).expand terms depth u).sub ((Context.of p).expand terms depth v)))
+          rw [h, Linear.eval_const, Linear.eval_add] at this
+          have key := this.trans (hd.add he)
+          constructor <;> intro h0
+          · simpa using (key.symm.sub h0)
+          · simpa using (key.symm.sub h0)
+      · cases h
     · cases h
 
 theorem areChosen_sound {c : Nat} {d : Bool} (hc : p.den M c = .Boolean d) :

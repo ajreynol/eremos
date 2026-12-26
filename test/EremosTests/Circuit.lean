@@ -74,6 +74,53 @@ def product (n : Nat) : List Node :=
 #guard isSat (product 143) [4, 6, 7, 9, 10]
 #guard isUnsat (product 139) [4, 6, 7, 9, 10]
 
+/-! ## Products and sums with few gates -/
+
+/-- How many gates the circuit for these nodes has. -/
+def gates (nodes : List Node) (asserts : List Nat) : Nat :=
+  let p : Problem := { nodes := nodes.toArray, asserts := asserts.toArray }
+  let planner := plan (Context.of p) false
+  let q := p.extend (planner.context.problem.nodes.extract p.nodes.size)
+  (build (Context.of q) planner.steps).gates.decls.size
+
+/-- Whether the product of words with `u` bits, of which the first is `m` and the second is `n`, is right after
+they are extended to `w` bits, with zeros or with their signs. -/
+def multiplies (u w m n : Nat) : Bool := [true, false].all fun signed =>
+  let extend (a : Nat) : Node := ⟨if signed then .signExtend u (w - u) else .zeroExtend (w - u), [a]⟩
+  let value (n : Nat) : Int := if signed then (BitVec.ofNat u n).toInt else n
+  let nodes := [x u, y u, word u m, word u n, ⟨.eq, [0, 2]⟩, ⟨.eq, [1, 3]⟩, extend 0, extend 1,
+    binary .mul w 6 7, word w (BitVec.ofInt w (value m * value n)).toNat, ⟨.eq, [8, 9]⟩, ⟨.not, [10]⟩]
+  isSat nodes [4, 5, 10] && isUnsat nodes [4, 5, 11]
+#guard (List.range 8).all fun m => (List.range 8).all fun n => multiplies 3 8 m n && multiplies 3 5 m n
+
+-- The product of two bytes with signs has 16 bits, and 32 bits do not need more gates.
+def byteProduct (w : Nat) : List Node :=
+  [x 8, y 8, ⟨.signExtend 8 (w - 8), [0]⟩, ⟨.signExtend 8 (w - 8), [1]⟩, binary .mul w 2 3, word w 77,
+    ⟨.eq, [4, 5]⟩]
+#guard gates (byteProduct 32) [6] < 1000
+#guard isSat (byteProduct 32) [6]
+
+#guard digits 65599 == [(0, false), (6, true), (16, true)]
+#guard (List.range 600).all fun n =>
+  let k : Int := n - 300
+  let found := digits k
+  found.foldl (init := (0 : Int)) (fun sum (shift, sign) => if sign then sum + 2 ^ shift else sum - 2 ^ shift) == k &&
+    (found.zip found.tail).all fun (a, b) => a.1 + 1 < b.1
+
+/-- `x * 65599 - 3 * (y - x) = 5`, which needs three rows for `x` and two for `y`. -/
+def multiples : List Node :=
+  [x 32, y 32, word 32 65599, binary .mul 32 0 2, ⟨.wordUnary .neg 32, [0]⟩, binary .add 32 1 4, word 32 3,
+    binary .mul 32 5 6, ⟨.wordUnary .neg 32, [7]⟩, binary .add 32 3 8, word 32 5, ⟨.eq, [9, 10]⟩]
+#guard gates multiples [11] < 1600
+#guard isSat multiples [11]
+-- The same sum in two ways, `x * 7 + y` and `y - x + 8 * x`, and the same equation with its sides exchanged.
+#guard isUnsat [x 32, y 32, word 32 7, binary .mul 32 0 2, binary .add 32 3 1, ⟨.wordUnary .neg 32, [0]⟩,
+  binary .add 32 1 5, word 32 8, binary .mul 32 0 7, binary .add 32 6 8, ⟨.eq, [4, 9]⟩, ⟨.not, [10]⟩] [11]
+#guard isUnsat [x 32, y 32, ⟨.wordUnary .neg 32, [1]⟩, binary .add 32 0 2, word 32 9, ⟨.eq, [3, 4]⟩,
+  binary .add 32 1 4, ⟨.eq, [0, 6]⟩, ⟨.not, [7]⟩] [5, 8]
+#guard isUnsat [x 32, word 32 4294967295, binary .mul 32 0 1, ⟨.wordUnary .neg 32, [0]⟩, ⟨.eq, [2, 3]⟩,
+  ⟨.not, [4]⟩] [5]
+
 /-! ## Constants that equations replace -/
 
 -- x = y + 1 and y = x + 1 replace each other, so one must stay a variable.

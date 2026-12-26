@@ -508,13 +508,19 @@ def assign (t : Nat) (d : Dom) (reason : Option Reason) (goal : Option Goal := n
 def record (r : Reason) : SearchM Unit := do
   if (← level) == 0 then modify fun s => { s with steps := s.steps.push (.shrink r) }
 
+/-- How many steps a node counts as. An operator on bit-vectors looks at their bits, which takes longer. -/
+def costOf : Op → Nat
+  | .wordUnary .. | .wordBinary .. | .wordLt | .concat _ | .extract .. | .zeroExtend _ | .signExtend .. => 16
+  | _ => 1
+
 def visitNode (i : Nat) : SearchM Unit := do
   let ctx ← read
   let g := ctx.gates.gates[i]!
+  let cost := if Gate.kind g == 7 then costOf ctx.graph.nodes[i]!.op else 1
   modify fun s =>
     let c := s.toCore
     let s := { s with toCore := {} }
-    let c := { c with waiting := c.waiting.set! i false, work := c.work + 1 }
+    let c := { c with waiting := c.waiting.set! i false, work := c.work + cost }
     { s with toCore := if Gate.isPlain g then c.visitGate i g else c }
   unless Gate.kind g == 7 do return
   let facts : List (Nat × Dom) :=

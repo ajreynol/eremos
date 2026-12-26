@@ -1,4 +1,4 @@
-import Eremos.Circuit.Steps
+import Eremos.Circuit.Rows
 
 /-!
 # In which order to build a circuit
@@ -180,6 +180,8 @@ structure Planner where
   replaced : Array (Option (Nat × Nat))
   /-- For each node, `1` if it waits for others, and `2` if it is done. -/
   state : ByteArray
+  /-- What is known about the words of the problem. -/
+  words : Words := {}
   /-- Numbers that have been looked at because sums are about them. -/
   seen : Std.HashSet Nat := {}
   steps : Array Step := #[]
@@ -228,13 +230,16 @@ def start (t : Context) (roots : Array Nat) (isOpen : Bool) : Planner where
   leaves := if isOpen then leavesOf t else #[]
   widths := if isOpen then widthsOf t else #[]
   state := ⟨Array.replicate t.problem.nodes.size 0⟩
+  words := if t.sorts.any (· matches some (.word _)) then
+      { ranges := rangesOf t.problem t.sorts, uses := usesOf t.problem }
+    else {}
 
 /-- The index of a node, which is added if it is new. -/
 def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   match s.index[n]? with
   | some i => (i, s)
   | none =>
-    let { context, index, replaced, state, seen, steps, waiting, calls, equations, indices, arrays,
+    let { context, index, replaced, state, words, seen, steps, waiting, calls, equations, indices, arrays,
           elements, links, distincts, sums := all, leaves, widths, products, monomials, factors, neighbors
           hits } := s
     let { problem, sorts, known, linears, sums, tables, root, index := places } := context
@@ -246,7 +251,7 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
                    known := { values := values.push none, isRefuted }, linears, sums, tables, root
                    index := places }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
-      seen, steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
+      words, seen, steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
       leaves, widths, products, monomials, factors, neighbors, hits })
 
 /-- A node that says that two terms are equal. -/
@@ -443,6 +448,71 @@ private def push (s : Planner) (i : Nat) : Pushed → Step × List Nat × Planne
     let (k, s) := s.add ⟨op, [u, v]⟩ .bool
     (.choice i c j k, [c, j, k], s)
 
+/-- The sum of rows, one after the other. -/
+def addRows (s : Planner) (w : Nat) (rows : Array Row) : Option Nat × Planner :=
+  rows.foldl (init := (none, s)) fun (sum, s) r =>
+    let (x, s) := match r.term with
+      | none => s.add ⟨.word w r.shift, []⟩ (.word w)
+      | some i =>
+        if r.shift == 0 then (i, s)
+        else
+          let (k, s) := s.add ⟨.word w r.shift, []⟩ (.word w)
+          s.add ⟨.wordBinary .shl w, [i, k]⟩ (.word w)
+    match sum with
+    | none => (some x, s)
+    | some y =>
+      let (x, s) := s.add ⟨.wordBinary .add w, [y, x]⟩ (.word w)
+      (some x, s)
+
+/-- What rows are more than others, as a term. -/
+def subtractRows (s : Planner) (w : Nat) (plus minus : Array Row) : Nat × Planner :=
+  match s.addRows w plus with
+  | (none, s) => match s.addRows w minus with
+    | (none, s) => s.add ⟨.word w 0, []⟩ (.word w)
+    | (some y, s) => s.add ⟨.wordUnary .neg w, [y]⟩ (.word w)
+  | (some x, s) => match s.addRows w minus with
+    | (none, s) => (x, s)
+    | (some y, s) =>
+      let (x, s) := match Node.word? (s.context.node x) with
+        | some k => s.add ⟨.word w (2 ^ w - 1 - k), []⟩ (.word w)
+        | none => s.add ⟨.wordUnary .not w, [x]⟩ (.word w)
+      let (z, s) := s.add ⟨.wordBinary .add w, [x, y]⟩ (.word w)
+      s.add ⟨.wordUnary .not w, [z]⟩ (.word w)
+
+/-- A term or an equation that says the same as the node `i` and needs fewer gates, with the reason. -/
+def simpler (s : Planner) (i : Nat) : Option (Step × List Nat × Planner) :=
+  if i ≥ s.words.uses.size then none
+  else
+    let t := s.context
+    let isAlone (a : Nat) : Bool := s.words.uses.getD a 2 ≤ 1
+    let levels (f : Flat) (plus minus : Array Row) : Nat := max f.depth (plus.size + minus.size + 4) + 1
+    match t.problem.nodes[i]!, t.sort i with
+    | ⟨.wordBinary .add _, _⟩, some (.word w) | ⟨.wordBinary .mul _, _⟩, some (.word w)
+    | ⟨.wordUnary .neg _, _⟩, some (.word w) =>
+      let f := ({} : Flat).addNode t s.words s.replaced w true true 0 i 1
+      let (plus, minus) := rowsOf s.words w f.sum
+      let ((a, x), (b, y)) := (costOf w plus, costOf w minus)
+      let last := if minus.isEmpty then 0 else if plus.isEmpty then 4 * w else (Range.add w (0, w) b).2
+      if x + y + last < f.saved && a.1 ≤ w then
+        let (j, s) := s.subtractRows w plus minus
+        let why := Why.summed f.terms (levels f plus minus)
+        if why.holds s.context i j then some (.same i j why, [j], s) else none
+      else none
+    | ⟨.eq, [x, y]⟩, _ => match t.sort x with
+      | some (.word w) =>
+        let f := ({} : Flat).addNode t s.words s.replaced w false (isAlone x) 0 x 1
+        let f := f.addNode t s.words s.replaced w false (isAlone y) 0 y (-1)
+        let (plus, minus) := rowsOf s.words w f.sum
+        if (costOf w plus).2 + (costOf w minus).2 < f.saved then
+          let (u, s) := s.subtractRows w plus #[]
+          let (v, s) := s.subtractRows w minus #[]
+          let (j, s) := s.add ⟨.eq, [u, v]⟩ .bool
+          let why := Why.balanced f.terms (levels f plus minus)
+          if why.holds s.context i j then some (.same i j why, [j], s) else none
+        else none
+      | _ => none
+    | _, _ => none
+
 /-- How to build a node, and which others that needs. -/
 def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
   match s.replaced[i]!, s.context.problem.nodes[i]! with
@@ -488,14 +558,14 @@ def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
       let (k, s) := s.add ⟨op, [y, x]⟩ .bool
       (.node i, [], { s with
         sums := s.sums.push i, waiting := (((s.waiting.push x).push y).push j).push k })
-    else (.node i, [x, y], s)
+    else (s.simpler i).getD (.node i, [x, y], s)
   | none, ⟨.le, [x, y]⟩ | none, ⟨.realLe, [x, y]⟩ =>
     if let some way := s.pushed i then s.push i way
     else if s.isBounded x && s.isBounded y then (.node i, [x, y], s)
     else (.node i, [], { s with sums := s.sums.push i, waiting := (s.waiting.push x).push y })
   | none, ⟨.distinct, args⟩ =>
     (.node i, [], { s with distincts := s.distincts.push i, waiting := s.waiting ++ args.toArray })
-  | none, n => (.node i, n.args, s)
+  | none, n => (s.simpler i).getD (.node i, n.args, s)
 
 /-- Whether a term has wires. -/
 def hasWires (t : Context) (i : Nat) : Bool := t.sort i matches some .bool | some (.word _)

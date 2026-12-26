@@ -98,6 +98,20 @@ def areDifferent (x y : Nat) : Bool :=
     d.terms.isEmpty && d.const % (2 ^ w : Nat) != 0
   | _ => false
 
+/-- A word as a sum of `terms`, modulo a power of two for its width. This goes at most `depth` levels down,
+and what it does not know is a term too. -/
+def expand (terms : List Nat) : (depth i : Nat) → Linear
+  | 0, i => .term i
+  | depth + 1, i =>
+    if terms.contains i then .term i
+    else match t.node i with
+      | some n =>
+        let exact (a : Nat) : Linear := match Node.word? (t.node a) with
+          | some k => { const := k }
+          | none => .term a
+        n.sum exact (expand terms depth) i
+      | none => .term i
+
 /-- Whether the node `e` says that `x` and `y` are equal. -/
 def isEquation (e x y : Nat) : Bool :=
   t.node e == some ⟨.eq, [x, y]⟩ || t.node e == some ⟨.eq, [y, x]⟩
@@ -143,6 +157,11 @@ inductive Why where
   | mirrored
   /-- They compare integers whose difference is the same, or the opposite one in two equations. -/
   | rearranged
+  /-- They are words that are the same sum of these terms, which are at most `depth` levels below. -/
+  | summed (terms : List Nat) (depth : Nat)
+  /-- They are equations between words. The differences of their arguments are the same sum of these terms, or
+  one is the other with the opposite sign. -/
+  | balanced (terms : List Nat) (depth : Nat)
 deriving Repr, Inhabited
 
 def Why.holds (t : Context) (i j : Nat) : Why → Bool
@@ -165,6 +184,18 @@ def Why.holds (t : Context) (i j : Nat) : Why → Bool
     | _, _ => false
   | rearranged => match t.comparison i, t.comparison j with
     | some (e, x), some (f, y) => e == f && (decide (x = y) || e && decide (x = y.scale (-1)))
+    | _, _ => false
+  | summed terms depth => match t.sort i with
+    | some (.word w) => t.sort j == some (.word w) &&
+      decide (((t.expand terms depth i).sub (t.expand terms depth j)).wrap w = {})
+    | _ => false
+  | balanced terms depth => match t.node i, t.node j with
+    | some ⟨.eq, [x, y]⟩, some ⟨.eq, [u, v]⟩ => match t.sort x with
+      | some (.word w) =>
+        let d := (t.expand terms depth x).sub (t.expand terms depth y)
+        let e := (t.expand terms depth u).sub (t.expand terms depth v)
+        t.sort u == some (.word w) && (decide ((d.sub e).wrap w = {}) || decide ((d.add e).wrap w = {}))
+      | _ => false
     | _, _ => false
 
 /-- Whether the arguments `xs` are `us` if `c` is true, and otherwise `vs`. -/

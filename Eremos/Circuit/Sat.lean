@@ -41,6 +41,9 @@ sizes are written out, because the compiler only turns a division by a literal i
 abbrev yes : UInt8 := 1
 abbrev no : UInt8 := 2
 
+/-- Says that a variable has no value in `Solver.target`. -/
+abbrev noPhase : UInt8 := 2
+
 /-! ## The state -/
 
 /-- What propagation changes. -/
@@ -75,9 +78,11 @@ structure Solver extends Values where
   bump : Float := 1
   /-- The last value of each variable: `1` if it was false. -/
   phase : ByteArray
-  /-- The values of the longest trail without a conflict since the last change of phases. -/
+  /-- The values of the longest trail without a conflict since the last change of phases, like those in
+  `phase`, and `noPhase` for a variable that it does not have. -/
   target : ByteArray
-  best : Nat := 0
+  /-- The literals of that trail. -/
+  best : Array Nat := #[]
   /-- What the analysis of a conflict has found out about each variable. -/
   marks : ByteArray
   /-- The conflict in which a level was last seen. -/
@@ -655,6 +660,10 @@ def changeMode (s : Solver) : Solver :=
     modeAt := s.conflicts + 1000 * half * half
     restartAt := s.conflicts + (if s.steady then 2 else 1024) }
 
+/-- Forget the values of the variables of these literals. -/
+def forget (target : ByteArray) (trail : Array Nat) : ByteArray :=
+  trail.foldl (init := target) fun target l => target.set! (l / 2) noPhase
+
 /-- Change the phases, now and then, so that the search does not stay in one place. -/
 def rephase (s : Solver) : Solver := Id.run do
   let s := s.backTo 0
@@ -665,22 +674,30 @@ def rephase (s : Solver) : Solver := Id.run do
   for v in [0:n] do
     let bit : UInt8 := match k with
       | 0 => 1
-      | 1 | 3 | 5 => if s.best > 0 then s.target.get! v else phase.get! v
+      | 1 | 3 | 5 => if s.target.get! v == noPhase then phase.get! v else s.target.get! v
       | 2 => 0
       | _ => if random / 65536 % 2 == 0 then 0 else 1
     random := (random * 1103515245 + 12345) &&& 4294967295
     phase := phase.set! v bit
   let rephases := s.rephases + 1
-  return { s with phase, random, rephases, best := 0, rephaseAt := s.conflicts + 1000 * (rephases + 1) }
+  let { target, best, .. } := s
+  let s := { s with target := .empty, best := #[] }
+  return { s with
+    phase, random, rephases, target := forget target best
+    rephaseAt := s.conflicts + 1000 * (rephases + 1) }
 
 /-- Remember the values of the trail, if no longer one had no conflict. -/
 def aim (s : Solver) (size : Nat) : Solver :=
-  if size ≤ s.best then s
-  else { s with
-    best := size
-    target := Nat.fold (min size s.trail.size) (init := s.target) fun k _ target =>
-      let l := s.trail[k]!
-      target.set! (l / 2) (if l &&& 1 == 1 then 1 else 0) }
+  if size ≤ s.best.size then s
+  else
+    let { target, best, .. } := s
+    let s := { s with target := .empty, best := #[] }
+    let target := forget target best
+    let best := s.trail.extract 0 size
+    { s with
+      best
+      target := best.foldl (init := target) fun target l =>
+        target.set! (l / 2) (if l &&& 1 == 1 then 1 else 0) }
 
 /-- The first position from `k` on of a literal without a value. -/
 partial def nextLead (leads : Array Nat) (value : ByteArray) (k : Nat) : Nat :=
@@ -719,7 +736,9 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
       let decide (s : Solver) (v : Nat) : Solver :=
         let phase := match if s.numbers.isActive then s.numbers.phase v else none with
           | some holds => if holds then 0 else 1
-          | none => if s.steady && s.best > 0 then s.target.get! v else s.phase.get! v
+          | none =>
+            let aimed := if s.steady then s.target.get! v else noPhase
+            if aimed == noPhase then s.phase.get! v else aimed
         let level := s.current + 1
         { s with
           starts := s.starts.push s.trail.size
@@ -747,13 +766,16 @@ def Solver.start (vars : Nat) (simplifier : Simplifier) (needed : Array Nat) : S
   for v in needed do
     let known : UInt8 := simplifier.value.get! (2 * v)
     if known == 0 then occurs := occurs.set! v 1
-  let mut order := Heap.ofSize vars
+  -- Gates have greater numbers than their inputs. Among variables that no conflict has used, the inputs
+  -- come first, because their values decide those of the others.
+  let mut order := { Heap.ofSize vars with
+    score := vars.fold (init := .empty) fun v _ score => score.push ((vars - v).toFloat * 1e-9) }
   for v in [0:vars] do if occurs.get! v == 1 then order := order.insert v
   let mut s : Solver := {
     value := zeros (2 * vars), watches := Array.replicate (2 * vars) #[], arena := #[]
     cause := Array.replicate vars 0, place := Array.replicate vars 0, log := simplifier.log, order
     queue := .ofOccurring occurs
-    phase := ones vars, target := ones vars, marks := zeros vars
+    phase := ones vars, target := ⟨Array.replicate vars noPhase⟩, marks := zeros vars
     stamps := Array.replicate (vars + 2) 0, units := simplifier.units }
   for i in [0:clauses.size] do s := s.attach clauses[i]! ids[i]! 0
   -- No clause has a variable whose value is known.
@@ -801,7 +823,10 @@ def start (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Boo
           | some (l, _) => goneAt.set! (l / 2) (k + 1)
           | none => goneAt
       else #[]
-    { solver := { Solver.start vars simplifier numbers.conditions with numbers }
+    -- Without numbers, the search starts in the steady mode, because that finds models sooner. With numbers,
+    -- it is often the other mode that finds the few clauses about them that a refutation needs.
+    { solver := { Solver.start vars simplifier numbers.conditions with
+        numbers, steady := !numbers.isActive, restartAt := if numbers.isActive then 2 else 1024 }
       removed, kept, goneAt, isRefuted := false }
 
 def search (s : Session) (limit : Nat) : Session × Outcome :=
@@ -834,7 +859,8 @@ def extend (s : Session) (more : Nat) : Session :=
         cause := solver.cause ++ Array.replicate more 0
         place := solver.place ++ Array.replicate more 0
         order := solver.order.extend more, queue := solver.queue.extend more
-        phase := solver.phase ++ ones, target := solver.target ++ ones
+        phase := solver.phase ++ ones
+        target := solver.target ++ ByteArray.mk (Array.replicate more noPhase)
         marks := solver.marks ++ zeros, stamps := solver.stamps ++ Array.replicate more 0
         units := solver.units ++ Array.replicate more 0 } }
 

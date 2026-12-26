@@ -228,9 +228,9 @@ def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
   if t.known.isRefuted then .unsat else
   let isOpen := isOpen p || hasNumbers t.sorts
   let (facts, planner) := instances (plan t isOpen)
-  let steps := planner.steps
-  let hasNew := planner.context.problem.nodes.size != p.nodes.size
-  let build := build (if hasNew then planner.context else t) steps
+  let new := planner.context.problem.nodes.extract p.nodes.size
+  let q := p.extend new
+  let build := build (if new.isEmpty then t else Context.of q) planner.steps
   let answer := if build.gates.decls.size > maxGates then .tooLarge
     else (Work.start planner build facts isOpen limit).run p.nodes.size limit
   match answer with
@@ -238,11 +238,11 @@ def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
   | .tooLarge => .hopeless "the circuit is too large"
   | .candidate m => .candidate m
   | .refuted r =>
-    -- Without new terms and facts, the circuit is right as it is.
-    if hasNew || !r.facts.isEmpty then
-      if r.check p then .unsat else .unknown "a refutation was rejected"
-    else if refutes t build #[] r.clauses r.proof then .unsat
-    else .unknown "a refutation was rejected"
+    -- Without more terms and without facts, the circuit is right as it is.
+    let isRight := if r.nodes.size != new.size || !r.facts.isEmpty then r.check p
+      else if new.isEmpty then refutes t build #[] r.clauses r.proof
+      else q.wellFormed && refutes (Context.of q) build #[] r.clauses r.proof
+    if isRight then .unsat else .unknown "a refutation was rejected"
 
 def engine : Engine where
   name := "circuit"

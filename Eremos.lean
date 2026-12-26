@@ -9,6 +9,7 @@ import Eremos.Circuit.Products
 import Eremos.Circuit.Queue
 import Eremos.Circuit.Ranges
 import Eremos.Circuit.Refine
+import Eremos.Circuit.Rows
 import Eremos.Circuit.Sat
 import Eremos.Circuit.Simplify
 import Eremos.Circuit.Steps

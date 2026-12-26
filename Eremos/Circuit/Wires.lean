@@ -75,6 +75,10 @@ def pick {g : Gates} (w : Nat) (bit : Nat → AIG.Ref g) : AIG.RefVec g w where
     AIG.Ref g :=
   if h : i < w then v.get i h else above
 
+/-- The same integer in two's complement with `w` bits, which are at least as many. -/
+def widen {g : Gates} {u : Nat} (v : AIG.RefVec g u) (w : Nat) : AIG.RefVec g w :=
+  pick w fun i => bitOr v i (bitOr v (u - 1) (g.mkConstCached false))
+
 section
 
 variable (g : Gates) {w : Nat} (a b : AIG.RefVec g w)
@@ -100,6 +104,67 @@ def quotientWord : Extension g :=
         (isPrefix_trans (isPrefix_trans h₁ h₂)
           (AIG.LawfulVecOperator.isPrefix_aig (f := AIG.RefVec.ite) ..))
 
+/-- Whether two wires are the same. -/
+@[inline] def same {g : Gates} (r s : AIG.Ref g) : Bool := r.gate == s.gate && r.invert == s.invert
+
+/-- The first word if `c` is true, and otherwise the second one. There are no gates for bits that both have. -/
+def chooseWord (c : AIG.Ref g) : Extension g :=
+  let zero := g.mkConstCached false
+  let other (v : AIG.RefVec g w) : AIG.RefVec g w :=
+    pick w fun i => if same (bitOr a i zero) (bitOr b i zero) then zero else bitOr v i zero
+  match h : AIG.RefVec.ite g ⟨c, other a, other b⟩ with
+  | ⟨g₁, r⟩ =>
+    have h₁ : AIG.IsPrefix g.decls g₁.decls := by
+      have := AIG.LawfulVecOperator.isPrefix_aig (f := AIG.RefVec.ite) g ⟨c, other a, other b⟩
+      rwa [h] at this
+    ⟨g₁, h₁, some (.word w (pick w fun i =>
+      if same (bitOr a i zero) (bitOr b i zero) then (bitOr a i zero).cast h₁.size_le
+      else bitOr r i (g₁.mkConstCached false)))⟩
+
+/-- A circuit with more gates, and a word in it. -/
+structure Longer (g : Gates) (w : Nat) where
+  gates : Gates
+  extends_ : AIG.IsPrefix g.decls gates.decls
+  bits : AIG.RefVec gates w
+
+/-- The word with the opposite sign if `s` is true. If the highest bits of the word are all `s`, then those of the
+result are zero, without any gates. -/
+def negateIf (s : AIG.Ref g) : Longer g w :=
+  match h : AIG.RefVec.zip g ⟨a, pick w fun _ => s⟩ AIG.mkXorCached with
+  | ⟨g₁, x⟩ =>
+    have h₁ : AIG.IsPrefix g.decls g₁.decls := by
+      have : AIG.IsPrefix g.decls (AIG.RefVec.zip g ⟨a, pick w fun _ => s⟩ AIG.mkXorCached).aig.decls :=
+        .of (AIG.RefVec.zip_le_size ..) fun _ _ => AIG.RefVec.zip_decl_eq _ _ _ _ _
+      rwa [h] at this
+    let one : AIG.RefVec g₁ w :=
+      pick w fun i => if i = 0 then s.cast h₁.size_le else g₁.mkConstCached false
+    match h' : blastAdd g₁ ⟨x, one⟩ with
+    | ⟨g₂, r⟩ => ⟨g₂, isPrefix_trans h₁ (by
+        have := AIG.LawfulVecOperator.isPrefix_aig (f := blastAdd) g₁ ⟨x, one⟩
+        rwa [h'] at this), r⟩
+
+/-- The product of two words. If the bits `s` and `t` are true, then the words with the opposite signs are
+multiplied, which gives the same with the right sign. -/
+def signedProduct (s t : AIG.Ref g) : Longer g w :=
+  match negateIf g a s with
+  | ⟨g₁, h₁, x⟩ => match negateIf g₁ (b.cast h₁.size_le) (t.cast h₁.size_le) with
+    | ⟨g₂, h₂, y⟩ =>
+      have h₁₂ := isPrefix_trans h₁ h₂
+      match h : blastMul g₂ ⟨x.cast h₂.size_le, y⟩ with
+      | ⟨g₃, z⟩ =>
+        have h₃ : AIG.IsPrefix g₂.decls g₃.decls := by
+          have := AIG.LawfulVecOperator.isPrefix_aig (f := blastMul) g₂ ⟨x.cast h₂.size_le, y⟩
+          rwa [h] at this
+        have h₁₃ := isPrefix_trans h₁₂ h₃
+        match h' : g₃.mkXorCached ⟨s.cast h₁₃.size_le, t.cast h₁₃.size_le⟩ with
+        | ⟨g₄, u⟩ =>
+          have h₄ : AIG.IsPrefix g₃.decls g₄.decls := by
+            have := AIG.LawfulOperator.isPrefix_aig (f := AIG.mkXorCached) g₃
+              ⟨s.cast h₁₃.size_le, t.cast h₁₃.size_le⟩
+            rwa [h'] at this
+          match negateIf g₄ (z.cast h₄.size_le) u with
+          | ⟨g₅, h₅, r⟩ => ⟨g₅, isPrefix_trans (isPrefix_trans h₁₃ h₄) h₅, r⟩
+
 /-- The number that wires stand for, if they are constant. The gate `0` is always false. -/
 def constant? {g : Gates} {w : Nat} (v : AIG.RefVec g w) : Option Nat :=
   if v.refs.all (·.gate == 0) then
@@ -121,12 +186,45 @@ def bitwise (f : (g : Gates) → AIG.BinaryInput g → AIG.Entrypoint BVBit)
   .ofWord (AIG.RefVec.zip g ⟨a, b⟩ f)
     (.of (AIG.RefVec.zip_le_size ..) fun _ _ => AIG.RefVec.zip_decl_eq _ _ _ _ _)
 
+/-- Whether all bits from the one before `n` on are the same wire. -/
+def repeats {g : Gates} {w : Nat} (v : AIG.RefVec g w) (n : Nat) : Bool :=
+  let zero := g.mkConstCached false
+  (List.range w).all fun i => i < n || same (bitOr v i zero) (bitOr v (n - 1) zero)
+
+/-- The fewest bits of a word, from the lowest one on, after which its highest one repeats. At least one. -/
+def signedWidth {g : Gates} {w : Nat} (v : AIG.RefVec g w) : Nat :=
+  let zero := g.mkConstCached false
+  let top := bitOr v (w - 1) zero
+  go top zero (w - 1)
+where
+  go (top zero : AIG.Ref g) : Nat → Nat
+    | 0 => 1
+    | i + 1 => if same (bitOr v i zero) top then go top zero i else i + 2
+
+/-- The product of two words. If both have few bits below their signs, then it has few bits too. -/
+def productWord : Extension g :=
+  let zero := g.mkConstCached false
+  let (n, m) := (signedWidth a, signedWidth b)
+  let (s, t) := (bitOr a (n - 1) zero, bitOr b (m - 1) zero)
+  if n + m < w && 0 < n && 0 < m && repeats a n && repeats b m then
+    let low (v : AIG.RefVec g w) (n : Nat) : AIG.RefVec g n := pick n fun i => bitOr v i zero
+    let u := max n 1 + max m 1
+    match signedProduct g (widen (low a n) u) (widen (low b m) u) s t with
+    | ⟨g₁, h, r⟩ => ⟨g₁, h, some (.word w (widen r w))⟩
+  -- With a sign that several bits share, one factor gets fewer bits.
+  else if min n m + 1 < w then
+    let s := if n ≤ m then s else t
+    match signedProduct g a b s s with
+    | ⟨g₁, h, r⟩ => ⟨g₁, h, some (.word w r)⟩
+  else .ofWord (blastMul g ⟨a, b⟩) (AIG.LawfulVecOperator.isPrefix_aig (f := blastMul) ..)
+
+/-- The circuit for an operator on two words. -/
 def wordBinary : WordBinary → Extension g
   | .and => bitwise g a b AIG.mkAndCached
   | .or => bitwise g a b AIG.mkOrCached
   | .xor => bitwise g a b AIG.mkXorCached
   | .add => .ofWord (blastAdd g ⟨a, b⟩) (AIG.LawfulVecOperator.isPrefix_aig (f := blastAdd) ..)
-  | .mul => .ofWord (blastMul g ⟨a, b⟩) (AIG.LawfulVecOperator.isPrefix_aig (f := blastMul) ..)
+  | .mul => productWord g a b
   | .udiv => quotientWord g a b
   | .urem => .ofWord (blastUmod g ⟨a, b⟩) (AIG.LawfulVecOperator.isPrefix_aig (f := blastUmod) ..)
   | .shl => match constant? b with
@@ -144,10 +242,6 @@ end
 
 An integer that has few possible values is a word in two's complement. Its width is not a part of its
 sort, so an operator makes its arguments equally wide first. -/
-
-/-- The same integer with `w` bits, which are at least as many. -/
-def widen {g : Gates} {u : Nat} (v : AIG.RefVec g u) (w : Nat) : AIG.RefVec g w :=
-  pick w fun i => bitOr v i (bitOr v (u - 1) (g.mkConstCached false))
 
 /-- The word with the other sign, so that the order of integers is the one of words. -/
 def flipSign {g : Gates} {w : Nat} (v : AIG.RefVec g w) : AIG.RefVec g w :=
@@ -191,10 +285,7 @@ def circuit (g : Gates) (i : Nat) (sort : Option Srt) : Op → List (Wires g) �
   | .ite, [.bool c, .bool r, .bool s] =>
     .ofBit (g.mkIfCached ⟨c, r, s⟩) (AIG.LawfulOperator.isPrefix_aig (f := AIG.mkIfCached) ..)
   | .ite, [.bool c, .word u a, .word v b] =>
-    if h : v = u then
-      .ofWord (AIG.RefVec.ite g ⟨c, a, h ▸ b⟩)
-        (AIG.LawfulVecOperator.isPrefix_aig (f := AIG.RefVec.ite) ..)
-    else inputs g i sort
+    if h : v = u then chooseWord g a (h ▸ b) c else inputs g i sort
   | .word w n, [] => .here (.word w (blastConst g (.ofNat w n)))
   | .wordUnary .not _, [.word _ a] =>
     .ofWord (blastNot g a) (AIG.LawfulVecOperator.isPrefix_aig (f := blastNot) ..)

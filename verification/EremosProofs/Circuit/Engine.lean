@@ -29,24 +29,27 @@ theorem run_unsat {p : Problem} (hp : p.wellFormed = true) {limit : Nat}
     rw [show (facts p).isRefuted = true from hrefuted] at this
     cases this
   dsimp only at h
-  generalize plan (Context.of p) _ = planner at h
-  generalize (planner.context.problem.nodes.size != p.nodes.size) = hasNew at h
+  generalize instances (plan (Context.of p) _) = result at h
+  generalize result.2.context.problem.nodes.extract p.nodes.size = new at h
   split at h
   · cases h
   · cases h
   · cases h
   · next r _ =>
-    split at h
-    · split at h
-      · next hright => exact r.check_sound hp hright hM htrue
-      · cases h
-    · next hopen =>
-      rw [Bool.or_eq_true, not_or, Bool.not_eq_true] at hopen
-      rw [hopen.1] at h
-      simp only [Bool.false_eq_true, ite_false] at h
-      split at h
-      · next hright => exact refutes_sound hp hM htrue hright
-      · cases h
+    have : (if r.nodes.size != new.size || !r.facts.isEmpty then r.check p
+        else if new.isEmpty then refutes (Context.of p) (build (if new.isEmpty then Context.of p
+          else Context.of (p.extend new)) result.2.steps) #[] r.clauses r.proof
+        else (p.extend new).wellFormed && refutes (Context.of (p.extend new)) (build (if new.isEmpty
+          then Context.of p else Context.of (p.extend new)) result.2.steps) #[] r.clauses r.proof) = true := by
+      by_contra hwrong
+      rw [ite_eq_right hwrong] at h
+      cases h
+    split at this
+    · exact r.check_sound hp this hM htrue
+    · split at this
+      · exact refutes_sound hp hM htrue this
+      · rw [Bool.and_eq_true] at this
+        exact refutes_sound this.1 hM (Cover.true_extend hp new htrue) this.2
 
 /-- This engine only suggests models. -/
 theorem run_ne_sat {p : Problem} {t : Context} {limit : Nat} {m : Model} : run p t limit ≠ .sat m := by
