@@ -174,6 +174,12 @@ def answer (asserts : String) : List String :=
 #guard answer "(declare-const a (Array String Int)) (assert (= a (store (store a x 1) y 2))) (assert (= x y))
   (assert (= (select a x) 1))" == ["unsat"]
 
+-- A string that stands for a known number is made of its digits, with any zeros before them.
+#guard ["(assert (= (str.to_int x) 6)) (assert (str.prefixof \"11\" x))",
+  "(assert (= (str.to_int x) 42)) (assert (str.contains x \"3\"))",
+  "(assert (= (str.to_int (str.++ x \"5\")) 124))"].all fun t => answer t == ["unsat"]
+#guard answer "(assert (= (str.to_int x) 42)) (assert (str.prefixof \"00\" x))" == ["sat"]
+
 -- Terms that always are the same make others the same, for strings of any length.
 #guard ["(distinct (str.contains x (str.replace \"A\" \"A\" y)) (str.contains x y))",
   "(distinct (str.contains (str.++ x \"\") y) (str.contains x (str.++ \"\" y)))",

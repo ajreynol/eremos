@@ -1737,6 +1737,28 @@ theorem Location.elsewhere_sound (p : Location) {s : Text} {i x y : Linear} {j n
     · exact .inl (by omega)
   | inside => exact .inr ⟨Regex.mem_all.2 hbefore, Regex.mem_all.2 hafter⟩
 
+omit ht in
+theorem mem_numeralsOf {k : ℕ} {s : Text} (hs : s.valid = true) (h : s.toInt = k) :
+    s ∈ (numeralsOf k).language := by
+  rcases Text.toInt_cases s with ⟨hd, hk⟩ | ⟨_, hk⟩
+  · obtain ⟨n, hn⟩ := Text.eq_zeros_append hd
+    obtain rfl : s.number = k := by omega
+    rw [numeralsOf, Regex.mkAppend_language]
+    refine Language.mem_mul.2 ⟨_, ?_, _, Regex.mem_text.2 ⟨rfl, ?_⟩, hn.symm⟩
+    · clear hn
+      induction n with
+      | zero => exact Language.nil_mem_kstar _
+      | succ n ih =>
+        exact Language.mem_kstar_iff_exists_nonempty.2 (by
+          refine ⟨List.replicate (n + 1) [48], by simp [List.replicate_succ, List.flatten_replicate_singleton], ?_⟩
+          intro y hy
+          obtain rfl := List.eq_of_mem_replicate hy
+          exact ⟨Regex.mem_range.2 ⟨48, rfl, le_refl _, le_refl _, by decide⟩, by simp⟩)
+    · rw [hn] at hs
+      simp only [Text.valid, List.all_append, Bool.and_eq_true] at hs ⊢
+      exact hs.2
+  · omega
+
 theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s : Text},
     f.regex t i = some (r, c) → v i = textValue s → Clause.True v c ∨ s ∈ r.language
   | .any, i, r, c, s, h, hs => by
@@ -1785,6 +1807,18 @@ theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s 
         · rw [hone (by omega)]
           exact Regex.mem_range.2 ⟨_, rfl, by omega, by omega, by omega⟩
         · omega
+      · exact .inl (by push_cast; omega)
+    · simp at h
+  | .number n k, i, r, c, s, h, hs => by
+    simp only [Form.regex] at h
+    split at h
+    · next hn =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      obtain ⟨u, hu, hn⟩ := of_toInt ht hn
+      obtain rfl := text_inj hs hu
+      simp only [true_cons, true_atMost, true_atLeast, true_nil, or_false, linear_eq ht hn]
+      by_cases h : s.toInt = k
+      · exact .inr (mem_numeralsOf (ht.valid _ _ hs) h)
       · exact .inl (by push_cast; omega)
     · simp at h
   | .equal e f, i, r, c, s, h, hs => by

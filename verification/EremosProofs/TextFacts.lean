@@ -384,6 +384,40 @@ theorem ofInt_head (m : ℕ) : ofInt m = [48] ∨ ∃ c s, ofInt m = c :: s ∧ 
   · exact .inl rfl
   · exact .inr (key m hm)
 
+theorem ofInt_digit {c : ℕ} (h : isDigit c = true) : ofInt ((c - 48 : ℕ) : ℤ) = [c] := by
+  simp only [isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le h.1
+  have hd : d < 10 := by omega
+  rw [ofInt_natCast, show 48 + d - 48 = d by omega, Nat.toDigits_of_lt_base hd]
+  exact (by decide : ∀ d < 10, [Nat.digitChar d].map Char.toNat = [48 + d]) d hd
+
+/-- Digits are some zeros and then the digits of the number that they stand for. -/
+theorem eq_zeros_append {s : Text} (h : s.IsDigits) : ∃ k, s = List.replicate k 48 ++ ofInt (number s) := by
+  induction s using List.reverseRecOn with
+  | nil => exact absurd rfl h.1
+  | append_singleton s c ih =>
+    obtain ⟨_, hall⟩ := h
+    simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall
+    have hc := ofInt_digit hall.2
+    rw [number_snoc]
+    by_cases hs : s = []
+    · exact ⟨0, by simp [hs, number, hc]⟩
+    · obtain ⟨k, hk⟩ := ih ⟨hs, hall.1⟩
+      rcases Nat.eq_zero_or_pos (number s) with h0 | h0
+      · refine ⟨k + 1, ?_⟩
+        rw [h0, Nat.mul_zero, Nat.zero_add, hc, List.replicate_succ']
+        rw [h0] at hk
+        rw [hk, show ofInt ((0 : ℕ) : ℤ) = [48] from rfl]
+      · have hlt : c - 48 < 10 := by
+          have := hall.2
+          simp only [isDigit, Bool.and_eq_true, decide_eq_true_eq] at this
+          omega
+        refine ⟨k, ?_⟩
+        rw [ofInt_natCast, Nat.toDigits_of_base_le (by omega) (by omega),
+          show (10 * number s + (c - 48)) / 10 = number s by omega,
+          show (10 * number s + (c - 48)) % 10 = c - 48 by omega, List.map_append, ← ofInt_natCast,
+          ← List.append_assoc, ← hk, ← hc, ofInt_natCast, Nat.toDigits_of_lt_base hlt]
+
 /-- A number from that of all digits but the last one. -/
 theorem toInt_snoc {s : Text} {c : ℕ} (hs : s ≠ []) :
     (0 ≤ (s ++ [c]).toInt ↔ 0 ≤ s.toInt ∧ 0 ≤ Text.toInt [c]) ∧

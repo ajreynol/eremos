@@ -1366,6 +1366,10 @@ is taken apart into digits, the search looks for a conflict in all that is known
 in a numeral. Of 1,428 development files of `20190311-str-small-rw-Noetzli`, 1,378 are solved instead of 1,341
 (cvc5: 1,415). Most of the others need that `replace` and `contains` can be moved past `++`.
 
+**Strings that stand for a known number** are its digits with any zeros before them. So `str.to_int x = 6` and a
+prefix `"11"` contradict each other for all lengths. This solves 3 of 639 development files that were chosen as
+open, slow or random, and nothing more of 3,000 held-out files.
+
 **Bounds for lengths.** An assumption can be wrong for a string of each length. For example, if `x` must have
 two `W` and the search has assumed that no `W` comes after the first one, then it finds a longer `x` each time,
 without a conflict. So once a constant is long in the solution of the simplex, the search starts again and first

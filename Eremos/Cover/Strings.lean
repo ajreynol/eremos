@@ -803,6 +803,9 @@ partial def formOf (v : TextView) (detail : Detail) (t : Nat) (seen : List Nat) 
         if 0 ≤ value && v.lengthOf t == 1 then
           let (lo, hi) := if detail.exact then (value.toNat, value.toNat) else v.codesOf n
           if (lo, hi) != (0, Text.maxChar) then parts := .code n lo hi :: parts
+      | ⟨.text .toInt, _⟩ =>
+        if let some k := v.doms[n]!.point? then
+          if 0 ≤ k then parts := .number n k.toNat :: parts
       | _ =>
         if let some b := v.truth n then
           if (factOf g.textTables t n).isSome then parts := .fact n b :: parts
@@ -867,7 +870,7 @@ where
 
 /-- The codes in a form. -/
 def codesIn : Form → List (Nat × Nat × Nat)
-  | .any | .literal | .fact .. | .within .. => []
+  | .any | .literal | .fact .. | .number .. | .within .. => []
   | .code n lo hi => [(n, lo, hi)]
   | .append f g | .both f g => codesIn f ++ codesIn g
   | .equal _ f | .part _ _ f => codesIn f

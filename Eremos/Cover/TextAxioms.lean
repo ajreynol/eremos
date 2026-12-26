@@ -664,6 +664,8 @@ inductive Form where
   | fact (n : Nat) (value : Bool)
   /-- It is one character, and its code is the node `n`, which is from `lo` to `hi`. -/
   | code (n lo hi : Nat)
+  /-- The number that it stands for is the node `n`, which is `k`. -/
+  | number (n k : Nat)
   /-- It equals the other side of this equation. -/
   | equal (e : Nat) (f : Form)
   /-- The part `r` of it is not empty, and is at this place. -/
@@ -684,6 +686,9 @@ def factOf (t : TextTables) (i n : Nat) : Option Regex :=
   | some ⟨.eq, [a, b]⟩ =>
     if a = i then (textAt t b).map .text else if b = i then (textAt t a).map .text else none
   | _ => none
+
+/-- The strings of digits that stand for a number. They can start with any zeros. -/
+def numeralsOf (k : Nat) : Regex := .mkAppend (.star (.range 48 48)) (.text (.ofInt k))
 
 /-- The strings with a length in this range. -/
 def lengthIn (lo : Nat) : Option Nat → Regex
@@ -708,6 +713,10 @@ def Form.regex (t : TextTables) (i : Nat) : Form → Option (Regex × Clause)
   | .code n lo hi =>
     if t.node n = some ⟨.text .toCode, [i]⟩ then
       some (.range lo hi, [.atMost (t.linear n) (lo - 1 : Int), .atLeast (t.linear n) (hi + 1 : Nat)])
+    else none
+  | .number n k =>
+    if t.node n = some ⟨.text .toInt, [i]⟩ then
+      some (numeralsOf k, [.atMost (t.linear n) (k - 1 : Int), .atLeast (t.linear n) (k + 1 : Nat)])
     else none
   | .equal e f => match t.node e with
     | some ⟨.eq, [a, b]⟩ =>
