@@ -34,6 +34,15 @@ def scale (m : Monomial) (a : Int) (x : Polynomial) : Polynomial :=
 
 def mul (x y : Polynomial) : Polynomial := x.foldr (fun (m, a) sum => (scale m a y).add sum) []
 
+def constant (k : Int) : Polynomial := if k = 0 then [] else [([], k)]
+
+/-- Whether every coefficient is a multiple of `2 ^ w`. -/
+def isZero (w : Nat) (x : Polynomial) : Bool := x.all fun (_, a) => a % (2 ^ w : Nat) == 0
+
+/-- The same polynomial modulo `2 ^ w`, with coefficients from `0` on. -/
+def wrap (w : Nat) (x : Polynomial) : Polynomial :=
+  x.filterMap fun (m, a) => let a := a % (2 ^ w : Nat); if a == 0 then none else some (m, a)
+
 /-- A polynomial with more terms than this is treated as a term of its own. -/
 def maxTerms : Nat := 20
 

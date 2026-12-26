@@ -1080,6 +1080,10 @@ class Generator:
                     (f"(bvsub {a} {b})", f"(bvneg (bvadd {b} (bvneg {a})))"),
                     (f"(bvadd {a} {k})", f"(bvsub (bvadd {a} {b}) (bvsub {b} {k}))"),
                     (f"(bvnot {a})", f"(bvsub (bvsub {k} {a}) (bvadd {k} (_ bv1 {width})))"),
+                    (f"(bvmul {a} (bvmul {b} {b}))", f"(bvmul {b} (bvmul {a} {b}))"),
+                    (f"(bvmul (bvadd {a} {k}) {b})", f"(bvadd (bvmul {a} {b}) (bvmul {b} {k}))"),
+                    (f"(bvshl (bvmul {a} m1) {b})", f"(bvmul m1 (bvshl {a} {b}))"),
+                    (f"(bvshl (bvadd {a} {k}) m2)", f"(bvadd (bvshl {k} m2) (bvmul {a} (bvshl (_ bv1 {width}) m2)))"),
                 ])
                 return f"(= (bvadd {left} {c}) (bvadd {last} {right}))"
             op = rng.choice(["=", "=", "=", "distinct", "bvult", "bvslt"])

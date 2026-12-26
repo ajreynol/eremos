@@ -253,6 +253,9 @@ slowly if a problem has more cases than arithmetic.
   few adders as possible: `65599 * x` is `x * 2 ^ 16 + x * 2 ^ 6 - x`, and terms that cancel are gone. The
   checker expands both sums and compares them. A product of two words that repeat their sign in most
   bits has few bits too, so it is the product of their absolute values, and gets its sign afterwards.
+- **Words that are the same polynomial share their wires.** Sums, products and shifts are multiplied out
+  modulo `2 ^ w`, where a shift by `b` is a product with `2 ^ b`, so `(s * t) << t` is `s * (t << t)`. Clause
+  learning is hopeless at such equations. The checker multiplies out too.
 - **The search writes down each clause that it learns,** with the clauses that it follows from. The
   checker is the one of `bv_decide`, which is also proven. Only the steps that the refutation needs
   are given to it.
@@ -454,6 +457,13 @@ The rounds now solve 626 of the 715 files instead of 599, and 220 of the 233 hel
   seconds and the other way 153.
 - **The square of a difference of two bytes** had 6,300 gates in 32 bits, and has 930 now. Programs that compare
   bytes have many of these.
+- **Products as polynomials decide small identities, and little else.** One family asks for each of many small
+  identities at 32 bits whether it holds. Of 400 development files of it, 394 are solved in 5 seconds instead of
+  356. Outside of that family there is no gain: 122 of the 213 hard files with it and 124 without, where the
+  differences are at the time limit, and 218 and 219 of the 233 held-out ones.
+- **Each product needs two forms.** Multiplied out, a product of long sums is too large, so its factors must
+  also be terms of their own. With only one form for each word, `s * (t * t)` and `t * (t * s)` had
+  different forms if `s` and `t` are sums of twelve terms.
 - **Larger circuits do not help.** With 12 million gates instead of 3.2 million, four files that are too large
   take 3 to 5 GB of memory, and none is solved in 30 seconds.
 

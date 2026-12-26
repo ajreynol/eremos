@@ -112,7 +112,9 @@ explanations repeat the rule with larger ones.
 
 If an operator on words is a sum with literal factors, give it a case in `Node.sum` in
 [`Linear.lean`](../Eremos/Linear.lean), which every engine uses, and one in `Flat.addNode` in
-[`Rows.lean`](../Eremos/Circuit/Rows.lean), so that circuits need fewer gates for it.
+[`Rows.lean`](../Eremos/Circuit/Rows.lean), so that circuits need fewer gates for it. If products of words
+distribute over it, add it to `Context.multiplyOut` in [`Steps.lean`](../Eremos/Circuit/Steps.lean) and to
+`polynomialsOf` in `Rows.lean` too, always to both, or the planner's reasons are rejected.
 
 The engine for circuits needs a case of `circuit` in [`Wires.lean`](../Eremos/Circuit/Wires.lean) for
 an operator on words, its proof in `circuit_reads` in

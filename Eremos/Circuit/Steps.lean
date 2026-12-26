@@ -112,6 +112,30 @@ def expand (terms : List Nat) : (depth i : Nat) → Linear
         n.sum exact (expand terms depth) i
       | none => .term i
 
+/-- Whether the node `k` is `2 ^ b` modulo `2 ^ w`, where `b` is a node. -/
+def isPower (w b k : Nat) : Bool := match t.node k with
+  | some ⟨.wordBinary .shl v, [o, c]⟩ => v == w && c == b && Node.word? (t.node o) == some 1
+  | _ => false
+
+/-- A word as a polynomial over `terms`, modulo a power of two for its width. Like `expand`, this goes at most
+`depth` levels down. A shift is a product with a power, if that is one of the terms. -/
+def multiplyOut (terms : List Nat) : (depth i : Nat) → Polynomial
+  | 0, i => .term i
+  | depth + 1, i =>
+    if terms.contains i then .term i
+    else match t.node i with
+      | some ⟨.word _ k, []⟩ => .constant k
+      | some ⟨.wordUnary .neg _, [a]⟩ => (multiplyOut terms depth a).scale [] (-1)
+      | some ⟨.wordUnary .not _, [a]⟩ => ((multiplyOut terms depth a).scale [] (-1)).add (.constant (-1))
+      | some ⟨.wordBinary .add _, [a, b]⟩ => (multiplyOut terms depth a).add (multiplyOut terms depth b)
+      | some ⟨.wordBinary .mul _, [a, b]⟩ => (multiplyOut terms depth a).mul (multiplyOut terms depth b)
+      | some ⟨.wordBinary .shl w, [a, b]⟩ => match Node.word? (t.node b) with
+        | some k => if k < w then (multiplyOut terms depth a).scale [] (2 ^ k : Nat) else []
+        | none => match terms.find? (t.isPower w b) with
+          | some k => (multiplyOut terms depth a).mul (.term k)
+          | none => .term i
+      | _ => .term i
+
 /-- Whether the node `e` says that `x` and `y` are equal. -/
 def isEquation (e x y : Nat) : Bool :=
   t.node e == some ⟨.eq, [x, y]⟩ || t.node e == some ⟨.eq, [y, x]⟩
@@ -162,6 +186,8 @@ inductive Why where
   /-- They are equations between words. The differences of their arguments are the same sum of these terms, or
   one is the other with the opposite sign. -/
   | balanced (terms : List Nat) (depth : Nat)
+  /-- They are words that are the same polynomial over these terms, which are at most `depth` levels below. -/
+  | multiplied (terms : List Nat) (depth : Nat)
 deriving Repr, Inhabited
 
 def Why.holds (t : Context) (i j : Nat) : Why → Bool
@@ -197,6 +223,10 @@ def Why.holds (t : Context) (i j : Nat) : Why → Bool
         t.sort u == some (.word w) && (decide ((d.sub e).wrap w = {}) || decide ((d.add e).wrap w = {}))
       | _ => false
     | _, _ => false
+  | multiplied terms depth => match t.sort i with
+    | some (.word w) => t.sort j == some (.word w) &&
+      ((t.multiplyOut terms depth i).add ((t.multiplyOut terms depth j).scale [] (-1))).isZero w
+    | _ => false
 
 /-- Whether the arguments `xs` are `us` if `c` is true, and otherwise `vs`. -/
 def areChosen (t : Context) (c : Nat) : (xs us vs : List Nat) → Bool

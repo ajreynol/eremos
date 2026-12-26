@@ -1,6 +1,7 @@
 import Eremos.Circuit.Steps
 import EremosProofs.Circuit.Wires
 import EremosProofs.Cover.Axioms
+import EremosProofs.Polynomial
 
 /-!
 # Circuits built in any steps are right
@@ -269,6 +270,107 @@ theorem expand_sound (terms : List Nat) : ∀ depth i : Nat,
         · exact Linear.eval_term _ a
       · exact isSum_exact (Linear.eval_term _ i)
 
+theorem isPower_sound {w b k : Nat} (h : (Context.of p).isPower w b k = true) {y : Nat}
+    (hb : p.den M b = wordValue w y) (hy : y < 2 ^ w) :
+    numOf (p.den M) k ≡ (if y < w then 2 ^ y else 0 : Nat) [ZMOD (2 ^ w : Nat)] := by
+  unfold Context.isPower at h
+  split at h
+  · next v o c hk =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, ho⟩ := h
+    have hspec := spec_node hp hM hk
+    obtain ⟨u, -, ho⟩ := literal_sound (fun i hi => p.spec hp hM (i := i) hi) o 1 ho
+    generalize hr : p.den M k = r at hspec
+    generalize hus : [o, c].map (p.den M) = us at hspec
+    cases hspec with | @wordBinary _ _ x z hx hz =>
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+    obtain ⟨-, rfl⟩ := wordValue_inj (ho.symm.trans hus.1)
+    obtain ⟨-, rfl⟩ := wordValue_inj (hb.symm.trans hus.2)
+    rw [numOf_word hr (Nat.mod_lt _ (Nat.two_pow_pos _))]
+    refine (natMod_modEq _ _).trans ?_
+    rw [WordBinary.apply, one_mul]
+  · cases h
+
+theorem multiplyOut_sound (terms : List Nat) : ∀ depth i : Nat,
+    IsPolynomial (p.den M) i ((Context.of p).multiplyOut terms depth i)
+  | 0, i => isPolynomial_term i
+  | depth + 1, i => by
+    have ih := multiplyOut_sound terms depth
+    unfold Context.multiplyOut
+    split
+    · exact isPolynomial_term i
+    split
+    · next w k hi =>
+      obtain ⟨hv, -⟩ := spec_word (spec_node hp hM hi)
+      exact isPolynomial_of hv (by rw [Polynomial.eval_constant]; rfl)
+    · next w a hi =>
+      have hspec := spec_node hp hM hi
+      generalize hr : p.den M i = r at hspec
+      generalize hus : [a].map (p.den M) = us at hspec
+      cases hspec with | @wordUnary _ _ x hx =>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+      refine isPolynomial_of hr ?_
+      rw [Polynomial.eval_scale]
+      have := (ih a _ _ hus hx).mul_left (-1)
+      refine .trans (b := -1 * (x : Int)) (by simpa using this) (.trans ?_ (natMod_modEq _ _).symm)
+      refine (Int.modEq_iff_dvd.2 ⟨1, ?_⟩)
+      rw [WordUnary.apply]
+      omega
+    · next w a hi =>
+      obtain ⟨x, hx, hus, hr⟩ := spec_wordNot (spec_node hp hM hi)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+      refine isPolynomial_of hr ?_
+      rw [Polynomial.eval_add, Polynomial.eval_scale, Polynomial.eval_constant]
+      have := ((ih a _ _ hus hx).mul_left (-1)).add_right (-1)
+      refine .trans (b := -1 * (x : Int) + -1) (by simpa using this) (Int.modEq_iff_dvd.2 ⟨1, ?_⟩)
+      omega
+    · next w a b hi =>
+      have hspec := spec_node hp hM hi
+      generalize hr : p.den M i = r at hspec
+      generalize hus : [a, b].map (p.den M) = us at hspec
+      cases hspec with | @wordBinary _ _ x y hx hy =>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+      refine isPolynomial_of hr ?_
+      rw [Polynomial.eval_add]
+      refine ((ih a _ _ hus.1 hx).add (ih b _ _ hus.2 hy)).trans (.trans ?_ (natMod_modEq _ _).symm)
+      rw [WordBinary.apply, Nat.cast_add]
+    · next w a b hi =>
+      have hspec := spec_node hp hM hi
+      generalize hr : p.den M i = r at hspec
+      generalize hus : [a, b].map (p.den M) = us at hspec
+      cases hspec with | @wordBinary _ _ x y hx hy =>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+      refine isPolynomial_of hr ?_
+      rw [Polynomial.eval_mul]
+      refine ((ih a _ _ hus.1 hx).mul (ih b _ _ hus.2 hy)).trans (.trans ?_ (natMod_modEq _ _).symm)
+      rw [WordBinary.apply, Nat.cast_mul]
+    · next w a b hi =>
+      have hspec := spec_node hp hM hi
+      generalize hr : p.den M i = r at hspec
+      generalize hus : [a, b].map (p.den M) = us at hspec
+      cases hspec with | @wordBinary _ _ x y hx hy =>
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hus
+      split
+      · next k hk =>
+        obtain ⟨u, -, hb⟩ := literal_sound (fun i hi => p.spec hp hM (i := i) hi) b k hk
+        obtain ⟨-, rfl⟩ := wordValue_inj (hb.symm.trans hus.2)
+        refine isPolynomial_of hr (.trans ?_ (natMod_modEq _ _).symm)
+        rw [WordBinary.apply]
+        split
+        · rw [Polynomial.eval_scale]
+          have := (ih a _ _ hus.1 hx).mul_left (2 ^ k : Nat)
+          simpa [mul_comm] using this
+        · rfl
+      · split
+        · next k hk =>
+          have hpower := isPower_sound hp hM (by simpa using List.find?_some hk) hus.2 hy
+          refine isPolynomial_of hr (.trans ?_ (natMod_modEq _ _).symm)
+          rw [Polynomial.eval_mul, Polynomial.eval_term, WordBinary.apply]
+          refine ((ih a _ _ hus.1 hx).mul hpower).trans ?_
+          split <;> simp
+        · exact isPolynomial_term i
+    · exact isPolynomial_term i
+
 /-- What the sums of two words that differ by `d` say. -/
 theorem expand_sub_sound {terms : List Nat} {depth w x y : Nat} (hx : p.sortOf x = some (.word w))
     (hxy : __smtx_typeof_value (p.den M x) = __smtx_typeof_value (p.den M y)) :
@@ -369,6 +471,20 @@ theorem Why.sound (hknown : (facts p).Holds (p.den M)) {i j : Nat} {why : Why}
         (((Context.of p).expand terms depth i).sub ((Context.of p).expand terms depth j))
       rw [h.2, Linear.eval_const] at this
       rw [hmi, hnj, (sub_modEq_zero hm hn).1 (hd.symm.trans this.symm)]
+    · cases h
+  case multiplied terms depth =>
+    split at h
+    · next w hi =>
+      rw [Bool.and_eq_true, beq_iff_eq] at h
+      have hi : p.sortOf i = some (.word w) := hi
+      have hj : p.sortOf j = some (.word w) := h.1
+      obtain ⟨m, hm, hmi⟩ := eq_wordValue_of_typeof (p.typeof_den hM hi)
+      obtain ⟨n, hn, hnj⟩ := eq_wordValue_of_typeof (p.typeof_den hM hj)
+      have := Polynomial.eval_of_isZero (f := numOf (p.den M)) h.2
+      rw [Polynomial.eval_add, Polynomial.eval_scale] at this
+      have hd := (multiplyOut_sound hp hM terms depth i w m hmi hm).add
+        ((multiplyOut_sound hp hM terms depth j w n hnj hn).mul_left (-1))
+      rw [hmi, hnj, (sub_modEq_zero hm hn).1 (.trans (by simpa [sub_eq_add_neg] using hd.symm) this)]
     · cases h
   case balanced terms depth =>
     split at h

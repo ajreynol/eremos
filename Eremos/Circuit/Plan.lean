@@ -182,6 +182,8 @@ structure Planner where
   state : ByteArray
   /-- What is known about the words of the problem. -/
   words : Words := {}
+  /-- The first node for each polynomial with a width, and how it is that one. -/
+  sameAs : Std.HashMap (Nat × Polynomial) (Nat × Multiplied) := {}
   /-- Numbers that have been looked at because sums are about them. -/
   seen : Std.HashSet Nat := {}
   steps : Array Step := #[]
@@ -231,7 +233,8 @@ def start (t : Context) (roots : Array Nat) (isOpen : Bool) : Planner where
   widths := if isOpen then widthsOf t else #[]
   state := ⟨Array.replicate t.problem.nodes.size 0⟩
   words := if t.sorts.any (· matches some (.word _)) then
-      { ranges := rangesOf t.problem t.sorts, uses := usesOf t.problem }
+      { ranges := rangesOf t.problem t.sorts, polynomials := polynomialsOf t.problem t.sorts
+        uses := usesOf t.problem }
     else {}
 
 /-- The index of a node, which is added if it is new. -/
@@ -239,7 +242,7 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   match s.index[n]? with
   | some i => (i, s)
   | none =>
-    let { context, index, replaced, state, words, seen, steps, waiting, calls, equations, indices, arrays,
+    let { context, index, replaced, state, words, sameAs, seen, steps, waiting, calls, equations, indices, arrays,
           elements, links, distincts, sums := all, leaves, widths, products, monomials, factors, neighbors
           hits } := s
     let { problem, sorts, known, linears, sums, tables, root, index := places } := context
@@ -251,7 +254,7 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
                    known := { values := values.push none, isRefuted }, linears, sums, tables, root
                    index := places }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
-      words, seen, steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
+      words, sameAs, seen, steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
       leaves, widths, products, monomials, factors, neighbors, hits })
 
 /-- A node that says that two terms are equal. -/
@@ -479,6 +482,29 @@ def subtractRows (s : Planner) (w : Nat) (plus minus : Array Row) : Nat × Plann
       let (z, s) := s.add ⟨.wordBinary .add w, [x, y]⟩ (.word w)
       s.add ⟨.wordUnary .not w, [z]⟩ (.word w)
 
+/-- A term that is done, or that `i` needs anyway, and that is the same polynomial as `i`. -/
+def sameWord (s : Planner) (i : Nat) : Option (Step × List Nat) × Planner := Id.run do
+  let some (.word w) := s.context.sort i | return (none, s)
+  let forms := (s.words.polynomials.getD i {}).list
+  let n := s.words.polynomials.size
+  for x in forms do
+    let found : Option (Nat × Multiplied) := match x.value, s.sameAs[(w, x.value)]? with
+      | [([j], 1)], _ => if j < n then some (j, { x with terms := [j] }) else none
+      | _, some (j, y) => if s.state.get! j == 2 then some (j, y) else none
+      | _, none => none
+    let some (j, y) := found | continue
+    -- Now the powers of two need nodes.
+    let (terms, t) := (x.terms ++ y.terms).foldl (init := ([], s)) fun (terms, s) k =>
+      if k < n then (k :: terms, s)
+      else
+        let (o, s) := s.add ⟨.word w 1, []⟩ (.word w)
+        let (k, s) := s.add ⟨.wordBinary .shl w, [o, k - n]⟩ (.word w)
+        (k :: terms, s)
+    let why := Why.multiplied terms (max x.depth y.depth)
+    if why.holds t.context i j then return (some (.same i j why, [j]), t)
+  return (none, forms.foldl (init := s) fun s x =>
+    { s with sameAs := s.sameAs.insertIfNew (w, x.value) (i, x) })
+
 /-- A term or an equation that says the same as the node `i` and needs fewer gates, with the reason. -/
 def simpler (s : Planner) (i : Nat) : Option (Step × List Nat × Planner) :=
   if i ≥ s.words.uses.size then none
@@ -500,6 +526,9 @@ def simpler (s : Planner) (i : Nat) : Option (Step × List Nat × Planner) :=
       else none
     | ⟨.eq, [x, y]⟩, _ => match t.sort x with
       | some (.word w) =>
+        -- Then the two get the same wires.
+        let forms (a : Nat) : List Polynomial := (s.words.polynomials.getD a {}).list.map (·.value)
+        if (forms x).any (forms y).contains then none else
         let f := ({} : Flat).addNode t s.words s.replaced w false (isAlone x) 0 x 1
         let f := f.addNode t s.words s.replaced w false (isAlone y) 0 y (-1)
         let (plus, minus) := rowsOf s.words w f.sum
@@ -565,7 +594,9 @@ def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
     else (.node i, [], { s with sums := s.sums.push i, waiting := (s.waiting.push x).push y })
   | none, ⟨.distinct, args⟩ =>
     (.node i, [], { s with distincts := s.distincts.push i, waiting := s.waiting ++ args.toArray })
-  | none, n => (s.simpler i).getD (.node i, n.args, s)
+  | none, n => match s.sameWord i with
+    | (some (step, needed), s) => (step, needed, s)
+    | (none, s) => (s.simpler i).getD (.node i, n.args, s)
 
 /-- Whether a term has wires. -/
 def hasWires (t : Context) (i : Nat) : Bool := t.sort i matches some .bool | some (.word _)

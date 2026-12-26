@@ -54,6 +54,19 @@ theorem eval_mul (x y : Polynomial) : eval f (mul x y) = eval f x * eval f y := 
     simp only [eval]
     ring
 
+theorem eval_constant (k : Int) : eval f (constant k) = k := by
+  unfold constant
+  split <;> simp_all [eval]
+
+/-- If every coefficient is a multiple of `2 ^ w`, then so is the value. -/
+theorem eval_of_isZero {f : Nat → Int} {w : Nat} : ∀ {x : Polynomial}, x.isZero w = true →
+    eval f x ≡ 0 [ZMOD (2 ^ w : Nat)]
+  | [], _ => rfl
+  | (m, a) :: x, h => by
+    rw [isZero, List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
+    have ha : a ≡ 0 [ZMOD (2 ^ w : Nat)] := h.1
+    simpa [eval] using (ha.mul_right (m.map f).prod).add (eval_of_isZero (f := f) (x := x) h.2)
+
 end Polynomial
 
 variable {v : Nat → Smtm.SmtValue}
@@ -86,6 +99,20 @@ theorem polynomial_node_sound {get : Nat → Polynomial}
       rw [Polynomial.eval_mul, hget, hget, numOf_numeral hargs.1, numOf_numeral hargs.2,
         numOf_numeral hi]
   · exact Polynomial.eval_term _ i
+
+/-- If the term is a bit-vector of width `w`, then the polynomial equals it modulo `2 ^ w`. -/
+def IsPolynomial (v : Nat → Smtm.SmtValue) (i : Nat) (x : Polynomial) : Prop :=
+  ∀ w n : Nat, v i = wordValue w n → n < 2 ^ w → x.eval (numOf v) ≡ n [ZMOD (2 ^ w : Nat)]
+
+theorem isPolynomial_of {i w n : Nat} {x : Polynomial} (hi : v i = wordValue w n)
+    (h : x.eval (numOf v) ≡ n [ZMOD (2 ^ w : Nat)]) : IsPolynomial v i x := by
+  intro w' n' hi' _
+  obtain ⟨rfl, rfl⟩ := wordValue_inj (hi.symm.trans hi')
+  exact h
+
+theorem isPolynomial_term (i : Nat) : IsPolynomial v i (.term i) := by
+  intro w n hi hn
+  rw [Polynomial.eval_term, numOf_word hi hn]
 
 theorem polynomials_sound {p : Problem}
     (hp : ∀ i (hi : i < p.nodes.size), p.nodes[i].op.Spec (p.nodes[i].args.map v) (v i))

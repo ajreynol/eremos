@@ -121,6 +121,34 @@ def multiples : List Node :=
 #guard isUnsat [x 32, word 32 4294967295, binary .mul 32 0 1, ⟨.wordUnary .neg 32, [0]⟩, ⟨.eq, [2, 3]⟩,
   ⟨.not, [4]⟩] [5]
 
+/-- Whether two words over `x` and `y`, the nodes 0 and 1, are equal. The nodes 2 and 3 are the literals 1
+and 2, and `nodes` starts at 4. -/
+def sameWords (nodes : List Node) (a b : Nat) : Bool :=
+  let nodes := [x 32, y 32, word 32 1, word 32 2] ++ nodes
+  isUnsat (nodes ++ [⟨.eq, [a, b]⟩, ⟨.not, [nodes.length]⟩]) [nodes.length + 1]
+def timesWord (a b : Nat) : Node := binary .mul 32 a b
+def plusWord (a b : Nat) : Node := binary .add 32 a b
+def shifted (a b : Nat) : Node := binary .shl 32 a b
+-- x * (y * y) = y * (y * x)
+#guard sameWords [timesWord 1 1, timesWord 0 4, timesWord 1 0, timesWord 1 6] 5 7
+-- The same with long sums as factors, for which it must not be multiplied out: `s * (t * t) = t * (t * s)`.
+def longSum (start last : Nat) : List Node :=
+  (List.range 12).map (fun k => ⟨.const s!"z{start + k}" (.word 32), []⟩) ++
+    plusWord start (start + 1) :: (List.range 10).map fun k => plusWord (last + k) (start + 2 + k)
+#guard sameWords (longSum 4 16 ++ longSum 27 39 ++
+  [timesWord 49 49, timesWord 26 50, timesWord 49 26, timesWord 49 52]) 51 53
+-- (x + y) * (x + y) = x * x + (2 * x * y + y * y), but without the factor there is a counterexample.
+#guard sameWords [plusWord 0 1, timesWord 4 4, timesWord 0 0, timesWord 0 1, timesWord 7 3, timesWord 1 1,
+  plusWord 8 9, plusWord 6 10] 5 11
+#guard isSat [x 8, y 8, binary .add 8 0 1, binary .mul 8 2 2, binary .mul 8 0 0, binary .mul 8 1 1,
+  binary .add 8 4 5, ⟨.eq, [3, 6]⟩, ⟨.not, [7]⟩] [8]
+-- A shift is a product with a power: (x * y) << y = x * (y << y), and also if the first one says 1 << y.
+#guard sameWords [timesWord 0 1, shifted 4 1, shifted 1 1, timesWord 0 6] 5 7
+#guard sameWords [shifted 2 1, timesWord 4 0, shifted 0 1] 5 6
+-- x + 0 and -(-x) are x, so no gates are needed.
+#guard gates [x 32, word 32 0, plusWord 0 1, ⟨.wordUnary .neg 32, [2]⟩, ⟨.wordUnary .neg 32, [3]⟩,
+  ⟨.eq, [4, 0]⟩] [5] < 5
+
 /-! ## Constants that equations replace -/
 
 -- x = y + 1 and y = x + 1 replace each other, so one must stay a variable.

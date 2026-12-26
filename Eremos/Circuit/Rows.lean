@@ -78,9 +78,68 @@ def usesOf (p : Problem) : Array Nat :=
   p.nodes.foldl (init := p.asserts.foldl (init := Array.replicate p.nodes.size 0) count)
     fun uses n => n.args.foldl count uses
 
+/-- A word as a polynomial. In a problem with `n` nodes, the term `n + b` stands for `2 ^ b`, where `b` is a
+node. -/
+structure Multiplied where
+  value : Polynomial
+  /-- The terms of the polynomial, and those that cancel. -/
+  terms : List Nat
+  /-- How many levels they are below, and how many nodes there are on the way, with repetitions. -/
+  depth : Nat
+  size : Nat
+
+/-- Use both polynomials, unless that gets too large. -/
+def Multiplied.combine (w : Nat) (x y : Multiplied) (f : Polynomial → Polynomial → Polynomial) :
+    Option Multiplied := do
+  guard (x.value.length * y.value.length ≤ 4 * Polynomial.maxTerms && x.size + y.size ≤ 60)
+  let value := (f x.value y.value).wrap w
+  guard (value.length ≤ Polynomial.maxTerms && value.all (·.1.length ≤ 8))
+  return { value, terms := y.terms.foldl (fun ts t => ts.insert t) x.terms
+           depth := max x.depth y.depth + 1, size := x.size + y.size + 1 }
+
+/-- A word as one or two polynomials. -/
+structure Forms where
+  /-- Everything is multiplied out, unless that gets too large. -/
+  value : Option Multiplied := none
+  /-- If it is a product, then its factors stay as they are. -/
+  product : Option Multiplied := none
+deriving Inhabited
+
+def Forms.list (x : Forms) : List Multiplied := x.value.toList ++ x.product.toList
+
+/-- The words that sums and products are. -/
+def polynomialsOf (p : Problem) (sorts : Array (Option Srt)) : Array Forms :=
+  p.nodes.size.fold (init := Array.mkEmpty p.nodes.size) fun i _ done =>
+    let single (value : Polynomial) (terms : List Nat) : Multiplied := { value, terms, depth := 1, size := 1 }
+    let term (a : Nat) : Multiplied := single (.term a) [a]
+    let get (a : Nat) : Multiplied := match done.getD a {}, Node.word? p.nodes[a]? with
+      | { value := some x, .. }, _ | { value := none, product := some x }, _ => x
+      | _, some k => single (.constant k) []
+      | _, none => term a
+    let factor (a : Nat) : Multiplied := match (done.getD a {}).product with
+      | some x => x
+      | none => let x := get a; if x.value.length ≤ 1 then x else term a
+    let both (w a b : Nat) (f : Polynomial → Polynomial → Polynomial) (isProduct := true) : Forms :=
+      { value := (get a).combine w (get b) f
+        product := if isProduct then (factor a).combine w (factor b) f else none }
+    done.push <| match sorts.getD i none, p.nodes[i] with
+      | some (.word w), ⟨.wordUnary .neg _, [a]⟩ => both w a a fun x _ => x.scale [] (-1)
+      | some (.word w), ⟨.wordUnary .not _, [a]⟩ =>
+        both w a a (isProduct := false) fun x _ => (x.scale [] (-1)).add (.constant (-1))
+      | some (.word w), ⟨.wordBinary .add _, [a, b]⟩ => both w a b Polynomial.add (isProduct := false)
+      | some (.word w), ⟨.wordBinary .mul _, [a, b]⟩ => both w a b Polynomial.mul
+      | some (.word w), ⟨.wordBinary .shl _, [a, b]⟩ => match Node.word? p.nodes[b]? with
+        | some k => both w a a fun x _ => if k < w then x.scale [] (2 ^ k : Nat) else []
+        | none =>
+          let power := single (.term (p.nodes.size + b)) [p.nodes.size + b]
+          { value := (get a).combine w power Polynomial.mul
+            product := (factor a).combine w power Polynomial.mul }
+      | _, _ => {}
+
 /-- What is known about the words of a problem. -/
 structure Words where
   ranges : Array Range := #[]
+  polynomials : Array Forms := #[]
   uses : Array Nat := #[]
 deriving Inhabited
 
