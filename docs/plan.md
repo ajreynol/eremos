@@ -464,7 +464,22 @@ of 41 of 75) than the held-out files suggest.
   call that extends the array, which then had to copy it: 15.7 seconds instead of 0.7 for 20,000 terms.
   `dbgTraceIfShared` shows which value has two owners, and the generated code shows why.
 
-**It also handles linear arithmetic,** alone and with functions.
+**It also does well with linear arithmetic,** alone and with functions. These are held-out files, up to 10
+of each family (8 for QF_LIA), with 10 seconds for each. cvc5 runs in its safe mode:
+
+| | Files | Covers | Rounds with circuits | cvc5 |
+| --- | --- | --- | --- | --- |
+| QF_LIA | 207 | 142 | 150 | 137 |
+| QF_IDL | 163 | 91 | 101 | 101 |
+| QF_LRA, QF_LIRA | 137 | 84 | 94 | 96 |
+| QF_RDL | 38 | 18 | 25 | 23 |
+| QF_UFIDL | 61 | 40 | 39 | 49 |
+| QF_UFLIA | 36 | 30 | 27 | 29 |
+| QF_UFLRA | 28 | 26 | 26 | 26 |
+| **All** | 670 | 431 | 462 | 461 |
+
+A family with thousands of files counts as much here as one with ten. No answers contradict each other.
+Where cvc5 is ahead, equations between integers matter more than sums.
 
 - **Search and arithmetic can disagree about what is undecided.** If clauses are simplified until none
   mentions a comparison, the search leaves it open, and the solution decides it. A Boolean that was
@@ -479,8 +494,19 @@ of 41 of 75) than the held-out files suggest.
   either with 20 seconds.
 - **Implied comparisons gain little.** If the bounds in a row of the simplex decide a comparison, the
   search learns that. Of 240 development files it solves 173 in 5 seconds, instead of 172.
+- **Four more ideas gain nothing,** and are not in the solver. They were compared side by side on 407
+  development files, with 5 seconds for each:
+  - To split a false equation into `<` and `>` only when a solution violates it solves 140 instead of 145
+    of the 167 files with functions.
+  - Values for new numbers that differ from each other, so that fewer are equal by chance, solve 313 files
+    instead of 312.
+  - To decide equations as they are in the current solution solves 312, and both together 311.
+  - Chronological backtracking needs a third of the decisions in a problem about a pipeline, where each
+    conflict otherwise gives up thousands of levels. But it solves 317 files instead of 320, in 98 % of the
+    time. In three such problems, most decisions that are still lost are so because the literal that joins
+    the trail late contradicts something far below.
 
-**Still to do:** disequalities that are only split when a solution violates them, cuts for integers,
+**Still to do:** implied equations and disequalities of numbers, cuts for integers,
 products and divisions of wide words as inputs, with facts about them, `distinct` with many arguments,
 simplification that goes on during the search, and arrays with elements or indices of declared sorts. What
 the unsolved finite models need is probably [symmetry reduction](brainstorm.md#x7--symmetry-reduction),
