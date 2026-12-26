@@ -434,6 +434,7 @@ def applyIndexed (name : String) (indices : List Nat) (a : Nat) : ReadM Nat := d
 
 /-! ### Operators -/
 
+/-- Say for each pair of terms whether they are distinct. -/
 def mkDistinct (as : List Nat) : ReadM Nat := do
   let rec go : List Nat → ReadM (List Nat)
     | [] => return []
@@ -442,13 +443,17 @@ def mkDistinct (as : List Nat) : ReadM Nat := do
       return here ++ (← go as)
   conjunction (← go as)
 
-/-- Say that terms are distinct, where that has to be true. For terms of a declared sort, that is
-one node, because a problem can have thousands of names that are distinct. For other sorts, the
-search needs the equations. -/
+/-- From this number of terms on, `distinct` can be one node. -/
+def manyTerms : Nat := 10
+
+/-- Say with one node whether terms are distinct, because a problem can have thousands of names that are.
+That is for terms of a declared sort and for many numbers. For other sorts, the search needs the equations. -/
 def mkAllDistinct (as : List Nat) : ReadM Nat := do
-  if (← get).sorts[as.headD 0]? matches some (.declared _) then
-    mk .distinct as "distinct"
-  else mkDistinct as
+  let isWhole := match (← get).sorts[as.headD 0]? with
+    | some (.declared _) => true
+    | some .int | some .real => as.length ≥ manyTerms
+    | _ => false
+  if isWhole then mk .distinct as "distinct" else mkDistinct as
 
 /-- The operators, each with the least and the greatest number of arguments. -/
 def operators : List (String × Nat × Option Nat) :=
@@ -612,7 +617,7 @@ inductive Task where
   | return (f : String) (args : List Nat) (depth : Nat) (result : Srt) (names : Names)
   | bind (names : List String) (body : Sexp) (locals : Locals)
   | name (s : String)
-  /-- Say that terms are distinct, where that has to be true. -/
+  /-- Say whether terms are distinct, with one node if there can be one. -/
   | distinct (arity : Nat)
 
 /-- Whether a name can be declared, defined or used for a `:named` term. -/
@@ -852,6 +857,9 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Item (List Task)) := do
       | some (_, least, greatest) =>
         if args.length < least || greatest.any (args.length > ·) then
           malformed s!"wrong number of arguments for {f}"
+        -- Below a quantifier, the search for instances looks at the equations.
+        if f == "distinct" && args.length ≥ manyTerms && locals.depth == 0 then
+          return ← apply args (.distinct args.length)
         apply args (if inTexts.isSome then .textOperator f args.length else .operator f args.length)
   | .list _ => malformed "expected a term"
 

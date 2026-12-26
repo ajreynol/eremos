@@ -1037,6 +1037,49 @@ class Generator:
                 lines.append(f"(assert (bvule (_ bv{rng.randrange(2 ** width)} {width}) {x}))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def crowd(self):
+        """A question in which many terms are distinct, or are not, or that depends on something else."""
+        rng = self.rng
+        sort = rng.choice(["Int", "Int", "Real", "Crowd"])
+        names = [f"crowd{i}" for i in range(rng.randint(8, 13))]
+        lines = ["(push 1)"] + (["(declare-sort Crowd 0)"] if sort == "Crowd" else [])
+        lines += [f"(declare-const {x} {sort})" for x in names]
+        lines += [f"(declare-fun crowd-step ({sort}) {sort})", "(declare-const crowd-when Bool)"]
+
+        def term():
+            x = rng.choice(names)
+            choices = [f"(crowd-step {x})", f"(crowd-step (crowd-step {x}))", f"(ite crowd-when {x} {rng.choice(names)})"]
+            if sort != "Crowd":
+                number = str(rng.randint(0, 12)) + (".0" if sort == "Real" else "")
+                choices += [number, number, f"(+ {x} {number})", f"(- {x} {rng.choice(names)})"]
+            return rng.choice(choices)
+
+        listed = rng.sample(names, rng.randint(6, len(names)))
+        while len(listed) < rng.randint(9, 13):
+            listed.append(term())
+        if rng.random() < 0.15:
+            listed.append(rng.choice(listed))
+        rng.shuffle(listed)
+        crowd = f"(distinct {' '.join(listed)})"
+        other = rng.choice(["crowd-when", "(not crowd-when)", f"(= {rng.choice(names)} {term()})"])
+        lines.append("(assert " + rng.choice([
+            crowd, crowd, f"(not {crowd})", f"(and {other} {crowd})", f"(or {other} {crowd})", f"(= {other} {crowd})",
+            f"(not (or {other} (not {crowd})))", f"(let ((all {crowd})) (ite {other} all (not all)))",
+            f"(or (not {crowd}) (and {other} {crowd}))"]) + ")")
+        for _ in range(rng.randint(0, 4)):
+            a, b = rng.sample(listed, 2)
+            fact = rng.choice([f"(= {a} {b})", f"(= {a} {term()})", f"(= {term()} {b})"])
+            lines.append(f"(assert {rng.choice([fact, f'(not {fact})', f'(or {fact} {other})'])})")
+        if sort != "Crowd" and rng.random() < 0.6:
+            for x in names:
+                lines.append(f"(assert (<= 0 {x} {rng.randint(4, 14)}))" if sort == "Int" else
+                             f"(assert (<= 0.0 {x} {rng.randint(1, 14)}.0))")
+        if rng.random() < 0.2:
+            # The terms that are bound are not those of the problem.
+            lines.append(f"(assert (forall ((v {sort})) (or (= v {listed[0]}) (distinct v {' '.join(names)}) "
+                         f"{' '.join(f'(= v {x})' for x in names)})))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def multiples(self):
         """A question about sums of words with factors, and products of words with few bits."""
         rng = self.rng
@@ -1294,6 +1337,8 @@ class Generator:
             self.lines += self.nested()
         for _ in range(6 if self.declared or not self.wired else 0):
             self.lines += self.equations()
+        for _ in range(5):
+            self.lines += self.crowd()
         for _ in range((12 if self.wired else 4) if self.declared else 0):
             self.lines += self.table()
             self.lines += self.branches()

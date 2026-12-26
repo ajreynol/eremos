@@ -92,6 +92,8 @@ inductive Request where
   | counter (c : Counter) (q : Nat) (vars : List Nat) (exact : Bool) (chosen : Std.HashMap Nat Nat)
   /-- An equation to split on. -/
   | equation (a b : Nat)
+  /-- The equations of which one is true, because the node `d` says that terms are not distinct. -/
+  | coincidence (d : Nat)
   /-- What the constructor with index `c` builds from the fields of `x`. -/
   | unfold (x c : Nat)
   /-- The element that the node `w` writes. -/
@@ -1778,6 +1780,14 @@ def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
           unless known do found := .known t r :: found
   return found.reverse
 
+/-- The nodes that say that terms are not distinct, although no two of them are equal in the cell. -/
+def coincidences (ctx : Context) (s : Search) : List Request :=
+  ctx.graph.uses.distincts.toList.filterMap fun d =>
+    if !s.doms[d]!.itv.isFalse || !matters ctx s d || ctx.graph.asked.contains (d, d) then none
+    else
+      let roots := ctx.graph.nodes[d]!.args.map (s.classes.root[·]!)
+      if (Std.HashSet.ofList roots).size < roots.length then none else some (.coincidence d)
+
 /-- A node that says that an element is as before, where that is not known, and neither is whether
 something was written there. -/
 def undecidedElement (ctx : Context) (s : Search) : Option Nat :=
@@ -1870,7 +1880,8 @@ different. If there is an equation between two of them that is undecided, this i
 found, with the place in `Graph.numeric` where to go on. -/
 def shared (ctx : Context) (s : Search) : Option (Nat × Nat) × List (Nat × Nat) := Id.run do
   let g := ctx.graph
-  if ctx.equations.numbers.isEmpty && ctx.structural.isEmpty then return (none, [])
+  if ctx.equations.numbers.isEmpty && ctx.structural.isEmpty && g.uses.distincts.isEmpty then
+    return (none, [])
   let differ (a b : Nat) : Bool := s.classes.root[a]! != s.classes.root[b]!
   let undecided (a b : Nat) : Option Nat :=
     (g.equation a b).filter (s.doms[·]!.point?.isNone)
@@ -1887,6 +1898,19 @@ def shared (ctx : Context) (s : Search) : Option (Nat × Nat) × List (Nat × Na
           if let some (a, b) := fields.find? fun (a, b) => differ a b then
             if let some e := undecided a b then return (some (e, s.compared), [])
             found := (a, b) :: found
+  for i in g.uses.distincts do
+    let args := g.nodes[i]!.args
+    if !(g.sorts[args.headD 0]! matches some .int | some .real) then continue
+    if !s.doms[i]!.itv.isTrue || !matters ctx s i then continue
+    let mut first : Std.HashMap Nat Nat := {}
+    for b in args do
+      let (code, codes') := (codeOf ctx s b).run codes
+      codes := codes'
+      match first[code]? with
+      | none => first := first.insert code b
+      | some a =>
+        if let some e := undecided a b then return (some (e, s.compared), [])
+        found := (a, b) :: found
   -- Equal arguments of other sorts are in one class, so that only these functions matter.
   let count := g.numeric.size
   for k in [0:count] do
@@ -2447,7 +2471,7 @@ def choose : SearchM Move := do
     if let some (t, d) := mismatchedWord ctx s then
       modify fun s => { s with work := s.work + ctx.words.size }
       return .guess t d
-    let elements := missingElements ctx s
+    let elements := coincidences ctx s ++ missingElements ctx s
     unless elements.isEmpty do return .stop <| .grow elements
     if let some q := undecidedElement ctx s then
       return .guess q (.bool true)
@@ -2742,6 +2766,10 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
         | some i => pure i
         | none => Graph.add ⟨.eq, [a, b]⟩
       modify fun g => { g with shared := g.shared.insert i }
+    | .coincidence d =>
+      let g ← get
+      modify ({ · with current := g.generation[d]!, asked := g.asked.insert (d, d) })
+      Graph.addCoincidence d
     | .unfold x c =>
       let g ← get
       modify ({ · with current := g.generation[x]! })

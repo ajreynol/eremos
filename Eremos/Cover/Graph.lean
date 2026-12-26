@@ -40,6 +40,8 @@ structure Uses where
   datatypes : Array (Nat × Datatype) := #[]
   /-- What compares terms of datatypes: equations and `distinct`. -/
   structural : Array Nat := #[]
+  /-- The nodes `distinct`. -/
+  distincts : Array Nat := #[]
   /-- The applications of declared functions, and the nodes that read arrays. -/
   applications : Array Nat := #[]
   /-- The nodes that read arrays, those that write them, and the equations between arrays. -/
@@ -91,6 +93,7 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
     | some (.array ..) => { u with arrays := u.arrays.push i }
     | _ => u
   | ⟨.distinct, a :: _⟩ =>
+    let u := { u with distincts := u.distincts.push i }
     if sorts[a]! matches some (.datatype _) then { u with structural := u.structural.push i } else u
   | ⟨.ite, [c, _, _]⟩ => { u with branches := use u.branches [c] }
   | _ => u
@@ -759,6 +762,11 @@ def addEquation (a b : Nat) : GraphM Nat := do
   match (← get).equation a b with
   | some e => return e
   | none => add ⟨.eq, [a, b]⟩
+
+/-- Say that two arguments of the node `d`, which is `distinct`, are equal if it is false. -/
+def addCoincidence (d : Nat) : GraphM Unit := do
+  for (a, b) in pairsOf (← get).nodes[d]!.args do want d (← addEquation a b) (exception := some true)
+  modify fun g => { g with pending := g.pending.push (.node d) }
 
 /-- The part of `s` from `i` on with the length `n`. -/
 def addPart (s : Nat) (i n : Linear) : GraphM Nat := do

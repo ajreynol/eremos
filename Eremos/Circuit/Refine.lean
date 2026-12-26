@@ -233,6 +233,35 @@ def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray) (numb
             -- The explanation can be an equation in the other order.
             x := x'.add (.apart d e)
     if !x.new.isEmpty then return .facts x.new x.planner
+  -- Numbers that are equal and must not be, and terms that are not distinct if none of them are equal.
+  for d in g.planner.distincts do
+    let args := nodes[d]!.args
+    let isDistinct := g.value d != some (.bool false)
+    if isDistinct && !s.context.isNumber (args.headD 0) then continue
+    let mut seen : Std.HashMap Val Nat := {}
+    let mut isRepeated := false
+    for u in args do
+      let some v := g.value u | continue
+      match seen[v]? with
+      | none => seen := seen.insert v u
+      | some w =>
+        isRepeated := true
+        if !isDistinct then break
+        if u == w then
+          all := all.push (.repeated d)
+          continue
+        let (e, s') := s.equation w u
+        s := { s' with waiting := s'.waiting.push e }
+        all := all.push (.apart d e)
+    unless isDistinct || isRepeated do
+      let mut equations := []
+      for (u, v) in pairsOf args do
+        let (e, s') := s.equation u v
+        s := { s' with waiting := s'.waiting.push e }
+        equations := (e, true) :: equations
+      all := all.push (.law d ((d, true) :: equations.reverse))
+  all := all.filter (!old.contains ·)
+  if !all.isEmpty then return .facts all s
   -- Equations between arrays.
   let g := { g with rows }
   let mut arrays := {}

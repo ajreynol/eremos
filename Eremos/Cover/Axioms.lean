@@ -275,6 +275,11 @@ def axiomsOf (p : Problem) (t : Tables) (index : Index) (i : Nat) (n : Node) : L
       [[(b, .real ⟨none, some { value := 0 }⟩), (e, .bool true)],
         [(b, .real ⟨some { value := 0 }, none⟩), (e, .bool true)]]
     | none => []
+  | ⟨.distinct, args⟩ =>
+    -- Two of the terms are equal if they are not distinct. That needs an equation for each pair.
+    match (pairsOf args).mapM fun (a, b) => find ⟨.eq, [a, b]⟩ <|> find ⟨.eq, [b, a]⟩ with
+    | some equations => [(i, .bool true) :: equations.map ((·, .bool true))]
+    | none => []
   | ⟨.remainder, [a, b]⟩ =>
     match literalAt p b with
     | some k => equation (find ⟨.mod k, [a]⟩)

@@ -265,4 +265,9 @@ def holds (p : Problem) (m : Model) : Bool :=
 
 end Problem
 
+/-- All pairs of elements at different places of a list. -/
+def pairsOf {α : Type} : List α → List (α × α)
+  | [] => []
+  | a :: as => as.map (a, ·) ++ pairsOf as
+
 end Eremos

@@ -635,6 +635,60 @@ theorem Element.covers_sound (e : Element) : ∀ c ∈ e.covers p, Holds c (p.de
       · simp
     · simp
 
+omit hp hM in
+theorem exists_pairsOf {α : Type} {R : α → α → Prop} : ∀ {l : List α}, ¬ l.Pairwise R →
+    ∃ q ∈ pairsOf l, ¬ R q.1 q.2
+  | [], h => absurd .nil h
+  | a :: l, h => by
+    rw [List.pairwise_cons, not_and_or] at h
+    rcases h with h | h
+    · push Not at h
+      obtain ⟨b, hb, hab⟩ := h
+      exact ⟨(a, b), List.mem_append_left _ (List.mem_map_of_mem hb), hab⟩
+    · obtain ⟨q, hq, hqr⟩ := exists_pairsOf h
+      exact ⟨q, List.mem_append_right _ hq, hqr⟩
+
+omit hp hM in
+theorem exists_of_mapM {α β : Type} {f : α → Option β} : ∀ {l : List α} {l' : List β},
+    l.mapM f = some l' → ∀ a ∈ l, ∃ b ∈ l', f a = some b
+  | [], _, _, _, ha => absurd ha List.not_mem_nil
+  | a :: l, l', h, a', ha' => by
+    rw [List.mapM_cons] at h
+    obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨bs, hbs, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain rfl := Option.some.inj h
+    rcases List.mem_cons.1 ha' with rfl | ha'
+    · exact ⟨b, List.mem_cons_self, hb⟩
+    · obtain ⟨c, hc, hfc⟩ := exists_of_mapM hbs a' ha'
+      exact ⟨c, List.mem_cons_of_mem _ hc, hfc⟩
+
+/-- One of the equations between the arguments of a `distinct` that is false is true. -/
+theorem distinct_sound {index : Index} {i : Nat} {args equations : List Nat}
+    (hspec : Op.Spec .distinct (args.map (p.den M)) (p.den M i))
+    (h : (pairsOf args).mapM (fun (a, b) =>
+      find p index ⟨.eq, [a, b]⟩ <|> find p index ⟨.eq, [b, a]⟩) = some equations) :
+    Holds ((i, .bool true) :: equations.map ((·, .bool true))) (p.den M) := by
+  generalize hv : p.den M i = v at hspec
+  cases hspec with | @distinct _ v hiff =>
+  cases v with
+  | true => exact ⟨_, List.mem_cons_self, hv ▸ Dom.mem_bool.2 rfl⟩
+  | false =>
+    rw [List.pairwise_map] at hiff
+    obtain ⟨⟨a, b⟩, hab, heq⟩ := exists_pairsOf (mt hiff.2 Bool.false_ne_true)
+    rw [not_not] at heq
+    obtain ⟨e, he, hfind⟩ := exists_of_mapM h _ hab
+    dsimp only at hfind heq
+    refine ⟨(e, .bool true), List.mem_cons_of_mem _ (List.mem_map_of_mem he), ?_⟩
+    have hor : find p index ⟨.eq, [a, b]⟩ = some e ∨ find p index ⟨.eq, [b, a]⟩ = some e := by
+      cases hf : find p index ⟨.eq, [a, b]⟩ with
+      | none => rw [hf] at hfind; exact .inr hfind
+      | some e' => rw [hf] at hfind; exact .inl hfind
+    rcases hor with hfind | hfind <;>
+    · obtain ⟨u, w, c, huw, he, hc⟩ := spec_eq (spec_find hp hM hfind)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at huw
+      rw [he, Dom.mem_bool, hc, ← huw.1, ← huw.2]
+      first | exact heq | exact heq.symm
+
 theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
     ∀ c ∈ axiomsOf p p.tables index i p.nodes[i],
       Holds c (p.den M) := by
@@ -1017,6 +1071,11 @@ theorem axiomsOf_sound {index : Index} {i : Nat} (hi : i < p.nodes.size) :
         exact ⟨.inl (Dom.mem_real_of (Span.mem_upper (by simpa using Limit.above_point (q := 0)))),
           .inl (Dom.mem_real_of (Span.mem_lower (by simpa using Limit.below_point (q := 0))))⟩
       · simp [he hy, Dom.mem_bool]
+    · simp
+  · split
+    · next h =>
+      simp only [List.mem_singleton, forall_eq]
+      exact distinct_sound hp hM hspec h
     · simp
   · next a b =>
     obtain ⟨x, y, z, hxy, hi, hz⟩ := spec_remainder hspec

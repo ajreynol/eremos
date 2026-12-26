@@ -808,10 +808,22 @@ again and again.
 
 **Names that are distinct.** Each file of the target says that its names are distinct, and there
 can be more than a thousand. As an equation for each pair, that made 1.4 million equations in one
-file, which took 12 seconds. Where it is asserted for a declared sort, `distinct` is now one node.
+file, which took 12 seconds. So `distinct` is one node for terms of a declared sort, and for ten or more
+numbers, unless it is below a quantifier.
 Each class of equal terms knows which of its terms are arguments of one, so two classes that both
 have some cannot be merged, and an equation between them is false. That file takes 0.24 seconds,
 and the median file of the samples less than half of what it took.
+
+- **Where it stands does not matter.** It can be inside another formula, and it can be false. Only if the search
+  makes it false, it asks for an equation for each pair, of which one is true. Numbers can be equal without
+  being in one class, so the search asks for the equation of two that have the same value. The engine for
+  circuits does the same with facts.
+- **Below a quantifier, pairs are better.** The search for instances looks at equations and comparisons, and a
+  node that hides them gives it nothing to go by.
+- **What this gave:** one development file in 26 has a `distinct` of ten or more terms. Of a sample of 337 from
+  all 18 families of these, with 8 seconds for each, 275 are solved instead of 254, none of those solved before
+  is lost, and none needs more than 1.1 GB instead of 2.5. It was one constraint of 1,226 terms that made 2.2
+  million nodes of a file with 420 KB, which took 15 seconds and 3 GB, and now 0.1 seconds.
 
 **Candidates for a pattern.** Most patterns have an argument that is known: one without variables,
 or one with a variable that an earlier term of the pattern has bound. Trying all applications of

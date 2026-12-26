@@ -69,6 +69,30 @@ def distinct (rest : String) : String :=
 #guard outputs (distinct "(assert (= a x)) (assert (= (f x) y))") ["sat"]
 #guard outputs "(declare-sort U 0) (declare-const a U) (declare-const b U) (assert (distinct a b a))
   (check-sat)" ["unsat"]
+/-- A script about whether twelve terms of a sort are distinct, where `all` says that they are. -/
+def crowd (sort rest : String) : String :=
+  let names := (List.range 12).map (s!"c{·}")
+  "(declare-sort U 0) (declare-const p Bool)" ++ s!"(declare-fun f ({sort}) {sort})" ++
+    String.join (names.map fun x => s!"(declare-const {x} {sort})") ++
+    s!"(define-fun all () Bool (distinct {" ".intercalate names}))" ++ rest ++ "(check-sat)"
+
+#guard ["U", "Int", "Real"].all fun s => outputs (crowd s "(assert all)") ["sat"]
+#guard ["U", "Int", "Real"].all fun s => outputs (crowd s "(assert (not all))") ["sat"]
+#guard ["U", "Int", "Real"].all fun s =>
+  outputs (crowd s "(assert (not (or p (not all)))) (assert (= (f c3) c1)) (assert (= (f c3) c7))") ["unsat"]
+-- It is false only if two are equal, so then the function has one value less than arguments.
+#guard ["U", "Int", "Real"].all fun s =>
+  outputs (crowd s ("(assert (= p all)) (assert (not p)) (assert (distinct " ++
+    " ".intercalate ((List.range 12).map (s!"(f c{·})")) ++ "))")) ["unsat"]
+-- Numbers can be equal without an equation that says so.
+#guard outputs (crowd "Int" "(assert all) (assert (<= c0 c1 c2 (- c0 1)))") ["unsat"]
+#guard outputs (crowd "Int" "(assert (or p all)) (assert (not p)) (assert (<= c4 c9 c4))") ["unsat"]
+#guard outputs (crowd "Real" "(assert all) (assert (<= c0 c1 c2 c0))") ["unsat"]
+#guard outputs (crowd "Int" "(assert all) (assert (<= 0 c0 1)) (assert (<= 0 c1 1)) (assert (<= 0 c2 1))")
+  ["unsat"]
+#guard outputs (crowd "Int" "(assert all) (assert (<= 0 c0 2)) (assert (<= 0 c1 2)) (assert (<= 0 c2 2))")
+  ["sat"]
+
 #guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct a))"
 #guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct a a 3))"
 #guard fails "(declare-sort U 0) (declare-const a U) (assert (distinct 3 a a))"
