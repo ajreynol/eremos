@@ -40,13 +40,14 @@ def unknown (reason : String) : IO Bool := do
   IO.println s!"  unknown  {reason}"
   return false
 
-def audit (script : Script) (limit : Nat) (verbose : Bool) : IO Bool := do
+/-- The default limit is that of the first round, which depends on the problem. -/
+def audit (script : Script) (limit : Option Nat) (verbose : Bool) : IO Bool := do
   let p := Reader.problem script.builder script.asserts
   unless p.wellFormed do throw (IO.userError "ill-formed problem")
   let quantifiers := p.nodes.filter (·.op matches .forall ..)
   IO.println s!"  input  assertions={p.asserts.size} nodes={p.nodes.size} quantifiers={quantifiers.size}"
   let ctx : Context := { problem := { p with nodes := #[] }, added := p.nodes.size, rich := true }
-  let (verdict, g, s) := rounds p limit (Graph.ofProblem p) 0 #[] ctx {} true
+  let (verdict, g, s) := rounds p (limit.getD (Cover.engine.first p)) (Graph.ofProblem p) 0 #[] ctx {} true
   let q := p.extend (g.nodes.extract p.nodes.size)
   IO.println s!"  search  work={s.work} added_nodes={q.nodes.size - p.nodes.size} \
     conflicts={s.conflicts} models_examined={s.models}"
@@ -76,7 +77,7 @@ def assumptions : Sexp → Option (List Sexp)
   | .list [.symbol "check-sat-assuming", .list ts] => some ts
   | _ => none
 
-def run (input : ByteArray) (limit : Nat) (verbose : Bool) : IO UInt32 := do
+def run (input : ByteArray) (limit : Option Nat) (verbose : Bool) : IO UInt32 := do
   let mut s : Script := {}
   let mut pos := 0
   let mut count := 0
@@ -112,5 +113,5 @@ end AuditCover
 
 def main (args : List String) : IO UInt32 := do
   let [steps, trace] := args | throw (IO.userError "run scripts/audit-cover.sh")
-  let limit := if steps == "default" then Cover.engine.first else steps.toNat!
+  let limit := if steps == "default" then none else some steps.toNat!
   AuditCover.run (← (← IO.getStdin).readBinToEnd) limit (trace == "yes")

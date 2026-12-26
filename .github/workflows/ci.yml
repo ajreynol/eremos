@@ -27,7 +27,7 @@ jobs:
           test: false
           lint: false
           use-github-cache: false
-      - run: bash scripts/run-ci.sh pins solver
+      - run: bash scripts/run-ci.sh pins solver tools
 
   # Lean accepts the soundness proofs, and they pass the audit of their axioms,
   # imports and compiled code (verification/EremosAudit.lean).

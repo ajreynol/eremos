@@ -29,7 +29,8 @@ not mention is free to change**, including the architecture.
    `unsat` or `sat` needs a proof, and that part must be a total function. A model that is only
    a `candidate` needs none, because the solver evaluates the problem in it.
    Its steps must count all of its work, because engines share time by steps. Choose
-   `first`, its steps in the first round, so that they take well under a second.
+   `first`, its steps in the first round, so that they take well under a second, unless it is
+   the most likely one to solve the problem.
    If it can do nothing for some problems, say so in `handles`.
 2. Add it to `engines` in [`Eremos/Solve.lean`](../Eremos/Solve.lean). The option
    `--engine NAME` runs it alone.
@@ -173,9 +174,10 @@ comparison fails when the new code is wrong.
 
 ### Testing the search
 
-`unknown` with "the refutation was rejected" is a bug in the search or in a rule that
-is not monotone, and "the model it found is wrong" from the engine for circuits means that its clauses
-say less than the problem. These are not wrong answers, but `scripts/compare.py` counts them.
+`unknown` with "the refutation was rejected", "a refutation was rejected" or "the certificate was rejected"
+is a bug in the search or in a rule that is not monotone, and "the model it found is wrong" from the engine
+for circuits means that its clauses say less than the problem. These are not wrong answers, but
+`scripts/compare.py` counts them.
 
 When the search asks for instances, no deduction may be left in its cell, and the facts of the
 cell without quantifiers should have a model. A mistake there costs no wrong answer, only
@@ -196,9 +198,9 @@ scripts/benchmark.py DIR --logic '*' --without '*FP*' \
   --count 40 --timeout 5 --reasons 20 --output scratch/results.jsonl
 ```
 
-Start the same command again to continue a run that was stopped. `--all --count 0` runs every
-file, which are about 370,000. An answer that contradicts the status in a file is listed at the
-end.
+Start the same command again to continue a run that was stopped, or with `--report` to see the results so
+far. `--all --count 0` runs every file, which are about 370,000. An answer that contradicts the status in a
+file is listed at the end.
 
 Compare with cvc5 in its safe mode, with `--safe-mode=safe` as the last option. It rejects some
 options, also ones that its portfolio uses, so a script for the portfolio has to try again without

@@ -5,6 +5,7 @@
 #
 #   pins    the Lake files agree on the revision of Logos and the version of Lean
 #   solver  the solver and its tests build
+#   tools   the reports that scripts/README.md describes work
 #   proofs  the soundness proofs and their audit build (run
 #           scripts/cache-mathlib.sh once first)
 
@@ -37,18 +38,28 @@ pins() {
 # An access out of bounds only prints a message and goes on, so tests would pass with it.
 solver() { LEAN_ABORT_ON_PANIC=1 lake build; }
 
+tools() {
+  scripts/loc-summary.sh > /dev/null
+  scripts/audit-cover.sh <<'EOF'
+(declare-fun f (Int) Int)
+(assert (forall ((x Int)) (>= (f x) 0)))
+(check-sat)
+(check-sat-assuming ((< (f 7) 0)))
+EOF
+}
+
 proofs() { lake -d verification build; }
 
 groups=("$@")
-[ "${#groups[@]}" -gt 0 ] || groups=(pins solver proofs)
+[ "${#groups[@]}" -gt 0 ] || groups=(pins solver tools proofs)
 for group in "${groups[@]}"; do
   case "${group}" in
-    pins | solver | proofs)
+    pins | solver | tools | proofs)
       echo "== ${group}"
       "${group}"
       ;;
     *)
-      echo "error: unknown group '${group}' (pins, solver, proofs)" >&2
+      echo "error: unknown group '${group}' (pins, solver, tools, proofs)" >&2
       exit 2
       ;;
   esac

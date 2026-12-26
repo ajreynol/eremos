@@ -11,9 +11,10 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
-bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 5 seconds for a file, it
-solves slightly more of them than cvc5 does in its safe mode, but cvc5 is stronger with more time.
-The [plan](docs/plan.md#measuring-success) has the comparison, and describes what comes next.
+bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 20 seconds for a file, it solves 85
+% of a sample of SMT-LIB without floating point, and cvc5 80 % in its safe mode. cvc5 gains more from more
+time, above all with its portfolio of strategies. The [plan](docs/plan.md#measuring-success) has the
+comparison, and describes what comes next.
 
 ```console
 $ cat squares.smt2
@@ -25,8 +26,8 @@ $ cat squares.smt2
 $ .lake/build/bin/eremos squares.smt2
 sat
 (
-  (define-fun x () Int 18)
-  (define-fun y () Int 26)
+  (define-fun x () Int 10)
+  (define-fun y () Int 30)
 )
 ```
 
@@ -73,6 +74,11 @@ lake -d verification build       # the soundness proofs and their audit
 
 `bash scripts/run-ci.sh` runs the checks that CI runs.
 
+The solver needs no options: all engines take turns on a problem. `--steps N` limits the work, which counts
+steps and not time, and `--engine NAME` runs one engine alone. Use the limits of the shell for time and
+memory. Lean reserves 1 GB of addresses for the stack of each of three threads, which is hardly used, so a
+limit on addresses such as `ulimit -v` should be about 8 GB.
+
 ## What is trusted
 
 An answer is as good as:
@@ -102,7 +108,7 @@ code that the compiler would replace.
 | [`Eremos/`](Eremos) | the solver, which depends only on Lean |
 | [`verification/`](verification) | the soundness proofs and their audit, a separate Lake project that uses Mathlib |
 | [`test/`](test) | tests that run while they compile |
-| [`scripts/`](scripts) | [source and certificate reports](scripts/README.md), the Mathlib download, CI checks and comparison with another solver |
+| [`scripts/`](scripts) | [source and certificate reports](scripts/README.md), the Mathlib download, CI checks, runs on SMT-LIB files and comparison with another solver |
 
 | Document | What it is for |
 | --- | --- |

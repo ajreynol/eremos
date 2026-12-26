@@ -1246,7 +1246,8 @@ def compare(seed, options):
     counts = collections.Counter()
     # Not an error, because the solver evaluated the model, but the engine has missed something.
     counts["models that Eremos rejected"] += sum(b"the model it found is wrong" in r for r in reasons)
-    counts["refutations that Eremos rejected"] += sum(b"a refutation was rejected" in r for r in reasons)
+    counts["refutations that Eremos rejected"] += sum(b"refutation was rejected" in r for r in reasons)
+    counts["certificates that Eremos rejected"] += sum(b"the certificate was rejected" in r for r in reasons)
     problem = None
     known = ("sat", "unsat", "unknown")
     if any(a not in known for a in ours):

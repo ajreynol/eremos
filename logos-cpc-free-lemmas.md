@@ -4,13 +4,17 @@
 without importing CPC. It takes one import change, plus small repairs. The
 [patch](#the-patch) is below, against Logos `3f0b4a6`.
 
+**Logos has this change** since revision `0f94118`, *Improvement to modularity (#575)*. It leaves the seven
+modules that define the semantics as they are, and also the other seven that Eremos uses today. What is left
+is to move the pin, for which a [person has to be asked](docs/maintenance.md#rules).
+
 *Remove this file once Eremos pins a Logos revision that has the change.*
 
 ## Why
 
 Eremos uses Logos's lemmas about its semantics, but only those that do not import
 CPC. Two general results are out of reach today, though neither proof mentions
-CPC. Eremos proves the cases it needs for Booleans and integers itself, so nothing
+CPC. Eremos proves the cases it needs itself, so nothing
 is blocked. The general results would save repeating that for each new sort:
 
 - `Smtm.type_preservation`: evaluating a well-typed term gives a value of its

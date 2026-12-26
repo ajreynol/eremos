@@ -30,7 +30,7 @@ automaton, with a check that it accepts nothing.
 quantifiers, which most solvers treat separately.
 **Open questions:** Whether automata stay small enough on real problems, and what
 to do with multiplication of two variables.
-**Revisit when:** the covering experiment has a benchmark sample to compare on.
+**Revisit when:** a sample shows which problems with quantifiers are left in `LIA` and `BV`.
 
 ## X2 — algebraic refutation
 
@@ -41,7 +41,8 @@ by expanding it.
 **Why:** The search can be numeric and unverified, and the check is short.
 **Open questions:** How to round numeric solutions to exact ones, and how large
 the identities get.
-**Revisit when:** now that Eremos has normal forms for polynomials.
+**Revisit when:** possible now. Eremos checks sums of products of inequalities and squares, and finds them with
+the simplex, one violated inequality at a time. This would find them all at once.
 
 ## X3 — decision diagrams over theory atoms
 
@@ -51,7 +52,7 @@ remove the paths that the theories rule out. The evidence is a diagram with no
 path to true.
 **Why:** It shares work between cases that clause learning visits separately.
 **Open questions:** Sensitivity to the order of the atoms, and size.
-**Revisit when:** the covering experiment shows whether cells repeat work.
+**Revisit when:** a family of problems shows that clause learning in the engine for circuits repeats work.
 
 ## X4 — small-model theorems proven once
 
@@ -60,8 +61,7 @@ path to true.
 a computable size, then search only up to that size.
 **Why:** The proof is done once, so an `unsat` answer needs no certificate.
 **Open questions:** Which classes have bounds small enough to use.
-**Revisit when:** Eremos has uninterpreted functions, whose bound is linear in the
-number of terms.
+**Revisit when:** possible now for functions and declared sorts, whose bound is linear in the number of terms.
 
 ## X5 — equality saturation
 
@@ -71,7 +71,8 @@ The evidence is a path of rewrites.
 **Why:** It explores many rewrites at once without choosing an order.
 **Open questions:** How to stop the graph growing, and how to handle
 disequalities and case splits.
-**Revisit when:** Eremos has a shared-term representation.
+**Revisit when:** possible now. The graph of terms grows during the search and has classes of equal terms, but
+only gets the terms that a deduction asks for.
 
 ## X7 — symmetry reduction
 
@@ -82,4 +83,5 @@ search only one case of each symmetric group. The evidence is the permutation.
 **Evidence:** The 6,396 files of QF_UF about quasigroups are symmetric in the names of the elements.
 There cvc5 needs about a third of the conflicts with its symmetry breaker, and half of the time.
 **Open questions:** The cost of finding symmetries, and how often they occur elsewhere.
-**Revisit when:** conflicts are cheaper, which matters more for the same files.
+**Revisit when:** possible now. Conflicts have become much cheaper with the engine for circuits, and what is left
+of these files are mostly finite models.

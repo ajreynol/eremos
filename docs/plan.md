@@ -6,8 +6,8 @@ semantics is the only fixed point. Algorithms, architecture and proof methods ar
 open, and work that differs from existing solvers is preferred.
 
 **Current milestone: [5, combination and breadth](#milestones).** The solver works end to
-end for Booleans, integers, real numbers, bit-vectors, arrays, functions, quantifiers and
-datatypes, with three unrelated engines.
+end for Booleans, integers, real numbers, bit-vectors, arrays, strings, functions, quantifiers
+and datatypes, with three unrelated engines.
 
 - [Decisions](#decisions)
 - [The contract](#the-contract)
@@ -76,7 +76,8 @@ model exists. Eremos proves the cases it needs itself: values have the right sor
 because `Problem` has its own sorts, and
 [a model exists](../verification/EremosProofs/Interpretation.lean) in which each symbol is
 any function that has values of the right sort. A
-[small change to Logos](../logos-cpc-free-lemmas.md) would make both available in general, which matters more as sorts are added.
+[small change to Logos](../logos-cpc-free-lemmas.md) makes both available in general, which matters more as
+sorts are added. Logos has it, in a revision after the pinned one.
 
 ### Follow the Eunoia ecosystem's conventions, not its goals
 
@@ -121,6 +122,9 @@ Each takes a problem and answers it or gives up:
 ```lean
 structure Engine where
   name : String
+  first : Problem → Nat     -- its steps in the first round
+  most : Nat                -- after how many steps it is not worth going on
+  handles : Problem → Bool  -- whether there is any use in running it
   run : Problem → Limits → Claim
 
 structure Engine.Sound (e : Engine) : Prop where
@@ -139,12 +143,13 @@ structure Engine.Sound (e : Engine) : Prop where
 `Sound` is stated and proven in `verification/`, so the solver compiles without
 Mathlib.
 
-Engines run in rounds. In the first, each gets a share of steps that takes it well under
-a second on most files. In each later one it starts again with eight times as many. Steps
-count work and not time, so an answer does not depend on the machine. If only one engine
-[handles](../Eremos/Engine.lean) a problem, it gets all steps at once: starting again took about
-half of the time on large files with quantifiers. An engine also says after how many steps it is
-not worth going on, and the last one that is left gets the rest.
+Engines run in rounds. In the first, each gets a share of steps that takes it well under a second on most
+files. Only circuits get several seconds if there are numbers, because they are the most likely to solve
+such a problem. In each later round an engine starts again with eight times as many. Steps count work and
+not time, so an answer does not depend on the machine. If only one engine [handles](../Eremos/Engine.lean) a
+problem, it gets all steps at once: starting again took about half of the time on large files with
+quantifiers. An engine also says after how many steps it is not worth going on, and the last one that is
+left gets the rest.
 
 ### Theories are added, not built in
 
@@ -287,7 +292,7 @@ Each has a result that would change the plan.
 | **0. Foundation** (done) | two Lake projects, the Logos pin, the audit, one proven procedure | the proofs build from a clean checkout | the build is too slow for agents to iterate |
 | **1. Thin end-to-end solver** (done) | reader, shared terms with `toSmt`, both theorems, Boolean and `Int` constants | the binary answers `sat`, `unsat` and `unknown` on SMT-LIB files, with both theorems proven | relating shared terms to Logos's tree terms dominates the work |
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
-| **3. Competing engines** | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
+| **3. Competing engines** (done) | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Verification conditions** | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
 | **5. Combination and breadth** (current) | real numbers and arrays (done), and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
@@ -313,7 +318,6 @@ For bit-vectors, the first 200 files of the sample of QF_BV show what each part 
 | Adds sums modulo `2 ^ w` and inequalities | 172 |
 
 That is 63 of the first 70 files, and 46 of 50 that were held out.
-
 
 What was learned on the way:
 
@@ -376,8 +380,8 @@ Comparing polynomials does not solve more files of the sample, whose products ar
 single terms. It helps on small random problems with nested products: of 900, covers fail to
 refute 20 that cvc5 refutes, and 32 without it.
 
-**Still to do:** engines that prove more than covers do. Of the 35 files of QF_NIA that the
-rounds solve, 9 are `unsat`.
+Of the 35 files of QF_NIA that the rounds solve, 9 are `unsat`. An engine that proves more than covers do is
+the one for circuits.
 
 **Circuits prove more about bit-vectors.** These are the 390 files of QF_BV in a sample of
 development files, with 8 seconds for each:
@@ -570,7 +574,8 @@ Terms of a class share their domains, and a link can be the source of an inequal
 search has to find out for each class again which terms it can join. In the quasigroups of
 SMT-LIB that is nearly all of the work: of 22 files that were not solved in 10 seconds, 13 are.
 
-Of 40 random files for each logic, in 2.5 seconds:
+Of 40 random files for each logic, in 2.5 seconds and with covers only ([circuits](#milestone-3-engines-that-differ)
+solve more of them):
 
 | | cvc5 `unsat` | Eremos `unsat` | cvc5 `sat` |
 | --- | --- | --- | --- |
@@ -1070,7 +1075,8 @@ hundreds of them, the search solved the same problems.
 | cvc5 1.4.3 (development version), default options | 182 | 168 |
 
 The gap is in `LRA`, for formulas with up to ten alternations of quantifiers, and in `QF_LRA` and
-`QF_RDL`, where Eremos finds 400 to 900 conflicts a second.
+`QF_RDL`, where covers find 400 to 900 conflicts a second. With
+[circuits](#milestone-3-engines-that-differ), the two solve about as many files without quantifiers.
 
 **What is missing:** a search for a counterexample does not reuse the instances of inner quantifiers
 that an earlier one found, although they could be instances for other values of the outer variables
@@ -1287,35 +1293,20 @@ from the 369,673 files of all logics without floating point, 16 at a time and wi
 
 | | Files | Eremos | cvc5 | Only Eremos | Only cvc5 |
 | --- | --- | --- | --- | --- | --- |
-| All | 2,000 | 83.5 % | 80.3 % | 118 | 53 |
-| Without strings | 1,394 | 78.0 % | 74.7 % | 95 | 49 |
+| All | 2,000 | 84.9 % | 79.7 % | 139 | 35 |
+| Without strings | 1,394 | 80.0 % | 73.9 % | 116 | 31 |
 | Strings | 606 | 96.2 % | 93.1 % | 23 | 4 |
 
-The standard error of the difference is 0.7 % of all files, and no answers contradict each other. With 5
-seconds, the two solve 81.6 % and 77.9 %. cvc5 leads in QF_BV (211 to 206 of 233), QF_ABV and AUFDTLIRA,
-and Eremos most in QF_NIA (110 to 81 of 164) and QF_SLIA (470 to 453 of 477). The work of
-[milestone 6](#milestone-6-less-time-for-each-conflict) gains only 8 of these files and loses 1.
-The table is from before the [models of arrays](#milestone-5-arrays) next to quantifiers. With these,
-Eremos solves 238 instead of 224 of the 288 files that have both, and cvc5 211. It is also from before
-the [engine for circuits](#third-engine-circuits-and-clauses), with which Eremos solves about as many files of
-QF_BV, QF_ABV and QF_UF [as cvc5](#milestone-3-engines-that-differ).
+The standard error of the difference is 0.7 % of all files, and no answers contradict each other. With 1
+second, the two solve 78.6 % and 71.7 %, and with 5 seconds 82.8 % and 76.8 %. Eremos leads most in QF_NIA
+(114 to 77 of 164), QF_SLIA (470 to 453 of 477), ABV (17 to 0 of 27) and ALIA (14 to 2 of 20). cvc5 leads in
+QF_UFIDL (3 to 0 of 3), AUFDTLIRA (49 to 47 of 53) and UF (14 to 12 of 32).
 
-**A closer look at the logics without strings,** with 5 seconds and before milestone 6. These are 5,263 held-out
-files from 64 logics. Scaled to the sizes of the logics, that is 263,017 files:
-
-| | Eremos | cvc5 | Only Eremos | Only cvc5 |
-| --- | --- | --- | --- | --- |
-| Sample | 3,695 | 3,559 | 361 | 225 |
-| Estimate for all files | 74.5 % | 71.6 % | 18,700 | 10,900 |
-
-The standard error of the difference is 0.6 % of all files. No answers contradict each other. By
-estimated files, cvc5 leads most in QF_UF (1,300), QF_IDL (500), QF_BV (400) and UFLIA (300), and
-Eremos in QF_NIA (2,400), ABV (1,400), ALIA (1,200), AUFBVDTNIRA, UFNIA and UFDTLIRA (800 each).
-Without its safe mode, cvc5 solves 73.2 %, mostly because of QF_NRA.
-
-**With more time, cvc5 is stronger.** Its portfolio tries several strategies in turn, as in the
-competition. Of 800 held-out files without strings, in proportion to the sizes of the logics, solved
-within these times, also before milestone 6:
+**cvc5 gains more from time.** Between 5 and 20 seconds, it solves 59 more of these files, and Eremos 43.
+Its portfolio tries several strategies in turn, as in the competition. Of 800 held-out files without
+strings, in proportion to the sizes of the logics, solved within these times, by a version of Eremos without
+[milestone 6](#milestone-6-less-time-for-each-conflict) and the [engine for
+circuits](#third-engine-circuits-and-clauses):
 
 | | 1 s | 5 s | 20 s | 60 s |
 | --- | --- | --- | --- | --- |
@@ -1325,8 +1316,7 @@ within these times, also before milestone 6:
 | cvc5 | 552 | 599 | 622 | 632 |
 | cvc5, portfolio | 561 | 621 | 650 | 674 |
 
-So Eremos gains little from time, and less time for each conflict has not changed that much. One strategy
-runs for the whole time, and never a different one.
+Eremos has three engines, but only one strategy for each of them.
 
 **Other settings of the same search are not the answer.** Of 3,000 development files, 551 are not solved in
 8 seconds. Twelve variations were tried on these for 5 seconds each: true as the first value of a term,

@@ -2,7 +2,8 @@
 """Run solvers on SMT-LIB files.
 
     scripts/benchmark.py DIR [--logic L]... [--without L]... [--count N] [--held-out | --all]
-                         [--timeout S] [--memory MB] [--jobs N] [--solver FILE]... [--output FILE]
+                         [--timeout S] [--memory MB] [--jobs N] [--solver FILE]...
+                         [--output FILE [--report]]
 
 DIR has one directory for each logic, as in a release of SMT-LIB. Logics are patterns, such as
 `QF_*`. The sample depends only on the names of the files. A quarter of the files are held out:
@@ -14,7 +15,9 @@ With several solvers, it also says how many files each of them solves alone, and
 they contradict each other.
 
 With `--output`, each result is added to a file with one JSON object in each line. A run that is
-started again with the same file leaves out what is in it.
+started again with the same file leaves out what is in it. The files of all logics are mixed, so
+that the first results are a sample of all of them. `--report` runs nothing, and reports what is in
+the file for those that all solvers have run on. It can be used while another run adds to it.
 
 Exits with 1 if an answer contradicts the status recorded in a file, or that of another solver.
 """
@@ -44,13 +47,13 @@ KINDS = ["sat", "unsat", "unknown", "timeout", "memory", "error"]
 
 
 def sample(directory, logic, count, part):
-    """The first files in the order of their hashes, of one of the two parts or of both."""
+    """The first files in the order of their hashes, of one of the two parts or of both, with these."""
     files = []
     for path in (directory / logic).rglob("*.smt2"):
         digest = hashlib.sha256(str(path.relative_to(directory)).encode()).digest()
         if part == "all" or (digest[0] < 64) == (part == "held out"):
             files.append((digest, path))
-    return [path for _, path in sorted(files)[:count]]
+    return sorted(files)[:count]
 
 
 def status(path):
@@ -116,11 +119,13 @@ def main():
     part.add_argument("--all", dest="part", action="store_const", const="all")
     parser.set_defaults(part="sample")
     parser.add_argument("--timeout", type=float, default=2.5, help="seconds for a file")
-    parser.add_argument("--memory", type=int, default=4096,
+    # Eremos needs more than 3000 to start, for the stacks of its threads. They are hardly used.
+    parser.add_argument("--memory", type=int, default=8192,
                         help="megabytes of address space for a solver (0 for no limit)")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--solver", action="append")
     parser.add_argument("--output", type=pathlib.Path)
+    parser.add_argument("--report", action="store_true", help="only report what is in the output file")
     parser.add_argument("--reasons", type=int, default=0, metavar="N",
                         help="list the N most frequent reasons for having no answer")
     args = parser.parse_args()
@@ -130,24 +135,38 @@ def main():
               and any(fnmatch.fnmatchcase(path.name, p) for p in patterns)
               and not any(fnmatch.fnmatchcase(path.name, p) for p in args.without)]
 
-    tasks = [(solver, logic, path) for logic in logics
-             for path in sample(args.directory, logic, args.count or None, args.part)
-             for solver in solvers]
+    files = sorted((digest, logic, path) for logic in logics
+                   for digest, path in sample(args.directory, logic, args.count or None, args.part))
+    tasks = [(solver, logic, path) for _, logic, path in files for solver in solvers]
     if not tasks:
         sys.exit("no files found")
     results = []
     if args.output and args.output.exists():
         wanted = {(solver, str(path.relative_to(args.directory))) for solver, _, path in tasks}
-        for line in args.output.read_text().splitlines():
-            result = json.loads(line)
+        text = args.output.read_text()
+        for line in text.splitlines():
+            try:
+                result = json.loads(line)
+            except ValueError:
+                # Another run is just writing this line, or was stopped when it did.
+                continue
             if (result["solver"], result["file"]) in wanted:
                 results.append(result)
         done = {(result["solver"], result["file"]) for result in results}
         tasks = [(solver, logic, path) for solver, logic, path in tasks
                  if (solver, str(path.relative_to(args.directory))) not in done]
         print(f"{len(done)} results from before, {len(tasks)} to go", file=sys.stderr)
+        if text and not text.endswith("\n") and not args.report:
+            with args.output.open("a") as output:
+                output.write("\n")
+    if args.report:
+        number = collections.Counter(result["file"] for result in results)
+        results = [result for result in results if number[result["file"]] == len(solvers)]
+        tasks = []
+        if not results:
+            sys.exit("no results to report")
 
-    output = args.output.open("a") if args.output else None
+    output = args.output.open("a") if args.output and not args.report else None
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         try:
             for number, result in enumerate(pool.map(lambda task: measure(task, args), tasks), 1):
