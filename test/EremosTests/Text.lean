@@ -166,6 +166,14 @@ def answer (asserts : String) : List String :=
   (assert (str.contains x \"V\")) (assert (str.contains v \"W\"))
   (assert (str.contains (str.substr v q (- (str.len v) q)) \"W\"))" == ["sat"]
 
+-- The indices of arrays can be strings, and the element at all others need not be the default of its sort.
+#guard ["(assert (= (select a \"\") 1)) (assert (= (select a \"0a\") 2)) (assert (= (select a \"0\") 3))",
+  "(assert (= a (store (store a x 1) y 2))) (assert (= (select a \"ab\") 5))",
+  "(assert (= (select a x) 3)) (assert (= (select a y) 4)) (assert (str.prefixof x y))"].all fun t =>
+    answer ("(declare-const a (Array String Int)) " ++ t) == ["sat"]
+#guard answer "(declare-const a (Array String Int)) (assert (= a (store (store a x 1) y 2))) (assert (= x y))
+  (assert (= (select a x) 1))" == ["unsat"]
+
 -- Terms that always are the same make others the same, for strings of any length.
 #guard ["(distinct (str.contains x (str.replace \"A\" \"A\" y)) (str.contains x y))",
   "(distinct (str.contains (str.++ x \"\") y) (str.contains x (str.++ \"\" y)))",

@@ -130,12 +130,20 @@ def Srt.default : Srt → Option Val
 
 namespace Val
 
+/-- An order of strings, which is that of Logos. The first character that differs decides, and the end of a string
+comes after all characters. -/
+def textBefore : Text → Text → Bool
+  | c :: s, d :: t => c < d || c == d && textBefore s t
+  | _ :: _, [] => true
+  | [], _ => false
+
 /-- An order of indices, which is that of Logos: `0, 1, 2, …, -1, -2, …` for integers. It says
 nothing about sorts whose values contain others. -/
 def before : Val → Val → Bool
   | .bool a, .bool b => !a && b
   | .int m, .int n => if 0 ≤ m then n < 0 || m < n else n < 0 && n < m
   | .real p, .real q => p < q
+  | .text s, .text t => textBefore s t
   | .word u x, .word v y => u == v && x.toNat < y.toNat
   | .element s m, .element t n => s == t && m < n
   | _, _ => false
@@ -182,7 +190,7 @@ end Val
 
 /-- Whether a sort has infinitely many values, if that is easy to see. -/
 def Srt.infinite (sizes : Std.HashMap Nat Nat) : Srt → Bool
-  | .int | .real => true
+  | .int | .real | .string => true
   | .declared s => sizes[s]?.isNone
   | _ => false
 

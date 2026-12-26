@@ -170,6 +170,22 @@ theorem Val.toSmt_ne_regLan (v : Val) (r : SmtRegLan) : v.toSmt ≠ .RegLan r :=
 
 /-! ### Arrays -/
 
+theorem Val.textBefore_sound : ∀ {s t : Text}, textBefore s t = true →
+    SmtValueOrder.Key.lt (SmtValueOrder.seqKey (native_pack_string s))
+      (SmtValueOrder.seqKey (native_pack_string t)) = true
+  | c :: s, d :: t, h => by
+    simp only [textBefore, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [native_pack_string, List.map_cons, native_pack_seq, SmtValueOrder.seqKey, SmtValueOrder.node,
+      SmtValueOrder.fields, SmtValueOrder.Key.lt, SmtValueOrder.valueKey, SmtValueOrder.charKey]
+    rcases h with h | ⟨rfl, h⟩
+    · simp [h, h.ne]
+    · have hlt := textBefore_sound h
+      simp only [native_pack_string] at hlt
+      simp [hlt, SmtValueOrder.Key.lt_ne hlt]
+  | _ :: _, [], _ => by
+    simp [native_pack_string, native_pack_seq, SmtValueOrder.seqKey, SmtValueOrder.node, SmtValueOrder.Key.lt]
+  | [], _, h => by simp [textBefore] at h
+
 theorem Val.before_sound {u v : Val} (h : u.before v = true) :
     native_vcmp u.toSmt v.toSmt = true := by
   have key : ∀ m n : Int, (if 0 ≤ m then n < 0 ∨ m < n else n < 0 ∧ n < m) →
@@ -192,6 +208,10 @@ theorem Val.before_sound {u v : Val} (h : u.before v = true) :
     have hlt : (p : ℝ) < q := by simpa using h
     simp [toSmt, native_vcmp, SmtValueOrder.lt, SmtValueOrder.valueKey, SmtValueOrder.node,
       SmtValueOrder.fields, SmtValueOrder.Key.lt, SmtValueOrder.realKey, hlt, hlt.ne]
+  · next s t =>
+    have hlt := textBefore_sound h
+    simp [toSmt, native_vcmp, SmtValueOrder.lt, SmtValueOrder.valueKey, SmtValueOrder.node,
+      SmtValueOrder.fields, SmtValueOrder.Key.lt, SmtValueOrder.Key.lt_ne hlt, hlt]
   · next u x v y =>
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
     obtain ⟨rfl, h⟩ := h
@@ -320,6 +340,7 @@ theorem Srt.default_toSmt : ∀ {s : Srt} {v : Val}, s.default = some v →
 theorem Srt.infinite_sound {m : Model} {s : Srt} (h : s.infinite m.sizes = true) :
     __smtx_is_finite_type m.sorts s.toSmt = false := by
   cases s <;> simp only [infinite, Bool.false_eq_true] at h
+  · simp [toSmt, __smtx_is_finite_type, __smtx_type_bounded]
   · simp [toSmt, __smtx_is_finite_type, __smtx_type_bounded]
   · simp [toSmt, __smtx_is_finite_type, __smtx_type_bounded]
   · next s =>
