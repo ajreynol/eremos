@@ -2,6 +2,7 @@ import EremosTests.Bits
 import EremosTests.Circuit
 import EremosTests.Core
 import EremosTests.Differences
+import EremosTests.Game
 import EremosTests.Reader
 import EremosTests.Roots
 import EremosTests.Script

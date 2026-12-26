@@ -117,17 +117,112 @@ theorem Cover.attemptRoots_sat {p : Problem} (hp : p.wellFormed = true) {limit m
           · cases h
         · exact ih h
 
+/-! A strategy only says which instances to look at, so nothing has to be known about it. -/
+
+theorem Cover.attemptWith_unsat {p : Problem} (hp : p.wellFormed = true) {strategy : Game.Strategy}
+    {limit : Nat} (h : attemptWith strategy p limit = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+  unfold attemptWith at h
+  split at h
+  · split at h
+    · split at h <;> cases h
+    · cases h
+  · exact conclude_unsat hp h
+
+theorem Cover.attemptWith_sat {p : Problem} (hp : p.wellFormed = true) {strategy : Game.Strategy}
+    {limit : Nat} {m : Model} (h : attemptWith strategy p limit = .sat m) :
+    ∃ M, model_wf M ∧ p.True M := by
+  unfold attemptWith at h
+  split at h
+  · split at h
+    · split at h
+      · next hc =>
+        cases h
+        exact Certificate.check_sound hp hc
+      · cases h
+    · cases h
+  · exact conclude_sat hp h
+
+theorem Cover.attemptBoth_unsat {p : Problem} (hp : p.wellFormed = true) {strategy : Game.Strategy}
+    {limit share more : Nat} (h : attemptBoth strategy p limit share more = .unsat) :
+    ∀ M, model_wf M → ¬ p.True M := by
+  induction more generalizing share with
+  | zero => exact attempt_unsat hp h
+  | succ more ih =>
+    unfold attemptBoth at h
+    split at h
+    · split at h
+      · exact attempt_unsat hp h
+      · split at h
+        · exact ih h
+        · exact attempt_unsat hp h
+    · exact attemptWith_unsat hp h
+
+theorem Cover.attemptBoth_sat {p : Problem} (hp : p.wellFormed = true) {strategy : Game.Strategy}
+    {limit share more : Nat} {m : Model} (h : attemptBoth strategy p limit share more = .sat m) :
+    ∃ M, model_wf M ∧ p.True M := by
+  induction more generalizing share with
+  | zero => exact attempt_sat hp h
+  | succ more ih =>
+    unfold attemptBoth at h
+    split at h
+    · split at h
+      · exact attempt_sat hp h
+      · split at h
+        · exact ih h
+        · exact attempt_sat hp h
+    · exact attemptWith_sat hp h
+
+theorem Cover.attemptMatch_unsat {p : Problem} (hp : p.wellFormed = true) {game : Game.Match}
+    {limit share more : Nat} (h : attemptMatch game p limit share more = .unsat) :
+    ∀ M, model_wf M → ¬ p.True M := by
+  induction more generalizing game share with
+  | zero => exact attempt_unsat hp h
+  | succ more ih =>
+    unfold attemptMatch at h
+    dsimp only at h
+    split at h
+    · exact attemptBoth_unsat hp h
+    · split at h
+      · exact attempt_unsat hp h
+      · split at h
+        · exact ih h
+        · exact attempt_unsat hp h
+
+theorem Cover.attemptMatch_sat {p : Problem} (hp : p.wellFormed = true) {game : Game.Match}
+    {limit share more : Nat} {m : Model} (h : attemptMatch game p limit share more = .sat m) :
+    ∃ M, model_wf M ∧ p.True M := by
+  induction more generalizing game share with
+  | zero => exact attempt_sat hp h
+  | succ more ih =>
+    unfold attemptMatch at h
+    dsimp only at h
+    split at h
+    · exact attemptBoth_sat hp h
+    · split at h
+      · exact attempt_sat hp h
+      · split at h
+        · exact ih h
+        · exact attempt_sat hp h
+
 theorem Cover.engine_sound : Cover.engine.Sound where
   unsat p limits hp h := by
     unfold Cover.engine at h
     dsimp only at h
     repeat' split at h
-    all_goals first | exact attempt_unsat hp h | exact attemptRoots_unsat hp h
+    all_goals
+      first
+      | exact attempt_unsat hp h
+      | exact attemptRoots_unsat hp h
+      | exact attemptMatch_unsat hp h
   sat p limits m hp h := by
     unfold Cover.engine at h
     dsimp only at h
     repeat' split at h
-    all_goals first | exact attempt_sat hp h | exact attemptRoots_sat hp h
+    all_goals
+      first
+      | exact attempt_sat hp h
+      | exact attemptRoots_sat hp h
+      | exact attemptMatch_sat hp h
 
 /-- This engine only suggests models. -/
 theorem Repair.engine_sound : Repair.engine.Sound := by

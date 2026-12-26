@@ -1,3 +1,4 @@
+import Eremos.Cover.Strategy
 import Eremos.Cover.Axioms
 import Eremos.WordRules
 
@@ -292,6 +293,13 @@ structure Graph where
   clauses : Array (Cover × Axiom) := #[]
   /-- How many of these the search has. -/
   stated : Nat := 0
+  /-- What to put for the variables of quantifiers, if a game has found that out. -/
+  strategy : Option Game.Strategy := none
+  /-- For a quantifier in an instance, the one of the problem that it is from, and the terms for the
+  variables that are bound further out there. This is only kept if there is a strategy. -/
+  originals : Std.HashMap Nat (Nat × Env) := {}
+  /-- What the strategy was asked for. -/
+  chosen : Std.HashSet (Nat × List Game.Choice) := {}
   /-- Whether nothing is proven from this graph. Then a new constant shows that a quantifier is
   false. -/
   loose : Bool := false
@@ -1376,6 +1384,11 @@ def instantiate (q : Nat) (terms : List Nat) : GraphM Instance := do
           new := ts :: new
         let found := new.reverse
         modify fun g => { g with patterns := g.patterns.insertIfNew b found }
+      modify fun g =>
+        if g.strategy.isNone || !(g.nodes[a]!.op matches .forall ..) then g
+        else
+          let (first, outer) := g.originals.getD a (a, [])
+          { g with originals := g.originals.insertIfNew b (first, env ++ outer) }
   return { quantifier := q, terms, result, pairs := s.pairs.toList }
 
 /-- A term of a sort, for when it does not matter which. -/

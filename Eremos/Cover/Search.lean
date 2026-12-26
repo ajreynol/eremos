@@ -1,6 +1,7 @@
 import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
 import Eremos.Cover.Core
+import Eremos.Cover.Game
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
 import Eremos.Cover.Nonlinear
@@ -122,6 +123,8 @@ inductive Request where
   /-- The instance for a counterexample, which gives the variables `vars` of `q` values. It has terms
   with exactly these if `exact`, and otherwise the terms that are chosen for some. -/
   | counter (c : Counter) (q : Nat) (vars : List Nat) (exact : Bool) (chosen : Std.HashMap Nat Nat)
+  /-- What a strategy puts for the variables of `q`. -/
+  | choice (q : Nat) (terms : List Game.Choice)
   /-- An equation to split on. -/
   | equation (a b : Nat)
   /-- The equations of which one is true, because the node `d` says that terms are not distinct. -/
@@ -1257,7 +1260,7 @@ def checkLinear : SearchM Unit := do
       (bounds.cutsOf.getD t #[]).foldl (·.visit a s.doms · (seen + i + 1)) bounds
     let bounds := { bounds with seen := size }
     -- Without sums and products, the domains say everything.
-    if bounds.rows.isEmpty && a.powers.isEmpty && a.absurd.isEmpty then { s with bounds } else
+    if bounds.rows.isEmpty && a.powers.isEmpty && a.absurd.isEmpty && !a.repeated then { s with bounds } else
     let absurd := a.absurd.find? fun (_, condition) =>
       condition.all fun (c, b) => s.doms[c]!.itv == .point (if b then 1 else 0)
     let (refutation, bounds) : Option Refutation × Bounds := match absurd with
@@ -2864,6 +2867,14 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       if let some terms ← c.terms vars exact chosen then
         let i ← Graph.instantiate q terms
         covers := covers.push (← add i false, .instance i)
+    | .choice q choices =>
+      let g ← get
+      modify ({ · with current := g.generation[q]! + 1, chosen := g.chosen.insert (q, choices) })
+      let terms ← choices.mapM fun
+        | .number x => Graph.addQuotient x.sum.const x.sum.terms x.den
+        | .flag b => Graph.add ⟨.bool b, []⟩
+      let i ← Graph.instantiate q terms
+      covers := covers.push (← add i false, .instance i)
     | .refute q =>
       let generation := (← get).generation[q]!
       modify ({ · with current := generation })
@@ -3007,6 +3018,16 @@ partial def witnessesOf (g : Graph) (q : Nat) : List Nat :=
   | some made => made.terms ++ witnessesOf g made.result
   | none => []
 
+/-- The instances that a strategy says next, given the values of the nodes. -/
+def choicesFor (g : Graph) (s : Search) (values : Array (Option Val)) : List Request :=
+  match g.strategy with
+  | none => []
+  | some strategy =>
+    let valueOf (i : Nat) : Option Val := values.getD i none <|> g.value i
+    (s.marks.map (·.2)).toList.filterMap fun q => do
+      if !(g.nodes[q]!.op matches .forall ..) || !s.doms[q]!.itv.isTrue then none
+      return .choice q (← strategy.choose g valueOf q)
+
 /-- The most quantifiers to find counterexamples for at one time. -/
 def maxCounters : Nat := 10
 
@@ -3067,6 +3088,8 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
   | (.done (.unknown r), s) | (.done (.hopeless r), s) => (.unknown r, g, s)
   | (.grow requests, s) => next requests g ctx s
   | (.examine b, s) =>
+    let choices := choicesFor g s b.values
+    if !choices.isEmpty then next choices g ctx s else
     let m := g.model.getD (b.model g true)
     let (answer, work) := counterexamples (limit - s.work) g s m b depth
     let s := { s with work := s.work + work, models := s.models + 1 }
@@ -3162,6 +3185,25 @@ partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Mo
 
 end
 
+/-- A model, and why the assertions hold in it by a strategy. That is not checked yet. -/
+def certifyWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Option (Model × Certificate) :=
+  let values := strategy.constants (Graph.ofProblem p)
+  let tables := p.nodes.size.fold (init := {}) fun i _ tables => match p.nodes[i].op with
+    | .const x s => match values.lookup i <|> s.default with
+      | some v => tables.insert ⟨x, [], s⟩ { default := v }
+      | none => tables
+    | _ => tables
+  let m : Model := { tables }
+  let start : Graph := { p.nodes.foldl Graph.push { model := some m } with strategy }
+  let open_ := p.asserts.toList.filter fun a => start.value a != some (.bool true)
+  let (root, start) := (deny open_).run start
+  let q : Problem := { asserts := #[root] }
+  let ctx : Context := { problem := q, added := start.nodes.size, rich := true }
+  let (verdict, last, t) := rounds q limit start 0 #[] ctx {} true 1
+  let c : Certificate := {
+    nodes := last.nodes.extract p.nodes.size, index := last.index, open_, root, steps := t.steps }
+  if verdict matches .refuted then some (m, c) else none
+
 /-- What a search shows, after checking it. -/
 def conclude (p : Problem) : Verdict × Graph × Search → Claim
   | (.refuted, g, s) =>
@@ -3182,5 +3224,42 @@ def attempt (p : Problem) (rich : Bool) (limit : Nat) (completes : Bool := false
   else
     let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich, seeksModels }
     conclude p (rounds p limit { Graph.ofProblem p with completes } 0 #[] ctx {} rich)
+
+/-- Use the strategy of whoever has won the game for a problem. -/
+def attemptWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Claim :=
+  if strategy.holds then match certifyWith strategy p limit with
+    | some (m, c) => if c.check p m then .sat m else .unknown "a certificate was not accepted"
+    | none => .unknown "the strategy was not enough"
+  else
+    let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich := true }
+    conclude p (rounds p limit { Graph.ofProblem p with strategy } 0 #[] ctx {} true)
+
+/-- Take turns between a search that uses a strategy and the usual one, with more and more steps, and at most
+`more` times. -/
+def attemptBoth (strategy : Game.Strategy) (p : Problem) (limit share : Nat) : (more : Nat) → Claim
+  | 0 => attempt p true limit
+  | more + 1 =>
+    match attemptWith strategy p (min limit (4 * share)) with
+    | .unknown _ =>
+      if 4 * share ≥ limit then attempt p true limit
+      else match attempt p true share with
+        | .unknown _ => attemptBoth strategy p limit (8 * share) more
+        | claim => claim
+    | claim => claim
+
+/-- Take turns between the game for a problem and the usual search, with more and more steps. The game goes
+on where it was, and the search starts again. -/
+def attemptMatch (m : Game.Match) (p : Problem) (limit : Nat) (share : Nat := 2000000) :
+    (more : Nat := 12) → Claim
+  | 0 => attempt p true limit
+  | more + 1 =>
+    let m := m.run (min limit share)
+    match m.winner with
+    | some holds => attemptBoth (m.strategy holds) p limit share (more + 1)
+    | none =>
+      if m.stuck || share ≥ limit then attempt p true limit
+      else match attempt p true share with
+        | .unknown _ => attemptMatch m p limit (8 * share) more
+        | claim => claim
 
 end Eremos.Cover

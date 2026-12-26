@@ -1216,6 +1216,63 @@ class Generator:
             lines.append(f"(assert (distinct {' '.join(names)}))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def games(self, most=8):
+        """A question about real numbers with quantifiers that take turns, at most this many inside each other."""
+        rng = self.rng
+        lines = ["(push 1)", "(declare-const r0 Real)", "(declare-const r1 Real)", "(declare-const b0 Bool)"]
+        # Some questions are about one formula with all quantifiers in front.
+        in_front = rng.random() < 0.6
+        near = rng.choice([1, 2, 5, 20])
+
+        def number():
+            n = rng.randint(-near, near)
+            text = rng.choice([f"{abs(n)}.0"] * 4 + [f"(/ {abs(n)} 3)", f"{abs(n)}.5"])
+            return f"(- {text})" if n < 0 else text
+
+        def total(numbers, truths, depth):
+            parts = [rng.choice([lambda: f"(* {number()} {rng.choice(numbers)})", lambda: rng.choice(numbers)])()
+                     for _ in range(rng.randint(1, 3))]
+            if depth > 0 and rng.random() < 0.15:
+                parts.append(f"(ite {atom(numbers, truths, 0)} {total(numbers, truths, 0)} {number()})")
+            if rng.random() < 0.1:
+                parts.append(f"(/ (- {rng.choice(numbers)} {rng.choice(numbers)}) (- 4.0))")
+            return f"(+ {' '.join(parts)} {number()})"
+
+        def atom(numbers, truths, depth=1):
+            if truths and rng.random() < 0.15:
+                return rng.choice(truths)
+            relation = rng.choice(["<=", "<=", "<", ">=", ">", "=", "distinct"])
+            other = number() if rng.random() < 0.6 else total(numbers, truths, depth)
+            return f"({relation} {total(numbers, truths, depth)} {other})"
+
+        def formula(numbers, truths, depth, more):
+            if more > 0 and rng.random() < 0.35:
+                return quantified(numbers, truths, depth, more)
+            if depth == 0:
+                return atom(numbers, truths)
+            a, b = (formula(numbers, truths, depth - 1, more // 2) for _ in range(2))
+            return rng.choice([
+                lambda: f"(and {a} {b})", lambda: f"(or {a} {b})", lambda: f"(or {a} {b})", lambda: f"(and {a} {b})",
+                lambda: f"(not {a})", lambda: f"(=> {a} {b})", lambda: f"(= {a} {b})", lambda: f"(xor {a} {b})",
+                lambda: f"(ite {atom(numbers, truths)} {a} {b})", lambda: f"(ite {a} {b} {atom(numbers, truths)})",
+            ])()
+
+        def quantified(numbers, truths, depth, more):
+            # A name can hide another one, and a variable need not occur.
+            names = rng.sample([f"q{i}" for i in range(8)], rng.choice([1, 1, 1, 2, 3]))
+            sorts = {x: rng.choice(["Real"] * 7 + ["Bool"]) for x in names}
+            numbers = [x for x in numbers if x not in names] + [x for x in names if sorts[x] == "Real"] * 2
+            truths = [x for x in truths if x not in names] + [x for x in names if sorts[x] == "Bool"]
+            variables = " ".join(f"({x} {sorts[x]})" for x in names)
+            inside = quantified if in_front and more > 1 else formula
+            body = inside(numbers, truths, depth, 0 if in_front and more <= 1 else more - 1)
+            return f"({rng.choice(['forall', 'exists'])} ({variables}) {body})"
+
+        for _ in range(rng.choice([1, 1, 2])):
+            free = (["r0", "r1"], ["b0"]) if rng.random() < 0.4 else (["r0"], [])
+            lines.append(f"(assert {quantified(*free, rng.randint(1, 4), rng.randint(1, most))})")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def choices(self):
         """A question about integers that are chosen from a few, most often from literals."""
         rng = self.rng
@@ -1324,6 +1381,10 @@ class Generator:
         rng = self.rng
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
                        "(set-option :incremental true)", "(set-logic ALL)"]
+        # Eremos only treats these as games if all assertions are about real numbers and Booleans, so they
+        # come before any other assertion.
+        for _ in range(8):
+            self.lines += self.games(most=4)
         # These come first, since later ones share assertions with sums.
         for _ in range(0 if self.wired and "Int" not in self.sorts else 10):
             self.lines += self.orders()
@@ -1410,6 +1471,8 @@ class Generator:
                 self.lines += self.sides()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
+        for _ in range(3 if "Real" in self.sorts and self.quantifiers else 0):
+            self.lines += self.games(most=2)
         for _ in range(10 if "Real" in self.sorts and not self.wired else 0):
             self.lines += self.products("Real")
             self.lines += self.roots()

@@ -1127,7 +1127,8 @@ is 17 of the files above, 13 of them in LIA and NIA. Of 180 files without quanti
 3. **Division by `0` in a model.** Its table has no axioms yet, and neither have the selectors of
    other constructors.
 4. **Searches that build on the last one.** Each search for a counterexample starts again from a
-   new graph, although the model has hardly changed.
+   new graph, although the model has hardly changed. Problems about nothing but real numbers and Booleans
+   have a [game](#milestone-5-quantifiers-that-take-turns) instead.
 
 ### Milestone 5: real numbers
 
@@ -1161,20 +1162,64 @@ without real numbers take 0 to 4% more time.
 **What did not help:** covers that say which of two bounds on the same sum implies the other. With
 hundreds of them, the search solved the same problems.
 
-**Results.** On samples of 216 and 215 files from eight logics with real numbers, at 5 seconds:
+**Results.** On samples of 216 and 215 files from eight logics with real numbers, at 5 seconds, by a version
+of Eremos without the [game](#milestone-5-quantifiers-that-take-turns):
 
 | | Sample used for development | Held-out sample |
 | --- | ---: | ---: |
 | Eremos | 159 | 148 |
 | cvc5 1.4.3 (development version), default options | 182 | 168 |
 
-The gap is in `LRA`, for formulas with up to ten alternations of quantifiers, and in `QF_LRA` and
-`QF_RDL`, where covers find 400 to 900 conflicts a second. With
-[circuits](#milestone-3-engines-that-differ), the two solve about as many files without quantifiers.
+The gap is in `LRA`, which the game closes, and in `QF_LRA` and `QF_RDL`, where covers find 400 to 900
+conflicts a second. With [circuits](#milestone-3-engines-that-differ), the two solve about as many files
+without quantifiers.
 
-**What is missing:** a search for a counterexample does not reuse the instances of inner quantifiers
-that an earlier one found, although they could be instances for other values of the outer variables
-too.
+### Milestone 5: quantifiers that take turns
+
+The formulas in `LRA` have up to ten alternations of quantifiers. A search for a counterexample inside a search
+for a counterexample finds few of the instances that these need, and forgets them each time.
+
+**Such a formula is a game,** as in Bjørner and Janota's *Playing with quantified satisfaction* (LPAR 2015). One
+player chooses the variables that exist, and the other one those that are arbitrary. The
+[game](../Eremos/Cover/Game.lean) is about real numbers and Booleans, and other problems do without it:
+
+- **A player looks for a move** with a [small search](../Eremos/Cover/Play.lean) for clauses and a simplex. The
+  conditions that hold for the variables chosen before are assumed.
+- **If there is no move, the other player has won** if some of these conditions hold. Their own variables are
+  eliminated from the conditions, with Fourier and Motzkin's method, or Loos and Weispfenning's if that would
+  take too many. This gives a rule, which says when to choose which bound, and a clause for the loser.
+- **The rules of the winner are a [strategy](../Eremos/Cover/Strategy.lean).** For each quantifier that has to be
+  true in a cell, it says which terms to put for the variables, by the values that the outer ones have there.
+
+**Nothing about the game is proven.** It only proposes instances. An `unsat` is a refutation of these
+instances by covers, and a `sat` is the refutation of a counterexample, so the checker is the same as before.
+In turn with this, the usual search goes on without a strategy, with a quarter as many steps.
+
+**Results.** On 300 held-out files of `LRA`, at 4 seconds, with 20 files at a time:
+
+| | Solved | Within 1 second | Only it, compared with Eremos | Only Eremos |
+| --- | ---: | ---: | ---: | ---: |
+| Eremos | 282 | 279 | | |
+| Eremos without the game | 199 | 177 | 1 | 84 |
+| z3 5.5.0 | 252 | 230 | 3 | 33 |
+| cvc5, safe mode | 236 | 232 | 0 | 46 |
+
+No answers contradict each other. On the 450 files used for development, Eremos solves 427, and 299 without the
+game. There, one rule is enough for half of the files, and seven are enough for nine out of ten.
+
+What these files showed:
+
+- **Only decide what is wrong.** A player who gives every condition a value has pivots with numbers that get
+  longer and longer. If the solution of the simplex already makes a clause true, there is nothing to decide.
+- **Start each move with the original rows,** and with the values of the last position. The rows that many pivots
+  leave have long numbers too.
+- **The sizes need limits.** Formulas of 4 MB took 5.5 GB of memory before there was one for all sums together.
+
+**What is missing:** about 12 of the 23 files that are left for development are won quickly, but covers are slow
+to refute the instances, which are 100 to 240 conditions about real numbers. Most of the time is spent on
+narrowing domains. [Circuits](#milestone-3-engines-that-differ) could refute them, but they have no
+evidence for instances of quantifiers. Integers have no game: in samples of `LIA` and `NIA`, the unsolved files
+have few alternations.
 
 ### Milestone 5: products of real numbers
 
@@ -1483,9 +1528,10 @@ it supports. The others may use 8 GB of memory, and Eremos 4 GB:
 
 z3 solves 87.4 % of all files, and Eremos 86.7 %, with a standard error of 0.6 % for the difference. No
 answers contradict each other. 17 files are solved by Eremos alone, and 104 by some other solver but not by
-Eremos. z3 leads most in QF_S (121 to 112 of 128), QF_NIA (119 to 116 of 164) and LRA (10 to 5
-of 12). In QF_BV, Eremos solves 220 of 233 files, z3 221 and Bitwuzla 229. Eremos leads z3 in ALIA (14 to 7),
-QF_NRA (62 to 57 of 69), QF_LIA (66 to 62) and UFLIA (39 to 36 of 48).
+Eremos. z3 leads most in QF_S (121 to 112 of 128), QF_NIA (119 to 116 of 164) and LRA (10 to 5 of 12, by a
+version without the [game](#milestone-5-quantifiers-that-take-turns)). In QF_BV, Eremos solves 220 of 233
+files, z3 221 and Bitwuzla 229. Eremos leads z3 in ALIA (14 to 7), QF_NRA (62 to 57 of 69), QF_LIA (66 to 62)
+and UFLIA (39 to 36 of 48).
 
 **cvc5 gains more from time.** Between 5 and 20 seconds, it solves 59 more of these files, and Eremos 30.
 Its portfolio tries several strategies in turn, as in the competition. Of 800 held-out files without

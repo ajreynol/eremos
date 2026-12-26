@@ -68,7 +68,10 @@ def engine : Engine where
         | .unknown _ => attemptRoots p limits.steps points
         | result => result
       | result => result
-    else if p.nodes.any fun n => n.op matches .forall .. then attempt p true limits.steps
+    else if p.nodes.any fun n => n.op matches .forall .. then
+      match Game.Match.start p with
+      | some m => attemptMatch m p limits.steps
+      | none => attempt p true limits.steps
     else match attempt p false (min limits.steps (firstLimit * p.nodes.size)) with
       | .unknown _ => attempt p true limits.steps
       | result => result

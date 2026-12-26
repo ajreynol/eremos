@@ -34,10 +34,11 @@ GROUPS = {
         ),
         "Cover search and model construction": (
             "Eremos/Cover/Arithmetic Eremos/Cover/Classes Eremos/Cover/Core "
-            "Eremos/Cover/Differences Eremos/Cover/Engine Eremos/Cover/Graph Eremos/Cover/Heap "
+            "Eremos/Cover/Differences Eremos/Cover/Engine Eremos/Cover/Game Eremos/Cover/Graph "
+            "Eremos/Cover/Heap "
             "Eremos/Cover/Match Eremos/Cover/Model Eremos/Cover/Near Eremos/Cover/Nonlinear "
-            "Eremos/Cover/Project Eremos/RootSteps "
-            "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex "
+            "Eremos/Cover/Play Eremos/Cover/Project Eremos/RootSteps "
+            "Eremos/Cover/Sample Eremos/Cover/Search Eremos/Cover/Simplex Eremos/Cover/Strategy "
                 "Eremos/Cover/Strings"
         ),
         "Circuit search": (

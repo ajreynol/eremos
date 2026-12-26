@@ -91,6 +91,9 @@ inductive Kind where
 end Cause
 
 structure Arithmetic where
+  /-- Whether something is compared that has only one variable but is not that, such as `x + x`. Domains of
+  terms may not say what this implies. -/
+  repeated : Bool := false
   bounds : Array Bound := #[]
   bounded : Array Bounded := #[]
   products : Array Product := #[]
@@ -238,6 +241,12 @@ def extend (a : Arithmetic) (g : Graph) (p : Problem) (start : Nat) (shared : Ar
   let nodes := g.groundFrom start
   for i in nodes do
     let source (upper : Bool) : Source := .relation i upper
+    if p.nodes[i]!.op matches .le | .realLe | .eq then
+      let isRepeated (b : Nat) : Bool := match sorts[b]! with
+        | some .int => linears[b]!.terms matches [_] && linears[b]!.terms != [(b, 1)]
+        | some .real => g.quotients[b]!.sum.terms matches [_] && g.quotients[b]! != .term b
+        | _ => false
+      if !a.repeated && p.nodes[i]!.args.any isRepeated then a := { a with repeated := true }
     match p.nodes[i]! with
     | ⟨.le, _⟩ | ⟨.wordLt, _⟩ =>
       if p.nodes[i]!.op matches .le then a := { a with comparisons := a.comparisons.push i }
