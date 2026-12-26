@@ -835,6 +835,11 @@ and the median file of the samples less than half of what it took.
   time. For integers that are a variable and a number, it now only looks at the two variables. Of 40 files of
   `UFNIA/spec_sharp`, 29 are solved within 10 seconds instead of 25. In 18 other logics it changes nothing.
 
+**The order of operands is not worth a rule.** Terms such as `(s + t) mod p` and `(t + s) mod p` can be told to
+be equal at once, by a number for each term that does not depend on the order of its operands. The search then
+assumes an equation between two such terms first. That solves some rules for bit-vectors in UFNIA in no time, but
+of 936 held-out files of these families only one more, apart from those close to the time limit.
+
 **Candidates for a pattern.** Most patterns have an argument that is known: one without variables,
 or one with a variable that an earlier term of the pattern has bound. Trying all applications of
 the function took up to 40 million tries for half a million matches. An index from a function, one
@@ -1346,6 +1351,13 @@ that. The search first tries a word that is made of shortest words for the parts
 the expression. The [evaluator](../Eremos/Regex.lean) first matches part by part, where each part takes
 the first characters that it can. This finds exactly such words, and has a proof that it is never wrong.
 Of 240 files of that family, 236 are solved with them, and 22 without.
+
+**Where a part is** can be said from the front, from the end, or not at all. If a string has to match
+`[2-9][a-c]+` and its last character is a digit, then this is wrong at each position from the front for another
+reason, and the search would try one length after the other. From the end, one clause rules out all lengths. If a
+part cannot be anywhere, the clause says so, and does not depend on the position. On held-out files of the
+subfamily that needs this most (`add_binary`), 318 of 318 are solved instead of 275. Of 3,000 other held-out
+files with strings, the same number is solved as before.
 
 **Results.** At 5 seconds and 16 files at a time, on 864 held-out files from 25 families, where cvc5
 runs in its safe mode:

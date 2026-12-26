@@ -584,6 +584,38 @@ where
 
 /-! ## Regular expressions for strings -/
 
+/-- Where a part of a string is. -/
+inductive Location where
+  /-- It starts at the position `k`. -/
+  | first (k : Nat)
+  /-- `k` characters come after it. -/
+  | last (k : Nat)
+  /-- Anywhere. -/
+  | inside
+deriving Repr, Inhabited, BEq
+
+namespace Location
+
+/-- What matches the characters before the part, and those after it. -/
+def before : Location → Regex
+  | first k => .mkLoop k k .char
+  | _ => .all
+
+def after : Location → Regex
+  | last k => .mkLoop k k .char
+  | _ => .all
+
+/-- This holds if the part is somewhere else. It starts at `i` and has the length `x`, and the string has the
+length `y`. -/
+def elsewhere (i x y : Linear) : Location → Clause
+  | first k => [.lt i { const := k }, .lt { const := k } i]
+  | last k =>
+    let stop := (i.add x).add { const := k }
+    [.lt stop y, .lt y stop]
+  | inside => []
+
+end Location
+
 /-- What is known of a term. -/
 inductive Form where
   /-- Nothing. -/
@@ -598,8 +630,8 @@ inductive Form where
   | code (n lo hi : Nat)
   /-- It equals the other side of this equation. -/
   | equal (e : Nat) (f : Form)
-  /-- The part `r` of it is not empty, and starts at the position `k`. -/
-  | part (r k : Nat) (f : Form)
+  /-- The part `r` of it is not empty, and is at this place. -/
+  | part (r : Nat) (p : Location) (f : Form)
   /-- Its length is from `lo` to `hi`, or at least `lo`. -/
   | within (lo : Nat) (hi : Option Nat)
   | both (f g : Form)
@@ -648,15 +680,13 @@ def Form.regex (t : TextTables) (i : Nat) : Form → Option (Regex × Clause)
       | some j => (f.regex t j).map fun (r, c) => (r, .is e false :: c)
       | none => none
     | _ => none
-  | .part r k f => match t.node r, t.length r, f.regex t r with
-    | some ⟨.text .substr, [s, j, _]⟩, some x, some (e, c) =>
+  | .part r p f => match t.node r, t.length r, t.length i, f.regex t r with
+    | some ⟨.text .substr, [s, j, _]⟩, some x, some y, some (e, c) =>
       if s = i then
-        let j := t.linear j
-        let position := { const := k }
-        some (.mkAppend (.mkLoop k k .char) (.mkAppend e .all),
-          .atMost x 0 :: .lt j position :: .lt position j :: c)
+        some (.mkAppend p.before (.mkAppend e p.after),
+          .atMost x 0 :: p.elsewhere (t.linear j) x y ++ c)
       else none
-    | _, _, _ => none
+    | _, _, _, _ => none
   | .within lo hi => (t.length i).map fun x => (lengthIn lo hi, outside x lo hi)
   | .both f g => match f.regex t i, g.regex t i with
     | some (r, c), some (s, d) => some (.mkInter r s, c ++ d)

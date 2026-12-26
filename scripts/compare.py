@@ -643,6 +643,39 @@ class Generator:
             lines.append(f"(assert {atom() if rng.random() < 0.8 else f'(or {atom()} {atom()})'})")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def characters(self):
+        """Assertions about short parts of strings that match an expression and can have any length."""
+        rng = self.rng
+        names = ["s0", "s1"][:rng.randint(1, 2)]
+        some = ['(re.range "0" "1")', '(re.range "2" "9")', '(str.to_re "a")', '(str.to_re "ab")', '(re.range "a" "c")']
+
+        def expression():
+            r = rng.choice(some) if rng.random() < 0.6 else f"(re.union {rng.choice(some)} {rng.choice(some)})"
+            r = f"({rng.choice(['re.+', 're.*'])} {r})"
+            return rng.choice([r, r, f"(re.++ {rng.choice(some)} {r})", f"(re.++ {r} {rng.choice(some)})", self.regex(2)])
+
+        def part():
+            x = rng.choice(names)
+            place = rng.choice(["0", "1", "n0", f"(- (str.len {x}) 1)", f"(- (str.len {x}) 2)"])
+            return rng.choice([f"(str.at {x} {place})", f"(str.at {x} {place})", f"(str.substr {x} {place} {rng.randint(1, 3)})"])
+
+        def atom():
+            number = rng.choice([f"(str.to_int {part()})", f"(str.to_int {part()})", f"(str.to_code {part()})",
+                                 f"(+ (str.to_int {part()}) (str.to_int {part()}))"])
+            least = rng.choice(["48", "49", "97", "99"]) if "to_code" in number else str(rng.choice([0, 1, 2, 9, 10, 12]))
+            t = rng.choice([f'(= {part()} "{rng.choice(["0", "1", "7", "a", "b", "ab", "01", "10a"])}")', f"(= {part()} {part()})",
+                            f"({rng.choice(['>=', '<=', '='])} {number} {least})", f"({rng.choice(['>=', '='])} {number} {least})",
+                            f"(str.in_re {part()} {expression()})"])
+            return f"(not {t})" if rng.random() < 0.3 else t
+
+        lines = ["(push 1)", "(declare-const n0 Int)"] + [f"(declare-const {x} String)" for x in names]
+        lines += [f"(assert (str.in_re {x} {expression()}))" for x in names]
+        lines += [f"(assert (<= (str.len {x}) {rng.randint(1, 5)}))" for x in names if rng.random() < 0.4]
+        lines += [f"(assert (> (str.len {x}) {rng.randint(0, 2)}))" for x in names if rng.random() < 0.6]
+        for _ in range(rng.randint(1, 4)):
+            lines.append(f"(assert {atom() if rng.random() < 0.8 else f'(or {atom()} {atom()})'})")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def let(self, sort, depth, scope):
         bindings, inner = [], {s: list(names) for s, names in scope.items()}
         bound = set()
@@ -1350,6 +1383,8 @@ class Generator:
             self.lines += self.multiples()
         for _ in range(12 if "String" in self.sorts else 0):
             self.lines += self.texts()
+            if self.rng.random() < 0.5:
+                self.lines += self.characters()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
         for _ in range(10 if "Real" in self.sorts and not self.wired else 0):

@@ -1566,6 +1566,30 @@ theorem mem_lengthIn {lo : ℕ} {hi : Option ℕ} {s : Text} (hs : s.valid = tru
     refine Language.mem_mul.2 ⟨_, mem_loop_char (Text.valid_take _ hs) ?_ ?_, _,
       Regex.mem_all.2 (valid_drop _ hs), rfl⟩ <;> rw [List.length_take] <;> omega
 
+omit ht in
+/-- A part of the string `s` starts at `j` and has `n` characters. If the clause does not hold, then what is before
+the part and what is after it match. -/
+theorem Location.elsewhere_sound (p : Location) {s : Text} {i x y : Linear} {j n : ℕ} (hs : s.valid = true)
+    (hle : j + n ≤ s.length) (hi : i.eval (numOf v) = j) (hx : x.eval (numOf v) = n)
+    (hy : y.eval (numOf v) = s.length) :
+    Clause.True v (p.elsewhere i x y) ∨
+      s.take j ∈ p.before.language ∧ (s.drop j).drop n ∈ p.after.language := by
+  have hbefore := Text.valid_take j hs
+  have hafter := valid_drop n (valid_drop j hs)
+  cases p with
+  | first k =>
+    simp only [elsewhere, true_cons, true_nil, or_false, true_lt, Linear.eval_const, hi]
+    by_cases h : j = k
+    · refine .inr ⟨mem_loop_char hbefore ?_ ?_, Regex.mem_all.2 hafter⟩ <;> rw [List.length_take] <;> omega
+    · exact .inl (by omega)
+  | last k =>
+    simp only [elsewhere, true_cons, true_nil, or_false, true_lt, Linear.eval_add, Linear.eval_const, hi, hx, hy]
+    by_cases h : j + n + k = s.length
+    · refine .inr ⟨Regex.mem_all.2 hbefore, mem_loop_char hafter ?_ ?_⟩ <;>
+        rw [List.length_drop, List.length_drop] <;> omega
+    · exact .inl (by omega)
+  | inside => exact .inr ⟨Regex.mem_all.2 hbefore, Regex.mem_all.2 hafter⟩
+
 theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s : Text},
     f.regex t i = some (r, c) → v i = textValue s → Clause.True v c ∨ s ∈ r.language
   | .any, i, r, c, s, h, hs => by
@@ -1641,10 +1665,10 @@ theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s 
           · exact .inr h
       · simp at h
     · simp at h
-  | .part r' k f, i, r, c, s, h, hs => by
+  | .part r' p f, i, r, c, s, h, hs => by
     simp only [Form.regex] at h
     split at h
-    · next a j n x e c' hr hx hf =>
+    · next a j n x y e c' hr hx hy hf =>
       split at h
       · next ha =>
         subst ha
@@ -1652,25 +1676,26 @@ theorem Form.regex_sound : ∀ {f : Form} {i : ℕ} {r : Regex} {c : Clause} {s 
         obtain ⟨u, j', m, hu, hj, hm, hr⟩ := of_substr ht hr
         obtain rfl := text_inj hs hu
         have hlen := Text.length_substr s j' m
-        simp only [true_cons, true_atMost, true_lt, Linear.eval_const, linear_eq ht hj,
-          length_eq ht hx hr]
-        by_cases h1 : 0 < (s.substr j' m).length ∧ j' = k
-        · rcases Form.regex_sound hf hr with h | h
-          · exact .inl (.inr (.inr (.inr h)))
-          · right
-            obtain ⟨h1, rfl⟩ := h1
-            split at hlen
-            · omega
-            · have hvalid := ht.valid _ _ hs
-              rw [Text.substr_of_nonneg (by omega), Int.toNat_natCast] at h
-              have hsplit : s = s.take k ++ ((s.drop k).take m.toNat ++ (s.drop k).drop m.toNat) := by
-                rw [List.take_append_drop, List.take_append_drop]
-              rw [Regex.mkAppend_language, Regex.mkAppend_language]
-              rw [hsplit]
-              refine Language.mem_mul.2 ⟨_, mem_loop_char (Text.valid_take _ hvalid) ?_ ?_, _,
-                Language.mem_mul.2 ⟨_, h, _, Regex.mem_all.2 (valid_drop _ (valid_drop _ hvalid)), rfl⟩,
-                rfl⟩ <;> rw [List.length_take] <;> omega
-        · exact .inl (by omega)
+        have hvalid := ht.valid _ _ hs
+        rw [List.cons_append, true_cons, true_append, true_atMost, length_eq ht hx hr]
+        by_cases h1 : (s.substr j' m).length = 0
+        · exact .inl (.inl (by omega))
+        rcases Form.regex_sound hf hr with h | h
+        · exact .inl (.inr (.inr h))
+        split at hlen
+        · omega
+        rw [Text.substr_of_nonneg (by omega)] at h hlen h1
+        have hplace := p.elsewhere_sound (j := j'.toNat) (n := ((s.drop j'.toNat).take m.toNat).length)
+          (v := v) hvalid (by omega) ((linear_eq ht hj).trans (Int.toNat_of_nonneg (by omega)).symm)
+          (by rw [length_eq ht hx hr, Text.substr_of_nonneg (by omega)]) (length_eq ht hy hs)
+        rcases hplace with h2 | ⟨h2, h3⟩
+        · exact .inl (.inr (.inl h2))
+        · right
+          have hsplit : s = s.take j'.toNat ++ ((s.drop j'.toNat).take m.toNat ++
+              (s.drop j'.toNat).drop ((s.drop j'.toNat).take m.toNat).length) := by
+            rw [List.prefix_iff_eq_append.1 (List.take_prefix m.toNat (s.drop j'.toNat)), List.take_append_drop]
+          rw [Regex.mkAppend_language, Regex.mkAppend_language, hsplit]
+          exact Language.mem_mul.2 ⟨_, h2, _, Language.mem_mul.2 ⟨_, h, _, h3, rfl⟩, rfl⟩
       · simp at h
     · simp at h
   | .within lo hi, i, r, c, s, h, hs => by

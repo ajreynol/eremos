@@ -777,6 +777,16 @@ structure Detail where
   lengths : Bool
 deriving Inhabited
 
+/-- Where the part `r` of `t` is, which starts at `i`. If that is given from the end of the string, the axioms can
+be about all lengths. -/
+def placeOf (v : TextView) (t r i : Nat) : Location :=
+  let start := v.graph.linears[i]!
+  let k := (v.value start).toNat
+  let length := (v.graph.lengths.getD t none).getD {}
+  if !length.terms.isEmpty && (start.sub length).terms.isEmpty then
+    .last (v.lengthOf t - k - v.lengthOf r)
+  else .first k
+
 /-- All that is known of a term. The state is how many more terms to look at. -/
 partial def formOf (v : TextView) (detail : Detail) (t : Nat) (seen : List Nat) (depth : Nat) :
     StateM Nat Form := do
@@ -812,7 +822,7 @@ partial def formOf (v : TextView) (detail : Detail) (t : Nat) (seen : List Nat) 
       if let ⟨.text .substr, [s, i, _]⟩ := g.nodes[r]! then
         if s == t && v.matters r && v.lengthOf r > 0 then
           let f ← v.formOf detail r [] (depth - 1)
-          if f != .any then parts := .part r (v.value g.linears[i]!).toNat f :: parts
+          if f != .any then parts := .part r (v.placeOf t r i) f :: parts
     for (u, l) in v.neighbours t do
       if let .equation e := l then
         unless seen.contains u do
@@ -848,7 +858,9 @@ where
       let f ← go (whole <| .both · g) f
       return .both f (← go (whole <| .both f ·) g)
     | .equal e f => return .equal e (← go (whole <| .equal e ·) f)
-    | .part r k f => return .part r k (← go (whole <| .part r k ·) f)
+    | .part r p f =>
+      let p ← if p != .inside && (← attempt (whole (.part r .inside f))) then pure .inside else pure p
+      return .part r p (← go (whole <| .part r p ·) f)
     | f => return f
 
 /-- The codes in a form. -/
@@ -864,7 +876,7 @@ def withCode (n lo hi : Nat) : Form → Form
   | .append f g => .append (withCode n lo hi f) (withCode n lo hi g)
   | .both f g => .both (withCode n lo hi f) (withCode n lo hi g)
   | .equal e f => .equal e (withCode n lo hi f)
-  | .part r k f => .part r k (withCode n lo hi f)
+  | .part r p f => .part r p (withCode n lo hi f)
   | f => f
 
 /-- The ranges of lengths in a form. -/
@@ -884,7 +896,7 @@ where
     | .append f g => return .append (← go f) (← go g)
     | .both f g => return .both (← go f) (← go g)
     | .equal e f => return .equal e (← go f)
-    | .part r k f => return .part r k (← go f)
+    | .part r p f => return .part r p (← go f)
     | f => return f
 
 /-- Where characters start to differ for an expression. -/
