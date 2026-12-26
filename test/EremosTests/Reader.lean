@@ -170,6 +170,22 @@ def v : Node := ⟨.const "v" (.word 4), []⟩
 #guard reads "(forall ((x Int)) (= (f 1) x))" [⟨.var 0 .int, []⟩, int 1, x, ⟨.add, [1, 2]⟩,
   ⟨.eq, [3, 0]⟩, ⟨.forall 0 .int, [4]⟩]
 
+-- Even after a call at level 0, a call under a quantifier must give the same node as
+-- writing out the body there, with z at level 1.
+#guard
+  let action : ReadM Bool := do
+    let some [body, first, nested, expanded] := sexps
+      "(forall ((z Int)) (distinct z y))
+       (f 1)
+       (forall ((x Int)) (or (f 1) (= x 0)))
+       (forall ((x Int)) (or (forall ((z Int)) (distinct z 1)) (= x 0)))"
+      | Reader.malformed "expected four terms"
+    Reader.define "f" [.list [.symbol "y", .symbol "Int"]] (.symbol "Bool") body
+    let _ ← Reader.readAssertion first
+    let i ← Reader.readAssertion nested
+    return i == (← Reader.readAssertion expanded)
+  action.run {} matches .ok (true, _)
+
 /-- The patterns of a term. -/
 def patterns (text : String) : Option (Array (Nat × List Nat)) :=
   match readProblem text with

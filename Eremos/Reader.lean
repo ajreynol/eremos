@@ -76,9 +76,9 @@ structure Builder where
   declaredSorts : Nat := 0
   /-- The patterns of quantifiers, as in `Problem`. -/
   patterns : Array (Nat × List Nat) := #[]
-  /-- The results of applying defined functions, so that none is computed twice.
-  Valid for the current `globals`. -/
-  calls : Std.HashMap (String × List Nat) Nat := {}
+  /-- Results of calls to defined functions, keyed by name, arguments and depth.
+  Quantifiers in the body bind variables from that depth on. Valid for the current `globals`. -/
+  calls : Std.HashMap (String × List Nat × Nat) Nat := {}
   /-- What names stood for where each function with parameters was defined. -/
   scopes : Array Names := #[]
   /-- If the body of a definition is read only to check it: the sorts of the nodes that names can
@@ -609,7 +609,7 @@ inductive Task where
   each pattern. -/
   | quantify (exist : Bool) (depth : Nat) (sorts : List Srt) (patterns : List Nat)
   /-- Check the sort of a call's result and remember it. From here on, names stand for `names`. -/
-  | return (f : String) (args : List Nat) (result : Srt) (names : Names)
+  | return (f : String) (args : List Nat) (depth : Nat) (result : Srt) (names : Names)
   | bind (names : List String) (body : Sexp) (locals : Locals)
   | name (s : String)
   /-- Say that terms are distinct, where that has to be true. -/
@@ -920,17 +920,17 @@ def run : List Task → (done : List Item) → ReadM Item
     for (_, srt) in params, a in args do
       if b.sorts[a]? != some srt then
         malformed s!"the arguments of {Sexp.quote f} have the wrong sorts"
-    if let some i := b.calls[(f, args)]? then run tasks (.term i :: done)
+    if let some i := b.calls[(f, args, depth)]? then run tasks (.term i :: done)
     else
       let locals := { names := .ofList ((params.map (·.1)).zip (args.map Item.term)), depth }
       let names ← enter scope
-      run (.read body locals :: .return f args result names :: tasks) done
-  | .return f args result names :: tasks, done => do
+      run (.read body locals :: .return f args depth result names :: tasks) done
+  | .return f args depth result names :: tasks, done => do
     modify fun b => { b with globals := names.globals, sortNames := names.sortNames }
     if let i :: _ := (← popArgs 1 done).1 then
       if (← get).sorts[i]? != some result then
         malformed s!"the definition of {Sexp.quote f} has the wrong sort"
-      modify fun b => { b with calls := b.calls.insert (f, args) i }
+      modify fun b => { b with calls := b.calls.insert (f, args, depth) i }
     run tasks done
   | .bind names body locals :: tasks, done => do
     let (values, done) := popItems names.length done
