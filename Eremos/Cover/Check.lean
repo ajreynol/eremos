@@ -89,6 +89,7 @@ structure Root where
   doms : Array Dom
   /-- Some domain is empty. -/
   empty : Bool := false
+deriving Inhabited
 
 namespace Root
 

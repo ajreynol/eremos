@@ -22,7 +22,8 @@ def roots (t : Context) : Array Nat :=
 /-- For each constant, a node with the same value, and the equation that says so. -/
 private def candidates (t : Context) (roots : Array Nat) : Array (Option (Nat × Nat)) := Id.run do
   let nodes := t.problem.nodes
-  let isOpen (i : Nat) : Bool := nodes[i]!.op matches .const .. | .apply .. && !t.isElement i
+  let isOpen (i : Nat) : Bool :=
+    nodes[i]!.op matches .const .. | .apply .. && !t.isElement i && !t.isNumber i
   let mut replaced := Array.replicate nodes.size none
   for a in roots do
     if t.isTrue a then
@@ -96,6 +97,8 @@ structure Planner where
   links : Array Nat := #[]
   /-- Nodes that say that terms are distinct. -/
   distincts : Array Nat := #[]
+  /-- Nodes that say something about sums of numbers: comparisons, equations, choices and the like. -/
+  sums : Array Nat := #[]
   /-- For terms on the paths that explained why others are equal, up to three neighbors there. With
   three, different paths meet at the term. -/
   neighbors : Std.HashMap Nat (List Nat) := {}
@@ -119,16 +122,17 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   | some i => (i, s)
   | none =>
     let { context, index, replaced, state, steps, waiting, calls, equations, indices, arrays,
-          elements, links, distincts, neighbors, hits } := s
-    let { problem, sorts, known, sums } := context
+          elements, links, distincts, sums := all, neighbors, hits } := s
+    let { problem, sorts, known, sums, tables, root, index := places } := context
     let { nodes, asserts, patterns } := problem
     let { values, isRefuted } := known
     let i := nodes.size
     (i, {
       context := { problem := { nodes := nodes.push n, asserts, patterns }, sorts := sorts.push sort
-                   known := { values := values.push none, isRefuted }, sums }
+                   known := { values := values.push none, isRefuted }, sums, tables, root
+                   index := places }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
-      steps, waiting, calls, equations, indices, arrays, elements, links, distincts,
+      steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
       neighbors, hits })
 
 /-- A node that says that two terms are equal. -/
@@ -158,6 +162,25 @@ def visitElement (s : Planner) (i : Nat) : Planner :=
     match s.context.problem.nodes[i]! with
     | ⟨.ite, args⟩ => { s with waiting := s.waiting ++ args.toArray }
     | _ => s.visitCall i
+
+/-- Look at a number. A remainder needs a term that says what it is. -/
+def visitNumber (s : Planner) (i : Nat) : Planner :=
+  if s.state.get! i != 0 then s
+  else
+    let s := { s with state := s.state.set! i 2 }
+    let n := s.context.problem.nodes[i]!
+    match n with
+    | ⟨.mod k, [a]⟩ =>
+      let (q, s) := s.add ⟨.div k, [a]⟩ .int
+      let (c, s) := s.add ⟨.int (-k), []⟩ .int
+      let (t, s) := s.add ⟨.mul, [c, q]⟩ .int
+      let (t, s) := s.add ⟨.add, [a, t]⟩ .int
+      let (e, s) := s.add ⟨.eq, [i, t]⟩ .bool
+      { s with waiting := ((s.waiting.push a).push q).push e, sums := s.sums.push i }
+    | ⟨.apply .., _⟩ => s.visitCall i
+    | ⟨.ite, _⟩ | ⟨.div _, _⟩ | ⟨.floor, _⟩ | ⟨.add, _⟩ | ⟨.realAdd, _⟩ =>
+      { s with waiting := s.waiting ++ n.args.toArray, sums := s.sums.push i }
+    | _ => { s with waiting := s.waiting ++ n.args.toArray }
 
 /-- Look at the terms in an array later, so that its value can be computed. -/
 partial def visitArray (s : Planner) (a : Nat) : Planner :=
@@ -205,7 +228,16 @@ def rule (s : Planner) (i : Nat) : Step × List Nat × Planner :=
       let (e, s) := s.equation x y
       if e != i then (.same i e .mirrored, [e], s) else
       (.node i, [], { s with links := s.links.push i, waiting := (s.waiting.push x).push y })
+    else if s.context.isNumber x then
+      -- Two numbers are equal if none is less.
+      let op : Op := if s.context.sort x == some .real then .realLe else .le
+      let (j, s) := s.add ⟨op, [x, y]⟩ .bool
+      let (k, s) := s.add ⟨op, [y, x]⟩ .bool
+      (.node i, [], { s with
+        sums := s.sums.push i, waiting := (((s.waiting.push x).push y).push j).push k })
     else (.node i, [x, y], s)
+  | none, ⟨.le, [x, y]⟩ | none, ⟨.realLe, [x, y]⟩ =>
+    (.node i, [], { s with sums := s.sums.push i, waiting := (s.waiting.push x).push y })
   | none, ⟨.distinct, args⟩ =>
     (.node i, [], { s with distincts := s.distincts.push i, waiting := s.waiting ++ args.toArray })
   | none, n => (.node i, n.args, s)
@@ -234,13 +266,20 @@ partial def visit (s : Planner) (root : Nat) : Planner := Id.run do
         for a in needed do if s.state.get! a == 0 then stack := stack.push (a, none)
   return s
 
+/-- Ask whether an integer is at most the one before `x`, which is its value but not an integer. -/
+def split (s : Planner) (t : Nat) (x : Rat) : Planner :=
+  let (k, s) := s.add ⟨.int x.floor, []⟩ .int
+  let (e, s) := s.add ⟨.le, [t, k]⟩ .bool
+  { s with waiting := s.waiting.push e }
+
 /-- Plan the steps for all terms that wait. -/
 partial def visitAll (s : Planner) : Planner :=
   if s.waiting.isEmpty then s
   else
     let i := s.waiting.back!
     let s := { s with waiting := s.waiting.pop }
-    (if s.context.isElement i then s.visitElement i else s.visit i).visitAll
+    (if s.context.isElement i then s.visitElement i
+      else if s.context.isNumber i then s.visitNumber i else s.visit i).visitAll
 
 end Planner
 

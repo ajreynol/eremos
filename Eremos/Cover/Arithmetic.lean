@@ -166,12 +166,13 @@ def boundOf (scale const : Int) : Bool × Limit :=
 def realBoundOf (scale const : Int) (strict : Bool) : Bool × Limit :=
   (0 < scale, { value := mkRat (if 0 < scale then -const else const) scale.natAbs, strict })
 
-/-- Add the bound that a source gives when a Boolean has some value. -/
+/-- Add the bound that a source gives when a Boolean has some value. `known` has the values that other
+terms always have. -/
 def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linears : Array Linear) (source : Source)
-    (condition : Option (Nat × Bool)) : Arithmetic :=
+    (condition : Option (Nat × Bool)) (known : Nat → Dom := fun _ => .any) : Arithmetic :=
   let get (t : Nat) : Dom := match condition with
-    | some (c, b) => if c == t then .bool b else .any
-    | none => .any
+    | some (c, b) => if c == t then .bool b else known t
+    | none => known t
   match inequality p sorts linears get source with
   | none => a
   | some x =>
@@ -185,10 +186,10 @@ def addBound (a : Arithmetic) (p : Problem) (sorts : Array (Option Srt)) (linear
 
 /-- The same for a source about real numbers. -/
 def addRealBound (a : Arithmetic) (p : Problem) (g : Graph) (source : RealSource)
-    (condition : Option (Nat × Bool)) : Arithmetic :=
+    (condition : Option (Nat × Bool)) (known : Nat → Dom := fun _ => .any) : Arithmetic :=
   let get (t : Nat) : Dom := match condition with
-    | some (c, b) => if c == t then .bool b else .any
-    | none => .any
+    | some (c, b) => if c == t then .bool b else known t
+    | none => known t
   match realInequality p g.sorts g.linears g.quotients get source with
   | none => a
   | some x =>
@@ -349,6 +350,8 @@ structure Replaced where
   lower : Bool
   old : Option Limit
   why : Nat
+  /-- Where the entry for the bound before is, plus one, or `0`. -/
+  before : Nat := 0
 deriving Inhabited
 
 /-- The bounds that hold in the current cell. -/
@@ -366,6 +369,9 @@ structure Bounds where
   whyLo : Array Cause := #[]
   whyHi : Array Cause := #[]
   replaced : Array Replaced := #[]
+  /-- For each lower bound (`2 * v + 1`) and upper bound (`2 * v`), where its last entry in `replaced`
+  is, plus one, or `0`. -/
+  last : Array Nat := #[]
   /-- How much of the search's trail has been looked at. -/
   seen : Nat := 0
   /-- A variable whose bounds contradict each other. -/
@@ -443,6 +449,8 @@ def backtrack (s : Bounds) (time : Nat) : Bounds := Id.run do
     s := s.putBound r.var r.lower r.old false
     s := if r.lower then { s with whyLo := s.whyLo.set! r.var r.why }
       else { s with whyHi := s.whyHi.set! r.var r.why }
+    let place := if r.lower then 2 * r.var + 1 else 2 * r.var
+    s := { s with last := s.last.set! place r.before }
   return s
 
 def tighten (s : Bounds) (v : Nat) (lower : Bool) (b : Limit) (why time : Nat) : Bounds :=
@@ -453,8 +461,13 @@ def tighten (s : Bounds) (v : Nat) (lower : Bool) (b : Limit) (why time : Nat) :
       else Span.isEmpty ⟨s.simplex.lo[v]!, some b⟩
     let clash := if empty then some v else s.clash
     let oldWhy := if lower then s.whyLo[v]! else s.whyHi[v]!
+    let place := if lower then 2 * v + 1 else 2 * v
+    let last := if place < s.last.size then s.last
+      else s.last ++ Array.replicate (2 * s.whyLo.size - s.last.size) 0
+    let before := last[place]!
     let s := { s with
-      replaced := s.replaced.push { time, var := v, lower, old, why := oldWhy }, clash }
+      replaced := s.replaced.push { time, var := v, lower, old, why := oldWhy, before }, clash }
+    let s := { s with last := last.set! place s.replaced.size }
     let s := if lower then { s with whyLo := s.whyLo.set! v why }
       else { s with whyHi := s.whyHi.set! v why }
     s.putBound v lower (some b) true
@@ -550,9 +563,9 @@ def refuteReal (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom)
       weights).isFalse
   return { facts, reason := if linear then .real weights else .product weights }
 
-/-- Whether the inequalities have a solution, with at most `fuel` pivots. -/
-def check (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (fuel : Nat) :
-    Option Refutation × Bounds := Id.run do
+/-- Look for a solution, with at most `fuel` pivots, or for bounds that contradict each other: each has a
+weight, its variable, and whether it is the lower one. -/
+def contradiction (s : Bounds) (fuel : Nat) : List (Nat × Nat × Bool) × Bounds := Id.run do
   let mut s := s
   let mut cycle : List Nat := []
   if s.differences.enabled && s.clash.isNone then
@@ -561,31 +574,30 @@ def check (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (fuel : N
     let (outcome, d, work) := differences.solve
     s := { s with differences := d, simplex := { s.simplex with work := s.simplex.work + work } }
     match outcome with
-    | .feasible => return (none, s)
+    | .feasible => return ([], s)
     | .cycle bounds => cycle := bounds
     | .tooLarge => s := s.leaveDifferences
   let (outcome, simplex) :=
     if s.clash.isSome || !cycle.isEmpty then (.limit, s.simplex) else s.simplex.solve fuel
   s := { s with simplex }
-  let (lo, hi) := (simplex.lo, simplex.hi)
-  -- Weights for bounds: the variable, whether it is its lower bound, and the bound.
+  if let some v := s.clash then return ([(1, v, true), (1, v, false)], s)
+  if !cycle.isEmpty then return (cycle.map fun k => (1, k / 2, k % 2 == 1), s)
+  let .infeasible r lower := outcome | return ([], s)
+  let row := simplex.rows[r]!
+  let mut found := [(row.den.natAbs, row.basic, lower)]
+  for k in [0:row.vars.size] do
+    let c := row.coeffs[k]!
+    found := (c.natAbs, row.vars[k]!, (0 < c) != lower) :: found
+  return (found, s)
+
+/-- Whether the inequalities have a solution, with at most `fuel` pivots. -/
+def check (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (fuel : Nat) :
+    Option Refutation × Bounds := Id.run do
+  let (found, s) := s.contradiction fuel
+  if found.isEmpty then return (none, s)
+  let (lo, hi) := (s.simplex.lo, s.simplex.hi)
   let number (l : Option Limit) : Int := (l.map (·.value.num)).getD 0
-  let mut found : List (Nat × Nat × Bool × Int) := []
-  if let some v := s.clash then
-    found := [(1, v, true, number lo[v]!), (1, v, false, number hi[v]!)]
-  else if !cycle.isEmpty then
-    found := cycle.map fun k =>
-      let (v, low) := (k / 2, k % 2 == 1)
-      (1, v, low, number (if low then lo else hi)[v]!)
-  else if let .infeasible r lower := outcome then
-    let row := simplex.rows[r]!
-    found := [(row.den.natAbs, row.basic, lower, number (if lower then lo else hi)[row.basic]!)]
-    for k in [0:row.vars.size] do
-      let c := row.coeffs[k]!
-      let v := row.vars[k]!
-      let low := (0 < c) != lower
-      found := (c.natAbs, v, low, number (if low then lo else hi)[v]!) :: found
-  else return (none, s)
+  let found := found.map fun (w, v, low) => (w, v, low, number (if low then lo else hi)[v]!)
   let isInteger : Nat × Nat × Bool × Int → Bool := fun (_, v, low, _) =>
     let k := (if low then s.whyLo else s.whyHi)[v]!
     match k.kind with
@@ -621,6 +633,68 @@ def check (s : Bounds) (a : Arithmetic) (g : Graph) (doms : Array Dom) (fuel : N
       weights := (w, .bound b.node bound upper) :: weights
       facts := (b.node, .num (if upper then .atMost bound else .atLeast bound)) :: facts
   return (some { facts, reason := .linear weights }, s)
+
+/-- A bound in a contradiction. -/
+structure Used where
+  weight : Nat
+  var : Nat
+  lower : Bool
+  value : Limit
+  why : Cause
+  /-- Where in `replaced` the bound before it is, plus one, or `0`. -/
+  before : Nat
+deriving Inhabited
+
+/-- Replace bounds that contradict each other by older ones for the same variables, as long as they still
+do. The first bounds of a problem hold always, so that they need no condition, and it is best to have
+as many of these as possible. What is left is used for bounds that are newer. The bounds in `fixed`
+are assumed and stay as they are. -/
+def weaken (s : Bounds) (found : List (Nat × Nat × Bool)) (fixed : List Used := []) : Array Used := Id.run do
+  let here : List Used := found.filterMap fun (weight, var, lower) => do
+    let value ← if lower then s.simplex.lo[var]! else s.simplex.hi[var]!
+    return { weight, var, lower, value, why := (if lower then s.whyLo else s.whyHi)[var]!
+             before := s.last.getD (if lower then 2 * var + 1 else 2 * var) 0 }
+  let mut all := (fixed ++ here).toArray
+  -- The lower bounds together are more than the upper ones by this much.
+  let mut rest : Rat := 0
+  for b in all do
+    let x := Rational.mul b.weight b.value.value
+    rest := if b.lower then Rational.add rest x else Rational.add rest (-x)
+  if rest ≤ 0 then return all
+  -- How much it costs to go back to a value.
+  let cost (b : Used) (l : Limit) : Rat :=
+    Rational.mul b.weight (if b.lower then Rational.add b.value.value (-l.value)
+      else Rational.add l.value (-b.value.value))
+  -- The first bound of a variable that depends on nothing, if there is one.
+  let mut oldest : Array (Rat × Nat × Used) := #[]
+  for k in [0:all.size] do
+    let b := all[k]!
+    let mut place := b.before
+    let mut best : Option Used := none
+    while place != 0 do
+      let r := s.replaced[place - 1]!
+      if let some old := r.old then
+        best := some { b with value := old, why := r.why, before := r.before }
+      place := r.before
+    if let some o := best then oldest := oldest.push (cost b o.value, k, o)
+  for (c, k, o) in oldest.qsort (fun x y => x.1 < y.1) do
+    if c < rest then
+      rest := Rational.add rest (-c)
+      all := all.set! k o
+  -- One step at a time for the others, the newest first.
+  let time (b : Used) : Nat := if b.before == 0 then 0 else s.replaced[b.before - 1]!.time
+  let order := (Array.range all.size).qsort fun i j => time all[i]! > time all[j]!
+  for k in order do
+    for _ in [0:20] do
+      let b := all[k]!
+      if b.before == 0 then break
+      let r := s.replaced[b.before - 1]!
+      let some old := r.old | break
+      let c := cost b old
+      if rest ≤ c then break
+      rest := Rational.add rest (-c)
+      all := all.set! k { b with value := old, why := r.why, before := r.before }
+  return all
 
 /-- The variable for an expression that is not constant, and its scale. All its terms have
 variables. -/

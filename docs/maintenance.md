@@ -114,7 +114,10 @@ an operator on words, its proof in `circuit_reads` in
 [its counterpart](../verification/EremosProofs/Circuit/Wires.lean), and the operator in `handles` in
 [`Engine.lean`](../Eremos/Circuit/Engine.lean). Without them it leaves these problems to the others.
 What holds for equal arguments, or needs a reason, is not a circuit. It is a `Step` or a `Fact`, which
-says why it holds, so that the checker can see it.
+says why it holds, so that the checker can see it. For an operator on numbers, the fact `cell` can use any
+reason that covers have, and `law` any axiom. What is left is to tell
+[`Numbers.lean`](../Eremos/Circuit/Numbers.lean) which bounds it gives, and `Planner.visitNumber` which
+terms its axioms need.
 
 If an operator does something simple to each bit, also say what its bit at a position is, for
 positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)

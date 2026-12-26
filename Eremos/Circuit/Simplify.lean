@@ -42,6 +42,8 @@ structure Simplifier where
   isOpen : Bool := false
   /-- For the entries of `removed`, all clauses that had the variable, with their numbers. -/
   kept : Array (Array (Array Nat × Nat)) := #[]
+  /-- For each variable, `1` if it has to stay. -/
+  frozen : ByteArray := .empty
   /-- Clauses that may imply others. -/
   agenda : Array Nat := #[]
   isWaiting : ByteArray := .empty
@@ -332,7 +334,7 @@ def resolvents (s : Simplifier) (l : Nat) (positive negative : Array Nat) (limit
 /-- Eliminate a variable, if that does not add clauses. -/
 def eliminate (s : Simplifier) (v : Nat) : Simplifier := Id.run do
   let l := 2 * v
-  if s.value.get! l != 0 then return s
+  if s.value.get! l != 0 || (v < s.frozen.size && s.frozen.get! v == 1) then return s
   let positive := s.occurs[l]!.filter fun i => !s.isGone i
   let negative := s.occurs[l + 1]!.filter fun i => !s.isGone i
   let mut s := { s with occurs := (s.occurs.set! l positive).set! (l + 1) negative }
@@ -375,12 +377,13 @@ def normalize (c : Array Nat) : Option (Array Nat) :=
 
 /-- Clauses to simplify. The first of them has the number `1` in the log. Everything after this can
 rely on it that no clause has a variable twice. -/
-def start (vars : Nat) (clauses : Array (Array Nat)) (isOpen : Bool) : Simplifier := Id.run do
+def start (vars : Nat) (clauses : Array (Array Nat)) (isOpen : Bool) (frozen : ByteArray) :
+    Simplifier := Id.run do
   let mut s : Simplifier := {
     occurs := Array.replicate (2 * vars) #[], counts := Array.replicate (2 * vars) 0
     value := ⟨Array.replicate (2 * vars) 0⟩, marks := ⟨Array.replicate (2 * vars) 0⟩
     units := Array.replicate vars 0, log := { given := clauses.size }, order := .ofSize vars
-    isOpen }
+    isOpen, frozen }
   let mut id := 0
   for c in clauses do
     id := id + 1
@@ -392,9 +395,9 @@ def start (vars : Nat) (clauses : Array (Array Nat)) (isOpen : Bool) : Simplifie
           s := { s with log }.add d shorter
   return s
 
-def run (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Bool := false) :
-    Simplifier := Id.run do
-  let mut s := (start vars clauses isOpen).subsumeAll limit
+def run (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Bool := false)
+    (frozen : ByteArray := .empty) : Simplifier := Id.run do
+  let mut s := (start vars clauses isOpen frozen).subsumeAll limit
   for v in [0:vars] do s := s.enqueue v
   s := (s.eliminateAll limit).subsumeAll limit
   -- What is true must have been used, even if the time is over.

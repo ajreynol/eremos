@@ -1,5 +1,6 @@
 import Eremos.Circuit.Clauses
 import EremosProofs.Circuit.Steps
+import EremosProofs.Cover.Check
 import Std.Tactic.BVDecide.LRAT
 
 /-!
@@ -527,6 +528,60 @@ theorem Fact.clauses_hold (f : Fact) : ∀ c ∈ f.clauses (Context.of p) b, Cla
             | false => exact ⟨m, by simp, h₂.2 (by simpa [hv] using h₁)⟩
           · simp
         · simp
+    · simp
+  | cell parts reasons =>
+    unfold Fact.clauses
+    dsimp only
+    split
+    · next hempty =>
+      split
+      · next all hall =>
+        intro d hd
+        rw [List.mem_singleton] at hd
+        subst hd
+        by_contra hno
+        have hroot : Cover.Cell.Has ⟨(Context.of p).root.get, {}, (Context.of p).root.get.empty⟩
+            (p.den M) := (Cover.sorts_has hM).cell
+        rw [← List.foldl_map (f := fun q : Nat × Bool => (q.1, Dom.bool q.2))
+          (g := fun (c : Cover.Cell) (q : Nat × Dom) => c.meet q.1 q.2)] at hempty
+        refine absurd hempty ?_
+        rw [Bool.not_eq_true]
+        refine (Cover.replay_has hp hM (by simp) reasons (hroot.foldl _ ?_)).1
+        intro q hq
+        obtain ⟨⟨i, v⟩, hi, rfl⟩ := List.mem_map.1 hq
+        obtain ⟨l, hl, hle⟩ := Problem.exists_of_mem (forall₂_of_mapM hall).flip _ hi
+        have hvalue := literalOf_spec hb hle
+        have hfalse : literalValue a b.gates l = false := by
+          by_contra hne
+          exact hno ⟨l, by simpa using hl, by simpa using hne⟩
+        rw [hfalse] at hvalue
+        simpa [hvalue] using Dom.mem_bool.2 rfl
+      · simp
+    · simp
+  | law i parts =>
+    unfold Fact.clauses
+    dsimp only
+    split
+    · next n hn =>
+      split
+      · next hmem =>
+        split
+        · next all hall =>
+          intro d hd
+          rw [List.mem_singleton] at hd
+          subst hd
+          obtain ⟨hi, hin⟩ := Array.getElem?_eq_some_iff.1 hn
+          subst hin
+          obtain ⟨q, hq, hv⟩ := Cover.axiomsOf_sound hp hM hi _ (List.contains_iff_mem.1 hmem)
+          obtain ⟨⟨k, v⟩, hk, rfl⟩ := List.mem_map.1 hq
+          obtain ⟨l, hl, hle⟩ := Problem.exists_of_mem (forall₂_of_mapM hall).flip _ hk
+          refine ⟨l, by simpa using hl, ?_⟩
+          have hvalue := literalOf_spec hb hle
+          dsimp only at hv
+          rw [hvalue, Dom.mem_bool] at hv
+          cases v <;> simpa using hv
+        · simp
+      · simp
     · simp
 
 end

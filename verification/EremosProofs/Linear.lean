@@ -896,6 +896,15 @@ theorem simpleInequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
           cases h
           exact compare_sound (by rw [hl, hl, numOf, hr, numOf])
         · cases h
+    · next a b hn =>
+      obtain ⟨hi, hn⟩ := Array.getElem?_eq_some_iff.1 hn
+      have hspec := hp _ hi
+      rw [hn] at hspec
+      obtain ⟨x, y, hargs, hr⟩ := spec_add hspec
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      cases h
+      exact compare_sound (by rw [Linear.eval_add, hl, hl, hl, numOf_numeral hargs.1,
+        numOf_numeral hargs.2, numOf_numeral hr])
     · next k a hn =>
       obtain ⟨hi, hn⟩ := Array.getElem?_eq_some_iff.1 hn
       have hspec := hp _ hi

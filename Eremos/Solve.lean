@@ -35,7 +35,7 @@ def engines : List Engine := [Repair.engine, Cover.engine, Circuit.engine]
 in each one, so the earlier rounds hardly count. -/
 def Engine.inRound (e : Engine) (round : Nat) : Engine :=
   { e with run := fun p limits =>
-      e.run p { limits with steps := min (min limits.steps e.most) (e.first * 8 ^ round) } }
+      e.run p { limits with steps := min (min limits.steps e.most) (e.first p * 8 ^ round) } }
 
 /-- Run rounds until an engine answers or each has had all the steps that it may do. The last one
 that is left gets them at once. -/
@@ -45,7 +45,7 @@ def runRounds (p : Problem) (limits : Limits) (es : List Engine) (round : Nat) :
   | more + 1 =>
     match runEngines p limits (es.map (·.inRound round)) [] with
     | (.unknown reason, hopeless) =>
-      match es.filter fun e => e.first * 8 ^ round < min limits.steps e.most &&
+      match es.filter fun e => e.first p * 8 ^ round < min limits.steps e.most &&
           !hopeless.contains e.name with
       | [] => .unknown reason
       | [e] => (runEngines p limits [e] []).1

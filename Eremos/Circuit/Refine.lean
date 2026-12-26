@@ -1,4 +1,5 @@
 import Eremos.Circuit.Classes
+import Eremos.Circuit.Numbers
 
 /-!
 # What a model of the clauses says about arrays and functions
@@ -36,6 +37,8 @@ structure Guess where
   rows : Std.HashMap Nat (List (Val × Val)) := {}
   /-- Which terms of declared sorts are equal. -/
   classes : Classes
+  /-- What gives numbers a value. -/
+  numbers : Numbers := {}
 
 namespace Guess
 
@@ -48,6 +51,7 @@ def value (g : Guess) (i : Nat) : Option Val :=
     some (.word w (.ofNat w (bits.toArray.foldr (init := 0) fun r n => 2 * n + (get r).toNat)))
   | _ => match g.planner.context.sort i with
     | some (.declared s) => some (.element s (g.classes.find i))
+    | some .int | some .real => g.numbers.value i
     | _ => none
 
 /-- The value of an array. `done` has those that are known. -/
@@ -104,7 +108,8 @@ partial def Guess.close (g : Guess) : Guess := Id.run do
     g := { g with classes := next.compress }
   return g
 
-/-- A fact that says that two calls are equal if their arguments are, and the terms that it needs. -/
+/-- A fact that says that two calls are equal if their arguments are, and the terms that it needs.
+`isArray` says that they have no wires, so that an equation has to say so. -/
 private def congruence (s : Planner) (m n : Nat) (isArray : Bool) : Fact × Planner := Id.run do
   let nodes := s.context.problem.nodes
   let mut s := s
@@ -165,11 +170,11 @@ private def differences (u v : Val) : List Val :=
   ((one u v).take 20 ++ (one v u).take 20).eraseDups
 
 /-- Look for facts that a guess violates. `old` are those that the search knows. -/
-def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray)
+def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray) (numbers : Numbers)
     (old : Std.HashSet Fact) : Verdict := Id.run do
   let hasElements := !s.elements.isEmpty
   let nodes := s.context.problem.nodes
-  let g : Guess := { planner := s, done, gates
+  let g : Guess := { planner := s, done, gates, numbers
                      classes := { parent := if hasElements then Array.range nodes.size else #[] } }
   let g := if hasElements then g.close else g
   let mut s := s
@@ -191,7 +196,7 @@ def judge (s : Planner) (done : Array (Option Bundle)) (gates : ByteArray)
         if let some e := g.value c then rows := rows.insert a ((i, e) :: rows.getD a [])
     | some m =>
       if m != c && (isArray || g.value m != g.value c) then
-        let mut (new, s') := congruences s m c isArray old
+        let mut (new, s') := congruences s m c (isArray || s.context.isNumber c) old
         if nodes[c]!.args.any s.context.isElement then
           -- The equations between these arguments need not be true yet.
           let x : Explainer := { classes := g.classes, planner := s', old }

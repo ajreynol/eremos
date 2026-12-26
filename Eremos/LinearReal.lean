@@ -161,6 +161,7 @@ def realInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array L
       if (get c).itv.isTrue then some (.compare upper (quotient i) (quotient a))
       else if (get c).itv.isFalse then some (.compare upper (quotient i) (quotient b))
       else none
+    | some ⟨.realAdd, [a, b]⟩ => some (.compare upper (quotient i) ((quotient a).add (quotient b)))
     | some ⟨.floor, [a]⟩ =>
       if upper then some (.between (.term i) (quotient a))
       else some (.between (quotient a) ((Quotient.term i).add (.const 1)) true)

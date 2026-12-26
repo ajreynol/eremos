@@ -3014,7 +3014,7 @@ With products of real terms, a few problems need all products of a low degree, a
 harder with them. So there is one short attempt with these. -/
 def engine : Engine where
   name := "cover"
-  first := 400000
+  first _ := 400000
   run p limits :=
     let isLiteral (a : Nat) : Bool := p.nodes[a]!.op matches .real _
     let isProduct (n : Node) : Bool := match n.op, n.args with

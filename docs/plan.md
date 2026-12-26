@@ -233,11 +233,12 @@ integers, because covers find all models of bit-vectors that it finds.
 
 ### Third engine: circuits and clauses
 
-The [circuit engine](../Eremos/Circuit/Engine.lean) handles problems with only Booleans, bit-vectors
-and terms of declared sorts, and arrays and functions of these. It turns them into a circuit of `and`
-gates, that into clauses, and searches for a model of these by clause learning. This is what most solvers
-for bit-vectors do, and here it is the exception to the preference for new ideas: covers reason about words
-as numbers, and say little about problems that mix their bits.
+The [circuit engine](../Eremos/Circuit/Engine.lean) handles problems with Booleans, bit-vectors, terms
+of declared sorts, arrays and functions of these, and linear arithmetic, also with functions of numbers.
+It turns them into a circuit of `and` gates, that into clauses, and searches for a model of these by clause
+learning. This is what most solvers do, and here it is the exception to the preference for new ideas:
+covers reason about words as numbers and say little about problems that mix their bits, and they learn too
+slowly if a problem has more cases than arithmetic.
 
 - **The circuits are not trusted, and neither is the order in which they are built.** Lean's library
   has circuits for the operators with proofs, for its tactic `bv_decide`.
@@ -263,6 +264,12 @@ as numbers, and say little about problems that mix their bits.
 - **Where explanations meet, there is a new equation.** The search remembers which terms are next to each
   other in explanations. A term with three neighbors is where different ones meet, and the part of an
   explanation between two such terms gets an equation of its own, which others can use.
+
+- **A comparison of numbers is an input too, and covers check what the true ones imply.** The search keeps
+  the [simplex and the differences](../Eremos/Circuit/Numbers.lean) of the covers in step with its choices.
+  Comparisons that contradict each other become a clause, whose fact gives the reasons that a cover would
+  have for an empty cell. So the checker for covers accepts it, and the only new proof about arithmetic is
+  that of a rule for sums that are too long to be expanded. An integer whose value is a fraction gets a comparison that splits there.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -457,10 +464,27 @@ of 41 of 75) than the held-out files suggest.
   call that extends the array, which then had to copy it: 15.7 seconds instead of 0.7 for 20,000 terms.
   `dbgTraceIfShared` shows which value has two owners, and the generated code shows why.
 
-**Still to do:** products and divisions of wide words as inputs, with facts about them, `distinct` with
-many arguments, simplification that goes on during the search, and arrays with elements or indices of
-declared sorts. What the unsolved finite models need is probably
-[symmetry reduction](brainstorm.md#x7--symmetry-reduction), because their constants can be exchanged.
+**It also handles linear arithmetic,** alone and with functions.
+
+- **Search and arithmetic can disagree about what is undecided.** If clauses are simplified until none
+  mentions a comparison, the search leaves it open, and the solution decides it. A Boolean that was
+  eliminated can depend on it, so it has to be computed after that. And a comparison that arithmetic
+  implies must not enter the queue of variables if no clause mentions it: the search then took the queue
+  for empty and stopped with half of the problem open. The solver rejected these models, so no answer was
+  wrong. The random comparison counts rejected models now, which is how the first of the two was found.
+- **An engine that is likely to win needs a long first turn,** because each turn starts again. From the
+  time that each engine needs alone for 407 development files, one can compute what an order of turns
+  solves in 5 seconds: 298 with the turns that bit-vectors get, 318 if this engine gets 8 times as much
+  first, and 324 with the best order for each file. A first turn that is only 4 times as long is worse than
+  either with 20 seconds.
+- **Implied comparisons gain little.** If the bounds in a row of the simplex decide a comparison, the
+  search learns that. Of 240 development files it solves 173 in 5 seconds, instead of 172.
+
+**Still to do:** disequalities that are only split when a solution violates them, cuts for integers,
+products and divisions of wide words as inputs, with facts about them, `distinct` with many arguments,
+simplification that goes on during the search, and arrays with elements or indices of declared sorts. What
+the unsolved finite models need is probably [symmetry reduction](brainstorm.md#x7--symmetry-reduction),
+because their constants can be exchanged.
 
 ### Milestone 4: verification conditions
 

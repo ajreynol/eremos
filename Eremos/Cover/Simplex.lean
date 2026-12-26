@@ -1,5 +1,4 @@
 import Std.Data.HashMap
-import Std.Data.HashSet
 import Eremos.Rational
 import Eremos.Span
 
@@ -33,15 +32,19 @@ are used. -/
 
 namespace Row
 
-/-- The position of a variable. -/
-def find (r : Row) (v : Nat) : Option Nat := Id.run do
-  let mut lo := 0
-  let mut hi := r.vars.size
-  for _ in [0:64] do
-    if lo ≥ hi then break
+/-- The position of a variable, or a number that is too large. These loops are functions that call
+themselves, because Lean allocates less for them than for loops with several variables. -/
+partial def position (vars : Array Nat) (v lo hi : Nat) : Nat :=
+  if lo < hi then
     let mid := (lo + hi) / 2
-    if r.vars[mid]! < v then lo := mid + 1 else hi := mid
-  return if r.vars[lo]? == some v then some lo else none
+    if vars[mid]! < v then position vars v (mid + 1) hi else position vars v lo mid
+  else if h : lo < vars.size then if vars[lo] == v then lo else noVariable
+  else noVariable
+
+/-- The position of a variable, if it is there. -/
+@[inline] def find (r : Row) (v : Nat) : Option Nat :=
+  let k := position r.vars v 0 r.vars.size
+  if k == noVariable then none else some k
 
 /-- Divide by the greatest common divisor. -/
 def normalize (r : Row) : Row := Id.run do
@@ -52,41 +55,36 @@ def normalize (r : Row) : Row := Id.run do
   if g ≤ 1 then return r
   return { r with den := r.den / g, coeffs := r.coeffs.map (· / (g : Int)) }
 
+/-- The variables and coefficients of `m * r + k * d` without the variable `x`, from the positions `i`
+in `r` and `j` in `d` on. Also gives the variables that are new, and those that are gone. -/
+partial def merge (r d : Row) (x : Nat) (m k : Int) (i j : Nat) (vars : Array Nat)
+    (coeffs : Array Int) (fresh gone : Array Nat) : Array Nat × Array Int × Array Nat × Array Nat :=
+  let u := if h : i < r.vars.size then r.vars[i] else noVariable
+  let v := if h : j < d.vars.size then d.vars[j] else noVariable
+  if u < v then
+    if u == x then merge r d x m k (i + 1) j vars coeffs fresh gone
+    else
+      let c := r.coeffs[i]!
+      merge r d x m k (i + 1) j (vars.push u) (coeffs.push (if m == 1 then c else m * c)) fresh gone
+  else if v < u then
+    let c := d.coeffs[j]!
+    merge r d x m k i (j + 1) (vars.push v) (coeffs.push (if k == 1 then c else k * c))
+      (fresh.push v) gone
+  else if u == noVariable then (vars, coeffs, fresh, gone)
+  else
+    let a := m * r.coeffs[i]! + k * d.coeffs[j]!
+    if a == 0 then merge r d x m k (i + 1) (j + 1) vars coeffs fresh (gone.push u)
+    else merge r d x m k (i + 1) (j + 1) (vars.push u) (coeffs.push a) fresh gone
+
 /-- Replace the variable `x` with coefficient `c` in `r` by its definition `d`. Also
 returns the variables that are new in the row, and those that are gone. -/
-def substitute (r : Row) (c : Int) (d : Row) : Row × Array Nat × Array Nat := Id.run do
-  let x := d.basic
+def substitute (r : Row) (c : Int) (d : Row) : Row × Array Nat × Array Nat :=
   let g : Int := Rational.gcd c.natAbs d.den.natAbs
   let m := d.den / g
-  let k := c / g
-  let mut vars := Array.mkEmpty (r.vars.size + d.vars.size)
-  let mut coeffs := Array.mkEmpty (r.vars.size + d.vars.size)
-  let mut fresh := #[]
-  let mut gone := #[]
-  let mut i := 0
-  let mut j := 0
-  while i < r.vars.size || j < d.vars.size do
-    let u := r.vars.getD i noVariable
-    let v := d.vars.getD j noVariable
-    if u < v then
-      if u != x then
-        vars := vars.push u
-        coeffs := coeffs.push (m * r.coeffs[i]!)
-      i := i + 1
-    else if v < u then
-      vars := vars.push v
-      coeffs := coeffs.push (k * d.coeffs[j]!)
-      fresh := fresh.push v
-      j := j + 1
-    else
-      let a := m * r.coeffs[i]! + k * d.coeffs[j]!
-      if a != 0 then
-        vars := vars.push u
-        coeffs := coeffs.push a
-      else gone := gone.push u
-      i := i + 1
-      j := j + 1
-  return (normalize { r with den := m * r.den, vars, coeffs }, fresh, gone)
+  let size := r.vars.size + d.vars.size
+  let (vars, coeffs, fresh, gone) :=
+    merge r d d.basic m (c / g) 0 0 (Array.mkEmpty size) (Array.mkEmpty size) #[] #[]
+  (normalize { r with den := m * r.den, vars, coeffs }, fresh, gone)
 
 end Row
 
@@ -111,6 +109,8 @@ structure Simplex where
   hi : Array (Option Limit) := #[]
   /-- Every basic variable that is out of bounds is here, among others. -/
   suspects : Array Nat := #[]
+  /-- A place for a mark for each row. They are all `0` between two steps. -/
+  marks : ByteArray := .empty
   /-- The number of row updates so far. -/
   work : Nat := 0
 deriving Inhabited
@@ -142,6 +142,7 @@ def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run 
     terms.foldl (fun x (u, c) => Rational.add x (Rational.mul c values[u]!)) 0
   let (value, shift) := (sum s.value, if s.strict then sum s.shift else 0)
   return (v, { s with
+    marks := s.marks.push 0
     rows := s.rows.push row, rowOf := s.rowOf.set! v (some r), value := s.value.set! v value
     shift := s.shift.set! v shift })
 
@@ -178,9 +179,13 @@ def addRow (s : Simplex) (terms : List (Nat × Int)) : Nat × Simplex := Id.run 
 def clean (s : Simplex) (v : Nat) : Simplex :=
   if s.stale[v]! == 0 then s
   else
-    let (_, col) := s.cols[v]!.foldl (init := (({} : Std.HashSet Nat), #[])) fun (seen, col) i =>
-      if seen.contains i || (s.rows[i]!.find v).isNone then (seen, col)
-      else (seen.insert i, col.push i)
+    let { marks, rows, cols, .. } := s
+    let s := { s with marks := .empty }
+    let (col, marks) := cols[v]!.foldl (init := (#[], marks)) fun (col, marks) i =>
+      if marks.get! i != 0 || (rows[i]!.find v).isNone then (col, marks)
+      else (col.push i, marks.set! i 1)
+    let marks := col.foldl (init := marks) (·.set! · 0)
+    let s := { s with marks }
     { s with cols := s.cols.set! v col, stale := s.stale.set! v 0 }
 
 /-- Move a variable that is not basic to a bound, and those that depend on it with it. -/
@@ -197,11 +202,11 @@ def moveTo (s : Simplex) (v : Nat) (b : Limit) (lower : Bool) : Simplex := Id.ru
       let c := Rational.ratio row.coeffs[k]! row.den
       s := { s with work := s.work + 1 }
       if delta != 0 then
-        let change := Rational.mul c delta
-        s := { s with value := s.value.modify row.basic (Rational.add · change) }
+        let x := Rational.add s.value[row.basic]! (Rational.mul c delta)
+        s := { s with value := s.value.set! row.basic x }
       if deltaShift != 0 then
-        let change := Rational.mul c deltaShift
-        s := { s with shift := s.shift.modify row.basic (Rational.add · change) }
+        let x := Rational.add s.shift[row.basic]! (Rational.mul c deltaShift)
+        s := { s with shift := s.shift.set! row.basic x }
       if s.outOfBounds row.basic then s := { s with suspects := s.suspects.push row.basic }
   return s
 

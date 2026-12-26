@@ -626,7 +626,7 @@ def handles (p : Problem) : Bool :=
 these problems to them. -/
 def engine : Engine where
   name := "repair"
-  first := 15000000
+  first _ := 15000000
   most := 100000000
   handles := handles
   run p limits :=

@@ -91,7 +91,8 @@ class Generator:
                     self.names[sort].append(name)
                 self.functions += [(selector, [sort], s) for selector, s in fields]
         self.quantifiers = self.rng.random() < 0.3
-        # Some scripts are only about words, terms of declared sorts, and arrays and functions of these.
+        # Some scripts are only about words, numbers and terms of declared sorts, functions of these, and
+        # arrays of words.
         self.wired = self.rng.random() < 0.2
         if self.wired:
             self.only_wires()
@@ -108,7 +109,11 @@ class Generator:
             index = rng.choice(flat if rng.random() < 0.2 else flat[1:])
             element = rng.choice(flat if rng.random() < 0.3 else flat[1:])
             self.arrays[f"(Array {index} {element})"] = index, element
-        self.sorts = [*self.arrays, *self.declared, *flat]
+        numbers = rng.choice([[], ["Int"], ["Real"], ["Int", "Real"]])
+        if numbers and rng.random() < 0.5:
+            # Without words, more of the terms are about numbers.
+            self.arrays, flat = {}, ["Bool"]
+        self.sorts = [*self.arrays, *self.declared, *flat, *numbers]
         self.names = {s: [] for s in self.sorts}
 
     def declare_datatypes(self):
@@ -242,7 +247,8 @@ class Generator:
     def equations(self):
         """A question about equations between a few constants, some of them arguments themselves."""
         rng = self.rng
-        sort = rng.choice(self.declared + ["Bool" if self.wired else "Int", "Bool"])
+        numbers = [s for s in ("Int", "Real") if s in self.sorts] if self.wired else ["Int"]
+        sort = rng.choice(self.declared + (numbers or ["Bool"]) + ["Bool"])
         names = [f"point{i}" for i in range(rng.randint(3, 6))]
         lines = ["(push 1)"] + [f"(declare-const {x} {sort})" for x in names]
         lines += [f"(declare-fun move ({sort}) {sort})", f"(declare-fun mark (Bool) {sort})"]
@@ -370,6 +376,8 @@ class Generator:
             calls += [(self.use(f), params) for f, params, result in self.functions if result == sort]
             if sort in self.arrays:
                 calls = [("store", [sort, *self.arrays[sort]])] * 3 + calls
+            if sort in ("Int", "Real") and depth > 0 and rng.random() < 0.3:
+                return f"(+ {side(sort, depth - 1)} {side(sort, depth - 1)})"
             if depth == 0 or not calls or rng.random() < 0.2:
                 return rng.choice(names[sort])
             if rng.random() < 0.15:
@@ -379,7 +387,8 @@ class Generator:
 
         def atom():
             sort = rng.choice(self.sorts)
-            text = f"(= {side(sort, 2)} {side(sort, rng.randint(0, 2))})"
+            relation = rng.choice(["=", "=", "<=", "<"]) if sort in ("Int", "Real") else "="
+            text = f"({relation} {side(sort, 2)} {side(sort, rng.randint(0, 2))})"
             if sort in self.declared and rng.random() < 0.2:
                 text = f"(distinct {' '.join(side(sort, 1) for _ in range(rng.randint(3, 4)))})"
             return f"(not {text})" if rng.random() < 0.4 else text
@@ -739,7 +748,7 @@ class Generator:
             ])()
         if sort == "Int" and "Real" in self.sorts and rng.random() < 0.15:
             return f"(to_int {terms('Real', 1, 1)})"
-        if sort == "Bool" and self.sorts[-1] != "Int" and rng.random() < 0.6:
+        if sort == "Bool" and self.words() and rng.random() < 0.6:
             s = rng.choice(self.words())
             compare = ["bvult", "bvule", "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge"]
             return rng.choice([
@@ -761,7 +770,7 @@ class Generator:
             if testers and rng.random() < 0.5:
                 return f"((_ is {self.use(rng.choice(testers))}) {terms(s, 1, 1)})"
             return f"({rng.choice(['=', '=', 'distinct'])} {terms(s, 2, 3)})"
-        if sort == "Int" and self.sorts[-1] != "Int" and rng.random() < 0.3:
+        if sort == "Int" and self.words() and not self.wired and rng.random() < 0.3:
             s = rng.choice(self.words())
             return f"({rng.choice(['ubv_to_int', 'sbv_to_int'])} {terms(s, 1, 1)})"
         if sort == "Bool":
@@ -773,7 +782,7 @@ class Generator:
                 lambda: f"(=> {terms('Bool', 2, 4)})",
                 lambda: f"(= {terms('Bool', 2, 3)})",
                 lambda: f"(distinct {terms('Bool', 2, 3)})",
-                *([] if self.wired else [
+                *([] if self.wired and "Int" not in self.sorts else [
                     lambda: f"(= {terms('Int', 2, 3)})",
                     lambda: f"(distinct {terms('Int', 2, 4)})",
                     lambda: f"({rng.choice(['<', '<=', '>', '>='])} {terms('Int', 2, 4)})",
@@ -785,14 +794,16 @@ class Generator:
             lambda: f"(+ {terms('Int', 2, 4)})",
             lambda: f"(- {terms('Int', 2, 4)})",
             lambda: f"(- {terms('Int', 1, 1)})",
-            lambda: f"(* {terms('Int', 2, 2)})",
             lambda: f"(* {self.literal()} {terms('Int', 1, 1)})",
             lambda: f"(div {terms('Int', 1, 1)} {self.divisor()})",
             lambda: f"(div {terms('Int', 1, 1)} {self.divisor()} {self.divisor()})",
             lambda: f"(mod {terms('Int', 1, 1)} {self.divisor()})",
-            lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 2, 2)})",
-            lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 1, 1)} 0)",
             lambda: f"(abs {terms('Int', 1, 1)})",
+            *([] if self.wired else [
+                lambda: f"(* {terms('Int', 2, 2)})",
+                lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 2, 2)})",
+                lambda: f"({rng.choice(['div', 'mod'])} {terms('Int', 1, 1)} 0)",
+            ]),
         ])()
 
     def real_term(self, depth, scope):
@@ -810,10 +821,12 @@ class Generator:
             lambda: f"(* {terms('Real', 1, 1)} {self.real_literal()})",
             lambda: f"(/ {terms('Real', 1, 1)} {self.real_literal()})",
             lambda: f"(/ {terms('Real', 1, 1)} {rng.randint(1, 4)})",
-            lambda: f"({rng.choice(['*', '/'])} {terms('Real', 2, 2)})",
-            lambda: f"(/ {terms('Real', 1, 1)} 0.0)",
             lambda: f"(to_real {terms('Int', 1, 1)})",
             lambda: f"(+ {terms('Real', 1, 1)} {terms('Int', 1, 1)})",
+            *([] if self.wired else [
+                lambda: f"({rng.choice(['*', '/'])} {terms('Real', 2, 2)})",
+                lambda: f"(/ {terms('Real', 1, 1)} 0.0)",
+            ]),
         ])()
 
     def word_term(self, width, depth, scope):
@@ -843,7 +856,8 @@ class Generator:
             return f"((_ repeat {count}) {terms(word(width // count), 1, 1)})"
 
         def from_int():
-            return f"((_ int_to_bv {width}) {terms('Int', 1, 1)})" if "Int" in self.sorts else concat()
+            return f"((_ int_to_bv {width}) {terms('Int', 1, 1)})" if "Int" in self.sorts and not self.wired \
+                else concat()
 
         division = ["bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod"]
         return rng.choice([
@@ -1038,7 +1052,7 @@ class Generator:
         self.lines += ["; A comment with ( and | and \"", "(set-info :source |text ( with \" and ;|)",
                        "(set-option :incremental true)", "(set-logic ALL)"]
         # These come first, since later ones share assertions with sums.
-        for _ in range(0 if self.wired else 10):
+        for _ in range(0 if self.wired and "Int" not in self.sorts else 10):
             self.lines += self.orders()
         for i, sort in enumerate(self.declared):
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
@@ -1115,7 +1129,7 @@ class Generator:
             self.lines += self.texts()
         for _ in range(4 if "Real" in self.sorts else 0):
             self.lines += self.mixture()
-        for _ in range(10 if "Real" in self.sorts else 0):
+        for _ in range(10 if "Real" in self.sorts and not self.wired else 0):
             self.lines += self.products()
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
@@ -1188,12 +1202,15 @@ def text_tables():
         f"(push 1)(assert {q})(check-sat)(pop 1)\n" for q in questions)
 
 
-def answers(command, script, timeout=60):
+def answers(command, script, timeout=60, reasons=None):
+    """The answers to a script. The reasons for `unknown` go into the list `reasons`."""
     try:
         run = subprocess.run(command, input=script.encode(), capture_output=True, timeout=timeout,
                              env=ENVIRONMENT)
     except subprocess.TimeoutExpired:
         return ["timeout"]
+    if reasons is not None:
+        reasons += [line for line in run.stderr.splitlines() if line.startswith(b"eremos: ")]
     if run.returncode:
         # What went wrong comes after the reasons for each `unknown`, and before a list of addresses.
         lines = [line for line in run.stderr.splitlines() if not line.startswith(b"eremos: ")]
@@ -1206,9 +1223,12 @@ def compare(seed, options):
     """Compare on the script for a seed, or on tables, which are given by their function."""
     script = seed() if callable(seed) else Generator(seed).script()
     engine = ["--engine", options.engine] if options.engine else []
-    ours = answers([EREMOS, "--steps", str(options.steps), *engine], script)
+    reasons = []
+    ours = answers([EREMOS, "--steps", str(options.steps), *engine], script, reasons=reasons)
     theirs = answers([options.reference, *options.reference_option], script, options.timeout)
     counts = collections.Counter()
+    # Not an error, because the solver evaluated the model, but the engine has missed something.
+    counts["models that Eremos rejected"] += sum(b"the model it found is wrong" in r for r in reasons)
     problem = None
     known = ("sat", "unsat", "unknown")
     if any(a not in known for a in ours):

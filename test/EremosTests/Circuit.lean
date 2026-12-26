@@ -225,11 +225,81 @@ def row (n : Nat) : List Node × List Nat := Id.run do
 #guard isUnsat (row 30).1 (row 30).2
 #guard isSat (row 30).1 (row 30).2.dropLast
 
+/-! ## Numbers -/
+
+def n (name : String) : Node := ⟨.const name .int, []⟩
+def r (name : String) : Node := ⟨.const name .real, []⟩
+def int (k : Int) : Node := ⟨.int k, []⟩
+def real (q : Rat) : Node := ⟨.real q, []⟩
+def le (a b : Nat) : Node := ⟨.le, [a, b]⟩
+def add (a b : Nat) : Node := ⟨.add, [a, b]⟩
+def realLe (a b : Nat) : Node := ⟨.realLe, [a, b]⟩
+
+/-- `x ≤ y`, `y ≤ z` and `z + k ≤ x`. -/
+def cycle (k : Int) : List Node := [n "x", n "y", n "z", int k, le 0 1, le 1 2, add 2 3, le 6 0]
+#guard isUnsat (cycle 1) [4, 5, 7]
+#guard isSat (cycle 0) [4, 5, 7]
+-- Two numbers are equal if neither is less.
+#guard isUnsat (cycle 0 ++ [eq 0 2, no 8]) [4, 5, 7, 9]
+#guard isSat (cycle 0 ++ [eq 0 2, no 8]) [4, 5, 9]
+#guard isUnsat [n "x", n "y", eq 0 1, no 2, le 0 1, le 1 0] [3, 4, 5]
+
+/-- `x + y = a` and `x - y = b`, and these are numbers of this sort. -/
+def sumAndDifference (number : String → Node) (plus : Op) (value : Nat → Node) (a b : Nat) :
+    List Node :=
+  [number "x", number "y", number "d", ⟨plus, [0, 1]⟩, ⟨plus, [1, 2]⟩, value a, value b,
+    eq 3 5, eq 4 0, eq 2 6]
+-- `2 * x = 5` has a solution, but no integer.
+#guard isSat (sumAndDifference n .add (int ·) 4 2) [7, 8, 9]
+#guard isUnsat (sumAndDifference n .add (int ·) 4 1) [7, 8, 9]
+#guard isSat (sumAndDifference r .realAdd (real ·) 4 1) [7, 8, 9]
+-- Strict bounds on real numbers, between which there has to be room.
+def between (a b : Rat) : List Node := [r "x", real a, real b, realLe 0 1, no 3, realLe 2 0, no 5]
+#guard isSat (between 0 (1 / 1000)) [4, 6]
+#guard isUnsat (between 0 0) [4, 6]
+
+/-- A choice between numbers, whose condition is in no other term. -/
+def numberOf (k : Int) : List Node := [p, int 7, int 0, ⟨.ite, [0, 1, 2]⟩, int k, eq 3 4]
+#guard isSat (numberOf 7) [5]
+#guard isSat (numberOf 0) [5]
+#guard isUnsat (numberOf 3) [5]
+-- What a choice is at least and at most does not depend on its condition.
+#guard isUnsat [p, int 7, int 0, ⟨.ite, [0, 1, 2]⟩, q, ⟨.ite, [4, 1, 2]⟩, add 3 5, int 15, le 7 6] [8]
+
+/-- A function of numbers. -/
+def image (a : Nat) : Node := ⟨.apply "f" [.int] .int, [a]⟩
+#guard isUnsat [n "x", n "y", image 0, image 1, le 0 1, le 1 0, eq 2 3, no 6] [4, 5, 7]
+#guard isSat [n "x", n "y", image 0, image 1, le 0 1, eq 2 3, no 5] [4, 6]
+-- If only one term is about `p`, the search leaves the comparison open, and `p` depends on it.
+#guard isSat [p, n "x", int 0, le 1 2, eq 0 3] [4]
+#guard isSat [p, n "x", int 0, le 1 2, eq 0 3, no 4] [5]
+-- Numbers have a value if they are only arguments.
+#guard isSat [n "x", int 5, ⟨.apply "g" [.int, .int] .bool, [0, 1]⟩] [2]
+#guard isUnsat [n "x", int 5, ⟨.mod 3, [0]⟩, eq 2 1] [3]
+#guard isSat [n "x", int 2, ⟨.mod 3, [0]⟩, eq 2 1, le 0 1, no 4] [3, 5]
+
+/-- `n` steps, each of which is `1` or `2`. Together they are `sum`. -/
+def steps (count : Nat) (sum : Int) : List Node × List Nat := Id.run do
+  let mut nodes := #[n "start", int 1, int 2]
+  let mut asserts := []
+  let mut last := 0
+  for i in [0:count] do
+    let k := nodes.size
+    nodes := nodes ++ #[n s!"step{i}", add last 1, add last 2, eq k (k + 1), eq k (k + 2), or (k + 3) (k + 4)]
+    asserts := (k + 5) :: asserts
+    last := k
+  let k := nodes.size
+  return ((nodes ++ #[int sum, add 0 k, eq last (k + 1)]).toList, (k + 2) :: asserts)
+#guard isSat (steps 10 17).1 (steps 10 17).2
+#guard isUnsat (steps 10 21).1 (steps 10 21).2
+#guard answer (steps 10 9).1 (steps 10 9).2 (steps := 10000000) matches .unsat
+
 /-! ## What the engine must not answer -/
 
--- Integers are not about bits, and the engine says that it can do nothing for them.
-#guard answer [⟨.const "n" .int, []⟩, ⟨.eq, [0, 0]⟩] [1] matches .unknown _
-#guard !Circuit.engine.handles { nodes := #[⟨.const "n" .int, []⟩] }
+-- Products of numbers are not linear.
+#guard answer [n "x", n "y", ⟨.mul, [0, 1]⟩, int 6, eq 2 3] [4] matches .unknown _
+#guard !Circuit.engine.handles { nodes := #[n "x", n "y", ⟨.mul, [0, 1]⟩] }
+#guard Circuit.engine.handles { nodes := #[n "x", int 3, ⟨.mul, [0, 1]⟩] }
 -- Nor does it start with a circuit that would not fit into memory.
 #guard answer [x 100000, y 100000, binary .mul 100000 0 1, ⟨.eq, [2, 0]⟩] [3] matches .unknown _
 
@@ -321,6 +391,28 @@ def isFact (fact : Fact) : Bool := factClauses terms termSteps fact == 1
 #guard !isFact (.congruence 11 12 [some 3] (.implied 15 14))
 #guard !isFact (.congruence 11 12 [some 3] (.implied 14 16))
 #guard !isFact (.congruence 11 12 [some 3] .wires)
+-- Comparisons cannot be true together if sums of them say that `0 < 0`.
+def compared : Problem := problem (cycle 1 ++ [eq 0 1, le 1 0, p, r "u", r "v", realLe 11 12, realLe 12 11]) []
+def isAbout (fact : Fact) : Bool :=
+  factClauses compared ([4, 5, 7, 8, 9, 10, 13, 14].map .node) fact == 1
+def sum (l : List Nat) : Cover.Reason := .linear (l.map fun i => (1, .relation i true))
+#guard isAbout (.cell [(4, true), (5, true), (7, true)] [sum [4, 5, 7]])
+#guard !isAbout (.cell [(4, true), (5, true)] [sum [4, 5, 7]])
+#guard !isAbout (.cell [(4, true), (5, true), (7, false)] [sum [4, 5, 7]])
+#guard !isAbout (.cell [(4, true), (5, true), (7, true)] [sum [4, 5]])
+#guard !isAbout (.cell [(4, true), (5, true), (7, true)] [])
+#guard isAbout (.cell [(4, false), (9, false)] [sum [4, 9]])
+#guard !isAbout (.cell [(4, true), (9, true)] [sum [4, 9]])
+-- Integers are apart by `1` if they are not equal, and real numbers need not be.
+#guard isAbout (.cell [(13, false), (14, false)] [.real [(1, .relation 13 true), (1, .relation 14 true)]])
+#guard !isAbout (.cell [(13, true), (14, false)] [.real [(1, .relation 13 true), (1, .relation 14 true)]])
+-- What an equation says about two comparisons, and nothing else.
+#guard isAbout (.law 8 [(4, true), (8, false)])
+#guard isAbout (.law 8 [(9, true), (8, false)])
+#guard isAbout (.law 8 [(8, true), (4, false), (9, false)])
+#guard !isAbout (.law 8 [(8, true), (4, false)])
+#guard !isAbout (.law 8 [(4, false), (8, false)])
+#guard !isAbout (.law 4 [(4, true), (8, false)])
 -- The step says why a read is another term, and is ignored if that is not so.
 def wires (p : Problem) (steps : List Step) (i : Nat) : Bool :=
   let t := Context.of p

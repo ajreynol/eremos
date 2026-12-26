@@ -3,6 +3,7 @@ import Eremos.Circuit.Classes
 import Eremos.Circuit.Clauses
 import Eremos.Circuit.Engine
 import Eremos.Circuit.Log
+import Eremos.Circuit.Numbers
 import Eremos.Circuit.Plan
 import Eremos.Circuit.Queue
 import Eremos.Circuit.Ranges

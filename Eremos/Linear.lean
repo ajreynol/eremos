@@ -244,6 +244,8 @@ def simpleInequality (p : Problem) (sorts : Array (Option Srt)) (linears : Array
       if (get c).itv.isTrue then some (.compare upper (linear i) (linear a))
       else if (get c).itv.isFalse then some (.compare upper (linear i) (linear b))
       else none
+    -- This matters if the sum is so long that it is a term of its own.
+    | some ⟨.add, [a, b]⟩ => some (.compare upper (linear i) ((linear a).add (linear b)))
     | some ⟨.div k, [a]⟩ =>
       let remainder := (linear a).sub ((linear i).scale k)
       some (if upper then ({ const := k.natAbs - 1 } : Linear).sub remainder else remainder)

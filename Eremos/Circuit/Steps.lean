@@ -1,5 +1,5 @@
 import Eremos.Circuit.Wires
-import Eremos.Cover.Axioms
+import Eremos.Cover.Check
 
 /-!
 # From a problem to a circuit
@@ -52,6 +52,11 @@ structure Context where
   known : Known
   /-- Each bit-vector as a sum. -/
   sums : Thunk (Array Linear)
+  /-- What the rules and axioms about numbers and other sorts need. -/
+  tables : Thunk Tables
+  /-- The values that each term can have because of its sort. -/
+  root : Thunk Cover.Root
+  index : Thunk Cover.Index
 deriving Inhabited
 
 def Context.of (p : Problem) : Context where
@@ -59,6 +64,10 @@ def Context.of (p : Problem) : Context where
   sorts := p.sorts
   known := facts p
   sums := .mk fun _ => p.sums p.linears
+  tables := .mk fun _ => p.tables
+  root := .mk fun _ => { doms := p.sorts.map Cover.domOfSort }
+  index := .mk fun _ => p.nodes.size.fold (init := {}) fun i _ index =>
+    index.insertIfNew p.nodes[i] i
 
 namespace Context
 
@@ -94,6 +103,9 @@ def isTrue (i : Nat) : Bool := t.known.values[i]? == some (some true)
 
 /-- Whether a term has a declared sort. Such a term has no wires. -/
 def isElement (i : Nat) : Bool := t.sort i matches some (.declared _)
+
+/-- Whether a term is a number, which has no wires either. -/
+def isNumber (i : Nat) : Bool := t.sort i matches some .int | some .real
 
 end Context
 

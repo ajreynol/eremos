@@ -41,8 +41,8 @@ GROUPS = {
         ),
         "Circuit search": (
             "Eremos/Circuit/Classes Eremos/Circuit/Engine Eremos/Circuit/Log Eremos/Circuit/Plan "
-            "Eremos/Circuit/Queue Eremos/Circuit/Ranges Eremos/Circuit/Refine Eremos/Circuit/Sat "
-            "Eremos/Circuit/Simplify"
+            "Eremos/Circuit/Numbers Eremos/Circuit/Queue Eremos/Circuit/Ranges Eremos/Circuit/Refine "
+            "Eremos/Circuit/Sat Eremos/Circuit/Simplify"
         ),
         "Repair search": "Eremos/Repair",
     },

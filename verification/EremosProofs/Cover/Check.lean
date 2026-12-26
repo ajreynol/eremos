@@ -78,11 +78,14 @@ theorem Cell.Has.foldl {v : Nat → SmtValue} (l : List (Nat × Dom)) : ∀ {c :
     intro c h hl
     exact ih (h.meet (hl z (by simp))) fun y hy => hl y (by simp [hy])
 
+theorem Root.Has.cell {root : Root} {v : Nat → SmtValue} (h : root.Has v) :
+    Cell.Has { root, empty := root.empty } v :=
+  ⟨h.1, fun i => by simpa [Cell.get] using h.2 i⟩
+
 /-- A model that does not meet a cover is in the cell that assumes so. -/
 theorem assume_has {root : Root} {v : Nat → SmtValue} (h : root.Has v) {c : Cover}
     (hc : ∀ l ∈ c, v l.1 ∉ l.2) : (assume root c).Has v := by
-  have hroot : Cell.Has { root, empty := root.empty } v :=
-    ⟨h.1, fun i => by simpa [Cell.get] using h.2 i⟩
+  have hroot := h.cell
   unfold assume
   generalize ({ root, empty := root.empty } : Cell) = cell at hroot
   induction c generalizing cell with
@@ -202,47 +205,51 @@ theorem step_has {index : Index} {known : Option Known}
     · simp at ht
 
 omit hp in
-theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
-  have hsorts : Root.Has { doms := p.sorts.map domOfSort } (p.den M) := by
-    refine ⟨rfl, fun i => ?_⟩
-    simp only [Root.get, Array.getD_eq_getD_getElem?, Array.getElem?_map]
-    cases hs : p.sorts[i]? with
+/-- Each term has a value of its sort. -/
+theorem sorts_has : Root.Has { doms := p.sorts.map domOfSort } (p.den M) := by
+  refine ⟨rfl, fun i => ?_⟩
+  simp only [Root.get, Array.getD_eq_getD_getElem?, Array.getElem?_map]
+  cases hs : p.sorts[i]? with
+  | none => exact Dom.mem_any _
+  | some o =>
+    simp only [Option.map_some, Option.getD_some]
+    cases o with
     | none => exact Dom.mem_any _
-    | some o =>
-      simp only [Option.map_some, Option.getD_some]
-      cases o with
-      | none => exact Dom.mem_any _
-      | some s =>
-        have ht := p.typeof_den hM (i := i) (s := s) (by simp [Problem.sortOf, hs])
-        cases s with
-        | bool =>
-          obtain ⟨b, hb⟩ := eq_boolean_of_typeof ht
-          rw [hb]
-          exact Dom.mem_num_of (num?_boolean b) (by cases b <;> simp)
-        | int =>
-          obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht
-          rw [hn]
-          exact Dom.mem_num_of (num?_numeral n) (Itv.mem_top n)
-        | real =>
-          obtain ⟨x, hx⟩ := eq_real_of_typeof ht
-          rw [hx]
-          exact Dom.mem_real_of (Span.mem_top x)
-        | string =>
-          obtain ⟨t, _, ht⟩ := eq_text_of_typeof ht
-          rw [ht]
-          exact Dom.mem_text_of (TextSet.has_top t)
-        | declared _ | array _ _ => exact Dom.mem_any _
-        | datatype d =>
-          obtain ⟨c, us, ss, hf, _, hv⟩ := d.exists_built ht
-          rw [hv]
-          exact Dom.mem_oneOf.2 ⟨c, d.built?_built c us, by simpa using d.lt_size hf⟩
-        | word w =>
-          obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
-          rw [hn]
-          refine Dom.mem_of_allows (num?_wordValue hlt) (Dom.allows_natCast.2
-            ⟨Itv.mem_mk.2 ⟨by simp, ?_⟩, Bits.has_zeros.2 (Nat.testBit_lt_two_pow hlt)⟩)
-          simp only [Option.some.injEq, forall_eq']
-          omega
+    | some s =>
+      have ht := p.typeof_den hM (i := i) (s := s) (by simp [Problem.sortOf, hs])
+      cases s with
+      | bool =>
+        obtain ⟨b, hb⟩ := eq_boolean_of_typeof ht
+        rw [hb]
+        exact Dom.mem_num_of (num?_boolean b) (by cases b <;> simp)
+      | int =>
+        obtain ⟨n, hn⟩ := eq_numeral_of_typeof ht
+        rw [hn]
+        exact Dom.mem_num_of (num?_numeral n) (Itv.mem_top n)
+      | real =>
+        obtain ⟨x, hx⟩ := eq_real_of_typeof ht
+        rw [hx]
+        exact Dom.mem_real_of (Span.mem_top x)
+      | string =>
+        obtain ⟨t, _, ht⟩ := eq_text_of_typeof ht
+        rw [ht]
+        exact Dom.mem_text_of (TextSet.has_top t)
+      | declared _ | array _ _ => exact Dom.mem_any _
+      | datatype d =>
+        obtain ⟨c, us, ss, hf, _, hv⟩ := d.exists_built ht
+        rw [hv]
+        exact Dom.mem_oneOf.2 ⟨c, d.built?_built c us, by simpa using d.lt_size hf⟩
+      | word w =>
+        obtain ⟨n, hlt, hn⟩ := eq_wordValue_of_typeof ht
+        rw [hn]
+        refine Dom.mem_of_allows (num?_wordValue hlt) (Dom.allows_natCast.2
+          ⟨Itv.mem_mk.2 ⟨by simp, ?_⟩, Bits.has_zeros.2 (Nat.testBit_lt_two_pow hlt)⟩)
+        simp only [Option.some.injEq, forall_eq']
+        omega
+
+omit hp in
+theorem initial_has (h : p.True M) : (initial p).Has (p.den M) := by
+  have hsorts := sorts_has (p := p) hM
   unfold initial
   rw [← Array.foldl_toList]
   have h : ∀ a ∈ p.asserts.toList, p.den M a = .Boolean true :=

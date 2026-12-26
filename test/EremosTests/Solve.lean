@@ -122,7 +122,7 @@ def values (field : Field) : List Val :=
 #guard (values (.inner "O")).all (·.proper {})
 
 /-- An engine's model is checked, not believed. -/
-def wrong : Engine := { name := "wrong", first := 1, run := fun _ _ => .candidate {} }
+def wrong : Engine := { name := "wrong", first _ := 1, run := fun _ _ => .candidate {} }
 
 #guard (runEngines { nodes := #[p], asserts := #[0] } limits [wrong] []).1 matches .unknown _
 #guard (runEngines { nodes := #[p], asserts := #[0] } limits [wrong, Cover.engine] []).1 matches .sat _

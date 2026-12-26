@@ -462,6 +462,12 @@ theorem realInequality_sound {get : Nat → Dom} (hv : ∀ i, v i ∈ get i)
           cases h
           exact Positive.compare_holds (hq i) (hq b) (congrArg SmtValue.real hr)
         · cases h
+    · next a b hn =>
+      obtain ⟨x, y, hargs, hi⟩ := spec_realAdd (hspec hn)
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs
+      cases h
+      exact Positive.compare_holds (hq i) (Quotient.is_add (hq a) (hq b))
+        (by rw [realOf_real hi, realOf_real hargs.1, realOf_real hargs.2])
     · next a hn =>
       obtain ⟨x, hargs, hi⟩ := spec_floor (hspec hn)
       simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hargs

@@ -105,6 +105,9 @@ inductive Conclusion where
   | implied (p q : Nat)
 deriving Repr, Inhabited, BEq, Hashable
 
+/-- The reasons are not part of the hash, because the rest of a fact nearly always differs too. -/
+instance : Hashable Cover.Reason := ⟨fun _ => 0⟩
+
 inductive Fact where
   /-- The nodes `m` and `n` read an array or apply a function. If their arguments are equal, then so
   are they. For each pair of arguments, `equations` has a node that says that these are equal, or
@@ -123,6 +126,11 @@ inductive Fact where
   /-- The node `i` chooses between two terms. The equation `e` says that it is the first, or else the
   second one. -/
   | choice (i e : Nat) (isFirst : Bool)
+  /-- These nodes cannot all have these values. The reasons shrink the domains of terms until one is
+  empty, as in a refutation by covers. -/
+  | cell (parts : List (Nat × Bool)) (reasons : List Cover.Reason)
+  /-- Some of these nodes has the value that is given here, as an axiom about the node `i` says. -/
+  | law (i : Nat) (parts : List (Nat × Bool))
 deriving Repr, Inhabited, BEq, Hashable
 
 /-- Whether the operator reads an array or applies a function. -/
@@ -224,6 +232,24 @@ def Fact.clauses (t : Context) (b : Build) : Fact → List Clause
         | _, _ => []
       else []
     | _ => []
+  | cell parts reasons =>
+    let root := t.root.get
+    let start : Cover.Cell := { root, empty := root.empty }
+    let c := parts.foldl (init := start) fun c (i, v) => c.meet i (.bool v)
+    if (Cover.replay t.problem t.tables.get #[] reasons c).empty then
+      match parts.mapM fun (i, v) => literalOf b i !v with
+      | some all => [all.toArray]
+      | none => []
+    else []
+  | law i parts => match t.node i with
+    | some n =>
+      if (Cover.axiomsOf t.problem t.tables.get t.index.get i n).contains
+          (parts.map fun (i, v) => (i, .bool v)) then
+        match parts.mapM fun (i, v) => literalOf b i v with
+        | some all => [all.toArray]
+        | none => []
+      else []
+    | none => []
 
 /-! ## Refutations -/
 

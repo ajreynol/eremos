@@ -1,4 +1,5 @@
 import Eremos.Cover.Heap
+import Eremos.Circuit.Numbers
 import Eremos.Circuit.Queue
 import Eremos.Circuit.Simplify
 
@@ -103,6 +104,8 @@ structure Solver extends Values where
   reductions : Nat := 0
   luby : Nat := 0
   random : Nat := 2463534242
+  /-- What the values of the variables say about numbers. -/
+  numbers : Numbers := {}
 deriving Inhabited
 
 namespace Values
@@ -228,7 +231,9 @@ partial def undo (size : Nat) (s : Solver) : Solver :=
 def backTo (s : Solver) (level : Nat) : Solver :=
   if level < s.current then
     let size := s.starts[level]!
-    { s.undo size with starts := s.starts.shrink level }
+    let { numbers, .. } := s
+    { { s with numbers := {} }.undo size with
+      starts := s.starts.shrink level, numbers := numbers.backtrack size }
   else { s with conflict := 0 }
 
 /-! ## Clauses -/
@@ -245,6 +250,79 @@ def attach (s : Solver) (literals : Array Nat) (id score : Nat) : Solver :=
     arena := literals.foldl (·.push ·) arena
     watches := (watches.modify l (·.push (Watch.make c m isPair))).modify m
       (·.push (Watch.make c l isPair)) }
+
+/-- Add a clause, all of whose literals are false, and which has a number in the log. Goes back so far
+that the clause makes a literal true, or that it is a conflict. -/
+def addFalse (s : Solver) (literals : Array Nat) (id : Nat) : Solver := Id.run do
+  let mut c := literals
+  -- The two literals with the highest levels come first.
+  for k in [0:2] do
+    for i in [k + 1:c.size] do
+      if s.level (c[i]! / 2) > s.level (c[k]! / 2) then c := c.swapIfInBounds k i
+  let top := if c.size > 0 then s.level (c[0]! / 2) else 0
+  let next := if c.size > 1 then s.level (c[1]! / 2) else 0
+  if c.size > 1 then
+    let s := (s.backTo (if next < top then next else top)).attach c id (4 * c.size + 2)
+    let place := s.arena.size - c.size
+    if next < top then return { s with toValues := s.toValues.assign c[0]! place next }
+    return { s with conflict := place }
+  let s := s.backTo 0
+  if top > 0 then
+    return { s with
+      toValues := s.toValues.assign c[0]! 0 0, units := s.units.set! (c[0]! / 2) id }
+  -- Nothing watches this clause. It only has to be there for the refutation.
+  let { arena, .. } := s.toValues
+  let s := { s with arena := #[] }
+  let place := arena.size + 3
+  return { s with arena := c.foldl (·.push ·) (((arena.push id).push 0).push c.size), conflict := place }
+
+/-- Write down a clause about numbers. Its false literals of level `0` stay false, so they can go, and
+different nodes can have the same literal. Gives the literals that are left, and the number. -/
+def record (s : Solver) (c : Array Nat) : Array Nat × Nat × Solver :=
+  let { marks, log, .. } := s
+  let s := { s with marks := .empty, log := {} }
+  let (log, id) := log.add c #[]
+  let (d, hints, marks) := c.foldl (init := (#[], #[], marks)) fun (d, hints, marks) l =>
+    let v := l / 2
+    if marks.get! v != 0 then (d, hints, marks)
+    else if s.value.get! l == no && s.level v == 0 && s.place[v]! < s.explained then
+      (d, hints.push s.units[v]!, marks)
+    else (d.push l, hints, marks.set! v 1)
+  let marks := d.foldl (init := marks) fun marks l => marks.set! (l / 2) 0
+  let (log, id) := if d.size == c.size then (log, id) else log.add d (hints.push id)
+  (d, id, { s with log, marks })
+
+/-- Make a literal true that a clause about numbers implies. -/
+def imply (s : Solver) (l : Nat) (c : Array Nat) : Solver := Id.run do
+  let known : UInt8 := s.value.get! l
+  if s.conflict != 0 || known == yes then return s
+  -- The clause before this one can have taken the search back.
+  if c.any fun m => m != l && s.value.get! m != no then return s
+  let (d, id, s) := s.record c
+  if known == no then return s.addFalse d id
+  if d.size == 1 then
+    let s := s.backTo 0
+    return { s with toValues := s.toValues.assign l 0 0, units := s.units.set! (l / 2) id }
+  -- The clause is about the literal, and one of the highest level.
+  let mut d := d.swapIfInBounds 0 ((d.idxOf? l).getD 0)
+  for i in [2:d.size] do
+    if s.level (d[i]! / 2) > s.level (d[1]! / 2) then d := d.swapIfInBounds 1 i
+  let level := s.current
+  let s := s.attach d id (4 * d.size + 2)
+  let place := s.arena.size - d.size
+  return { s with toValues := s.toValues.assign l place level }
+
+/-- Look at what the values of the variables say about numbers. -/
+def consult (s : Solver) : Solver :=
+  let { numbers, .. } := s
+  let s := { s with numbers := {} }
+  let (found, numbers) := numbers.consult s.trail s.value s.queue.contains
+  let s := { s with numbers, visits := s.visits + found.work }
+  match found.conflict with
+  | none => found.implied.foldl (init := s) fun s (l, c) => s.imply l c
+  | some c =>
+    let (d, id, s) := s.record c
+    s.addFalse d id
 
 /-- Write down for each new literal of level `0` that it is true. The clause that made it so says
 it, together with the ones for the other literals. -/
@@ -600,12 +678,14 @@ def aim (s : Solver) (size : Nat) : Solver :=
 /-- `some true` if all clauses hold, `some false` if they cannot, and `none` if the time is over. -/
 partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
   let s := s.propagate
+  let s := if s.numbers.isActive && s.conflict == 0 then s.consult else s
   if s.conflict != 0 then
     if s.current == 0 then (s.refute, some false)
     else
       let s := if s.steady then s.aim s.starts.back! else s
       search s.learn limit
   else if s.visits > limit then (s, none)
+  else if s.next < s.trail.size || s.numbers.isOpen then search s limit
   else
     let s := if s.current == 0 && s.explained < s.trail.size then s.explain else s
     if s.conflicts ≥ s.restartAt && (s.steady || s.fast > margin * s.slow) && s.current > 0 then
@@ -615,7 +695,9 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
     else if s.conflicts ≥ s.reduceAt then search s.reduce limit
     else
       let decide (s : Solver) (v : Nat) : Solver :=
-        let phase := if s.steady && s.best > 0 then s.target.get! v else s.phase.get! v
+        let phase := match if s.numbers.isActive then s.numbers.phase v else none with
+          | some holds => if holds then 0 else 1
+          | none => if s.steady && s.best > 0 then s.target.get! v else s.phase.get! v
         let level := s.current + 1
         { s with
           starts := s.starts.push s.trail.size
@@ -632,13 +714,17 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
 
 end Solver
 
-/-- Search for a model of the clauses that are left after they were simplified. -/
-def Solver.start (vars : Nat) (simplifier : Simplifier) : Solver := Id.run do
+/-- Search for a model of the clauses that are left after they were simplified. The variables in
+`needed` get a value even if no clause has them. -/
+def Solver.start (vars : Nat) (simplifier : Simplifier) (needed : Array Nat) : Solver := Id.run do
   let zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
   let ones (n : Nat) : ByteArray := ⟨Array.replicate n 1⟩
   let (clauses, ids) := simplifier.rest
   let mut occurs := zeros vars
   for c in clauses do for l in c do occurs := occurs.set! (l / 2) 1
+  for v in needed do
+    let known : UInt8 := simplifier.value.get! (2 * v)
+    if known == 0 then occurs := occurs.set! v 1
   let mut order := Heap.ofSize vars
   for v in [0:vars] do if occurs.get! v == 1 then order := order.insert v
   let mut s : Solver := {
@@ -676,8 +762,12 @@ deriving Inhabited
 namespace Session
 
 /-- `isOpen` says that there can be more clauses later. -/
-def start (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Bool) : Session :=
-  let simplifier := Simplifier.run vars clauses (limit / 4) isOpen
+def start (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Bool)
+    (numbers : Numbers := {}) : Session :=
+  let frozen := if numbers.isActive then
+      numbers.variables.foldl (init := ⟨Array.replicate vars 0⟩) fun f v => f.set! v 1
+    else .empty
+  let simplifier := Simplifier.run vars clauses (limit / 4) isOpen frozen
   let { removed, kept, refuted, log, .. } := simplifier
   if refuted then
     { solver := { (default : Solver) with log }, removed := #[], kept := #[], goneAt := #[]
@@ -689,7 +779,8 @@ def start (vars : Nat) (clauses : Array (Array Nat)) (limit : Nat) (isOpen : Boo
           | some (l, _) => goneAt.set! (l / 2) (k + 1)
           | none => goneAt
       else #[]
-    { solver := .start vars simplifier, removed, kept, goneAt, isRefuted := false }
+    { solver := { Solver.start vars simplifier numbers.conditions with numbers }
+      removed, kept, goneAt, isRefuted := false }
 
 def search (s : Session) (limit : Nat) : Session × Outcome :=
   if s.isRefuted then (s, .refuted)
@@ -697,7 +788,12 @@ def search (s : Session) (limit : Nat) : Session × Outcome :=
     let { solver, removed, kept, goneAt, isRefuted } := s
     match solver.search limit with
     | (solver, some true) =>
-      let value := complete removed solver.value
+      -- The values are chosen within the bounds that hold now.
+      let { numbers, .. } := solver
+      let solver := { solver with numbers := {} }
+      let numbers := if numbers.isActive then numbers.settle else numbers
+      let value := complete removed (numbers.decideRest solver.value)
+      let solver := { solver with numbers }
       ({ solver, removed, kept, goneAt, isRefuted }, .model value)
     | (solver, some false) => ({ solver, removed, kept, goneAt, isRefuted := true }, .refuted)
     | (solver, none) => ({ solver, removed, kept, goneAt, isRefuted }, .unknown)
@@ -777,6 +873,27 @@ def add (s : Session) (clauses : Array (Array Nat)) : Session := Id.run do
       let (log, id) := if d.size == c.size then (log, id) else log.add d #[id]
       s := addAll { solver := { solver with log }, removed, kept, goneAt, isRefuted } #[(d, id)]
   return s
+
+/-- Take the numbers out of the search after a model, with their values, and at level `0`, so that they
+can be extended. -/
+def takeNumbers (s : Session) : Numbers × Session :=
+  let { solver, removed, kept, goneAt, isRefuted } := s
+  let solver := if isRefuted then solver else solver.backTo 0
+  let { numbers, .. } := solver
+  (numbers, { solver := { solver with numbers := {} }, removed, kept, goneAt, isRefuted })
+
+/-- Put them back, with new variables that the search gives a value to. -/
+def putNumbers (s : Session) (numbers : Numbers) (first : Nat) : Session := Id.run do
+  if s.isRefuted then return { s with solver := { s.solver with numbers } }
+  let { solver, removed, kept, goneAt, isRefuted } := s
+  let mut { order, queue, .. } := solver
+  let mut solver := { solver with order := .ofSize 0, queue := default }
+  for v in numbers.variables first do
+    let known : UInt8 := solver.value.get! (2 * v)
+    if known == 0 then
+      order := order.insert v
+      if !queue.contains v then queue := queue.insert v
+  return { solver := { solver with order, queue, numbers }, removed, kept, goneAt, isRefuted }
 
 end Session
 
