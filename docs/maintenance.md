@@ -117,7 +117,8 @@ What holds for equal arguments, or needs a reason, is not a circuit. It is a `St
 says why it holds, so that the checker can see it. For an operator on numbers, the fact `cell` can use any
 reason that covers have, and `law` any axiom. What is left is to tell
 [`Numbers.lean`](../Eremos/Circuit/Numbers.lean) which bounds it gives, and `Planner.visitNumber` which
-terms its axioms need.
+terms its axioms need. If the axioms would say too much at once, as for a product, let the search ask for
+facts when a solution violates them, as [`Products.lean`](../Eremos/Circuit/Products.lean) does.
 
 If an operator does something simple to each bit, also say what its bit at a position is, for
 positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)
@@ -174,8 +175,7 @@ comparison fails when the new code is wrong.
 
 `unknown` with "the refutation was rejected" is a bug in the search or in a rule that
 is not monotone, and "the model it found is wrong" from the engine for circuits means that its clauses
-say less than the problem. These are not wrong answers, but `scripts/compare.py` counts them as
-unknown, so look at the reasons that Eremos prints.
+say less than the problem. These are not wrong answers, but `scripts/compare.py` counts them.
 
 When the search asks for instances, no deduction may be left in its cell, and the facts of the
 cell without quantifiers should have a model. A mistake there costs no wrong answer, only

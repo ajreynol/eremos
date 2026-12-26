@@ -2130,7 +2130,8 @@ def combine (ctx : Context) (s : Search) : Option (Cover × Axiom) := Id.run do
       from_ := (from_.sub (z.scale k)).wrap w
     return (x, from_)
   let cover (i w : Nat) (d : Bool) (from_ : Linear) : Cover × Axiom :=
-    let others := (from_.sub (.term i)).terms.map fun (j, k) => (j, -k)
+    -- For words with one bit, `-1` is the same as `1`.
+    let others := ((from_.sub (.term i)).wrap w).terms.map fun (j, k) => (j, -k)
     ((i, .bool d) :: others.map fun (j, _) => (j, .bool false), .combine w i others)
   for (i, w, x) in lines do
     let (y, from_) := reduce solved i w x

@@ -294,12 +294,41 @@ def steps (count : Nat) (sum : Int) : List Node × List Nat := Id.run do
 #guard isUnsat (steps 10 21).1 (steps 10 21).2
 #guard answer (steps 10 9).1 (steps 10 9).2 (steps := 10000000) matches .unsat
 
+/-! ## Products of integers
+
+A solution gives a product any value, until there are facts about it. -/
+
+/-- `x * y = k` for numbers `x` and `y` above `1`. -/
+def factors (k : Int) : List Node × List Nat :=
+  ([n "x", n "y", ⟨.mul, [0, 1]⟩, int k, eq 2 3, int 2, ⟨.le, [5, 0]⟩, ⟨.le, [5, 1]⟩], [4, 6, 7])
+#guard isSat (factors 35).1 (factors 35).2
+#guard isSat (factors 221).1 (factors 221).2
+#guard isUnsat (factors 37).1 (factors 37).2
+-- A square is not negative, although nothing is known about `x`.
+#guard isUnsat [n "x", ⟨.mul, [0, 0]⟩, int (-1), ⟨.le, [1, 2]⟩] [3]
+-- `x * x = 2 * (y * y)` has the solution `0`, but none with `x > 0` and `0 ≤ y ≤ 3`.
+def root : List Node :=
+  [n "x", n "y", ⟨.mul, [0, 0]⟩, ⟨.mul, [1, 1]⟩, int 2, ⟨.mul, [4, 3]⟩, eq 2 5, int 1, ⟨.le, [7, 0]⟩,
+    int 0, ⟨.le, [9, 1]⟩, int 3, ⟨.le, [1, 11]⟩]
+#guard isUnsat root [6, 8, 10, 12]
+#guard isSat root [6, 10, 12]
+
+-- `(x + 2) * (y - 3)` is a sum of products, and the order of factors does not matter.
+#guard isUnsat [n "x", n "y", int 2, int (-3), add 0 2, add 1 3, ⟨.mul, [4, 5]⟩, ⟨.mul, [1, 0]⟩, ⟨.mul, [2, 1]⟩,
+  ⟨.mul, [3, 0]⟩, add 7 8, int (-6), add 9 11, add 10 12, eq 6 13, ⟨.not, [14]⟩] [15]
+#guard isUnsat [n "x", n "y", ⟨.mul, [1, 0]⟩, ⟨.mul, [0, 2]⟩, ⟨.mul, [0, 0]⟩, ⟨.mul, [4, 1]⟩, eq 3 5, ⟨.not, [6]⟩] [7]
+-- `0 ≤ a ≤ b` and `0 ≤ c ≤ d` imply `a * c ≤ b * d`. This needs `b * c` or `a * d`.
+def monotone : List Node :=
+  [int 0, n "a", n "b", n "c", n "d", ⟨.le, [0, 1]⟩, ⟨.le, [1, 2]⟩, ⟨.le, [0, 3]⟩, ⟨.le, [3, 4]⟩,
+    ⟨.mul, [1, 3]⟩, ⟨.mul, [2, 4]⟩, ⟨.le, [9, 10]⟩, ⟨.not, [11]⟩]
+#guard isUnsat monotone [5, 6, 7, 8, 12]
+#guard isSat monotone [5, 6, 8, 12]
+
 /-! ## What the engine must not answer -/
 
--- Products of numbers are not linear.
-#guard answer [n "x", n "y", ⟨.mul, [0, 1]⟩, int 6, eq 2 3] [4] matches .unknown _
-#guard !Circuit.engine.handles { nodes := #[n "x", n "y", ⟨.mul, [0, 1]⟩] }
-#guard Circuit.engine.handles { nodes := #[n "x", int 3, ⟨.mul, [0, 1]⟩] }
+-- Products of real numbers are left to the others.
+#guard !Circuit.engine.handles { nodes := #[r "x", r "y", ⟨.realMul, [0, 1]⟩] }
+#guard Circuit.engine.handles { nodes := #[r "x", ⟨.real 3, []⟩, ⟨.realMul, [0, 1]⟩] }
 -- Nor does it start with a circuit that would not fit into memory.
 #guard answer [x 100000, y 100000, binary .mul 100000 0 1, ⟨.eq, [2, 0]⟩] [3] matches .unknown _
 

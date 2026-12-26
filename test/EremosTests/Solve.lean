@@ -187,6 +187,9 @@ def ofProduct (s : Source) : Option Linear :=
 /-- Without the other engine. -/
 def isCovered (nodes : List Node) (asserts : List Nat) : Bool :=
   solve { nodes := nodes.toArray, asserts := asserts.toArray } { steps := 200000, engine := some "cover" } matches .unsat
+-- For words with one bit, `-1` is the same coefficient as `1`: `b = 0` and `b ≠ a - a`.
+#guard isCovered [⟨.const "a" (.word 1), []⟩, ⟨.const "b" (.word 1), []⟩, ⟨.word 1 0, []⟩, ⟨.eq, [1, 2]⟩,
+  ⟨.wordUnary .neg 1, [0]⟩, ⟨.wordBinary .add 1, [0, 4]⟩, ⟨.eq, [1, 5]⟩, ⟨.not, [6]⟩] [3, 7]
 
 -- x ≥ 1 ∧ y ≥ 1 ∧ x * y < x + y - 1, where nothing has an upper bound
 #guard isCovered [x, y, int 1, ⟨.le, [2, 0]⟩, ⟨.le, [2, 1]⟩, ⟨.mul, [0, 1]⟩, ⟨.add, [0, 1]⟩,

@@ -1,3 +1,4 @@
+import Eremos.Circuit.Products
 import Eremos.Circuit.Ranges
 import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
@@ -15,7 +16,8 @@ for equal arguments. The search goes on with facts that such a model violates, u
 a refutation. That needs few of the facts, which would be too many to add all.
 
 **Comparisons of numbers** are inputs as well. `Numbers.lean` checks during the search whether those that
-are true can be so together.
+are true can be so together. **Products of integers** have any values at first, and `Products.lean` has the
+facts that a wrong value violates.
 
 It searches in another way than covers do, but their rules for numbers give the reasons for its facts.
 `verification/EremosProofs/Circuit/Engine.lean` proves that it is sound.
@@ -54,13 +56,11 @@ private def isKnown : Srt → Bool
   | .array s t => isWired s && isWired t
   | s => isWired s
 
-/-- Whether each number is a sum of terms that are not products or quotients. -/
-private def isLinear (p : Problem) : Bool :=
-  if p.nodes.any fun n => n.op matches .mul | .realMul | .realDiv then
-    let linears := p.linears
-    let quotients := p.quotients p.sorts linears
+/-- Whether each real number is a sum of terms that are not products or quotients. -/
+private def hasLinearReals (p : Problem) : Bool :=
+  if p.nodes.any fun n => n.op matches .realMul | .realDiv then
+    let quotients := p.quotients p.sorts p.linears
     p.nodes.size.all fun i _ => match p.nodes[i].op with
-      | .mul => linears[i]! != .term i
       | .realMul | .realDiv => quotients[i]! != .term i
       | _ => true
   else true
@@ -77,11 +77,15 @@ private def handles (p : Problem) : Bool :=
     | .realLe | .toReal | .floor => true
     | _ => false) &&
   -- If this is not said here, the engine that is left has to take turns with this one.
-  isLinear p
+  hasLinearReals p
 
 /-- Whether there are numbers. -/
 private def hasNumbers (sorts : Array (Option Srt)) : Bool :=
   sorts.any fun s => s matches some .int | some .real
+
+/-- Whether there are products of terms that are not constants. -/
+private def hasProducts (p : Problem) : Bool :=
+  p.nodes.any fun n => n.op matches .mul && !n.args.any fun a => p.nodes[a]!.op matches .int _
 
 /-- Whether there is more than a circuit. -/
 private def isOpen (p : Problem) : Bool :=
@@ -123,11 +127,19 @@ structure Work where
   known : Std.HashSet Fact := {}
   /-- How many elements of `Planner.sums` the search knows. -/
   sums : Nat
+  /-- How far from `0` the search looks for the values of some numbers. -/
+  reach : Reach := {}
+  /-- How often an integer had a fraction as its value. -/
+  splits : Std.HashMap Nat Nat := {}
+
+/-- After how many fractions the search looks for the value of an integer close to `0`. Otherwise it could
+try one larger value after the other. -/
+def manySplits : Nat := 3
 
 /-- Search. If there is a model that violates facts, add these. `size` is how many nodes the problem
 has. -/
 def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
-  let { planner, build, session, first, used, facts, known, sums } := w
+  let { planner, build, session, first, used, facts, known, sums, reach, splits } := w
   match session.search limit with
   | (_, .unknown) => .inl (.unknown "step limit reached")
   | (session, .refuted) =>
@@ -142,9 +154,23 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
   | (session, .model value) =>
     let gates := evaluate build.gates fun v => value.get! (2 * v) == 1
     let (numbers, session) := session.takeNumbers
-    let verdict := match numbers.fractional with
-      | none => judge planner build.done gates numbers known
-      | some (t, x) => .facts #[] (planner.split t x)
+    let (verdict, leads, reach, splits) : Verdict × Array Nat × Reach × Std.HashMap Nat Nat :=
+      match numbers.fractional with
+      | none =>
+        let (facts, leads, reach, planner) := productFacts numbers planner known reach
+          (fun c v => match literalOf build c v with
+            | some l => (gates.get! (l / 2) == 1) != (l % 2 == 1)
+            | none => false)
+        (if facts.isEmpty then judge planner build.done gates numbers known else .facts facts planner,
+          leads, reach, splits)
+      | some (t, x) =>
+        let planner := planner.split t x
+        let count := splits.getD t 0 + 1
+        let splits := splits.insert t count
+        if count < manySplits then (.facts #[] planner, #[], reach, splits)
+        else
+          let (leads, reach, planner) := planner.keepClose numbers reach t x.floor
+          (.facts #[] planner, leads.toArray, reach, splits)
     match verdict with
     | .model m => .inl (.candidate m)
     | .facts new planner =>
@@ -167,12 +193,13 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
           if used.get! (l / 2) == 0 then used.set! (l / 2) 1 else used
         let (used, clauses) := clausesBelow build.gates build.gates.decls.size used clauses
         let session := ((session.extend more).add clauses).putNumbers numbers bounds
+          (leads.filterMap (literalOf build · true))
         -- A round takes time, even if the search finds a model at once.
         let session := { session with
           solver := { session.solver with visits := session.solver.visits + oldGates / 4 + 1000 } }
         let known := new.foldl (init := known) (·.insert ·)
         let facts := facts ++ new
-        .inr { planner, build, session, first, used, facts, known, sums := planner.sums.size }
+        .inr { planner, build, session, first, used, facts, known, sums := planner.sums.size, reach, splits }
 
 /-- Go on until a model satisfies all facts, or there is none. -/
 partial def Work.run (w : Work) (size limit : Nat) : Answer :=
@@ -220,11 +247,12 @@ def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
 def engine : Engine where
   name := "circuit"
   -- Linear arithmetic with many cases is what covers are slow at, and clause learning needs time for.
-  -- Each round starts again, so one long turn is worth more than two.
-  first p := if hasNumbers p.sorts then 800000000 else 100000000
+  -- Each round starts again, so one long turn is worth more than two. With products, the covers solve more
+  -- of the problems that this engine does not, so they get another turn sooner.
+  first p := if !hasNumbers p.sorts then 100000000 else if hasProducts p then 300000000 else 800000000
   handles := handles
   run p limits :=
-    if !handles p then .hopeless "there are products, sorts or operators that circuits do not know"
+    if !handles p then .hopeless "there are sorts, operators or products of real numbers that circuits do not know"
     else
       let t := Context.of p
       if largest p t.sorts > maxGates then .hopeless "the circuit is too large"

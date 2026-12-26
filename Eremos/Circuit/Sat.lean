@@ -106,6 +106,12 @@ structure Solver extends Values where
   random : Nat := 2463534242
   /-- What the values of the variables say about numbers. -/
   numbers : Numbers := {}
+  /-- Literals to make true before any other decision, unless they are false by then. -/
+  leads : Array Nat := #[]
+  /-- The first of them that may have no value. -/
+  lead : Nat := 0
+  /-- How many levels start with one of them. These come first. -/
+  leading : Nat := 0
 deriving Inhabited
 
 namespace Values
@@ -232,8 +238,9 @@ def backTo (s : Solver) (level : Nat) : Solver :=
   if level < s.current then
     let size := s.starts[level]!
     let { numbers, .. } := s
-    { { s with numbers := {} }.undo size with
-      starts := s.starts.shrink level, numbers := numbers.backtrack size }
+    let s := { s with numbers := {} }.undo size
+    let s := { s with starts := s.starts.shrink level, numbers := numbers.backtrack size }
+    if level < s.leading then { s with leading := level, lead := 0 } else s
   else { s with conflict := 0 }
 
 /-! ## Clauses -/
@@ -628,7 +635,7 @@ def restart (s : Solver) : Solver := Id.run do
     | (some next, order) =>
       let score := order.score.get! next
       let order := order.insert next
-      let mut kept := 0
+      let mut kept := min s.leading s.current
       while kept < s.current && order.score.get! (s.trail[s.starts[kept]!]! / 2) > score do
         kept := kept + 1
       return { s with order }.backTo kept
@@ -636,7 +643,7 @@ def restart (s : Solver) : Solver := Id.run do
     let s := { s with order }
     let some next := Queue.find s.queue.before s.value s.queue.last | return s
     let time := s.queue.time[next]!
-    let mut kept := 0
+    let mut kept := min s.leading s.current
     while kept < s.current && s.queue.time[s.trail[s.starts[kept]!]! / 2]! > time do kept := kept + 1
     return s.backTo kept
 
@@ -675,6 +682,12 @@ def aim (s : Solver) (size : Nat) : Solver :=
       let l := s.trail[k]!
       target.set! (l / 2) (if l &&& 1 == 1 then 1 else 0) }
 
+/-- The first position from `k` on of a literal without a value. -/
+partial def nextLead (leads : Array Nat) (value : ByteArray) (k : Nat) : Nat :=
+  if h : k < leads.size then
+    if value.get! leads[k] == 0 then k else nextLead leads value (k + 1)
+  else k
+
 /-- `some true` if all clauses hold, `some false` if they cannot, and `none` if the time is over. -/
 partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
   let s := s.propagate
@@ -694,6 +707,15 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
     else if s.conflicts ≥ s.rephaseAt then search s.rephase limit
     else if s.conflicts ≥ s.reduceAt then search s.reduce limit
     else
+      let lead := nextLead s.leads s.value s.lead
+      if h : lead < s.leads.size then
+        let level := s.current + 1
+        let l := s.leads[lead]
+        search { s with
+          starts := s.starts.push s.trail.size, lead := lead + 1, leading := level
+          toValues := s.toValues.assign l 0 level } limit
+      else
+      let s := { s with lead }
       let decide (s : Solver) (v : Nat) : Solver :=
         let phase := match if s.numbers.isActive then s.numbers.phase v else none with
           | some holds => if holds then 0 else 1
@@ -882,8 +904,8 @@ def takeNumbers (s : Session) : Numbers × Session :=
   let { numbers, .. } := solver
   (numbers, { solver := { solver with numbers := {} }, removed, kept, goneAt, isRefuted })
 
-/-- Put them back, with new variables that the search gives a value to. -/
-def putNumbers (s : Session) (numbers : Numbers) (first : Nat) : Session := Id.run do
+/-- Put them back, with new variables that the search gives a value to, and literals to decide first. -/
+def putNumbers (s : Session) (numbers : Numbers) (first : Nat) (leads : Array Nat) : Session := Id.run do
   if s.isRefuted then return { s with solver := { s.solver with numbers } }
   let { solver, removed, kept, goneAt, isRefuted } := s
   let mut { order, queue, .. } := solver
@@ -893,7 +915,8 @@ def putNumbers (s : Session) (numbers : Numbers) (first : Nat) : Session := Id.r
     if known == 0 then
       order := order.insert v
       if !queue.contains v then queue := queue.insert v
-  return { solver := { solver with order, queue, numbers }, removed, kept, goneAt, isRefuted }
+  return { removed, kept, goneAt, isRefuted
+           solver := { solver with order, queue, numbers, leads := solver.leads ++ leads, lead := 0 } }
 
 end Session
 

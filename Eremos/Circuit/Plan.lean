@@ -99,6 +99,11 @@ structure Planner where
   distincts : Array Nat := #[]
   /-- Nodes that say something about sums of numbers: comparisons, equations, choices and the like. -/
   sums : Array Nat := #[]
+  /-- Products of two integers that are not sums. Any other product is a sum of these. -/
+  products : Array Nat := #[]
+  /-- The node for each product of terms, and for each of these nodes the terms. -/
+  monomials : Std.HashMap Monomial Nat := {}
+  factors : Std.HashMap Nat Monomial := {}
   /-- For terms on the paths that explained why others are equal, up to three neighbors there. With
   three, different paths meet at the term. -/
   neighbors : Std.HashMap Nat (List Nat) := {}
@@ -122,7 +127,7 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
   | some i => (i, s)
   | none =>
     let { context, index, replaced, state, steps, waiting, calls, equations, indices, arrays,
-          elements, links, distincts, sums := all, neighbors, hits } := s
+          elements, links, distincts, sums := all, products, monomials, factors, neighbors, hits } := s
     let { problem, sorts, known, sums, tables, root, index := places } := context
     let { nodes, asserts, patterns } := problem
     let { values, isRefuted } := known
@@ -133,7 +138,7 @@ def add (s : Planner) (n : Node) (sort : Srt) : Nat × Planner :=
                    index := places }
       index := index.insert n i, replaced := replaced.push none, state := state.push 0
       steps, waiting, calls, equations, indices, arrays, elements, links, distincts, sums := all
-      neighbors, hits })
+      products, monomials, factors, neighbors, hits })
 
 /-- A node that says that two terms are equal. -/
 def equation (s : Planner) (x y : Nat) : Nat × Planner :=
@@ -163,6 +168,72 @@ def visitElement (s : Planner) (i : Nat) : Planner :=
     | ⟨.ite, args⟩ => { s with waiting := s.waiting ++ args.toArray }
     | _ => s.visitCall i
 
+/-- The sum as a term. -/
+def addLinear (s : Planner) (x : Linear) : Nat × Planner := Id.run do
+  let (c, s') := s.add ⟨.int x.const, []⟩ .int
+  let mut s := s'
+  let mut sum := if x.const == 0 && !x.terms.isEmpty then none else some c
+  for (t, c) in x.terms do
+    let mut m := t
+    if c != 1 then
+      let (k, s') := s.add ⟨.int c, []⟩ .int
+      let (n, s') := s'.add ⟨.mul, [k, t]⟩ .int
+      s := s'
+      m := n
+    match sum with
+    | none => sum := some m
+    | some n =>
+      let (n, s') := s.add ⟨.add, [n, m]⟩ .int
+      s := s'
+      sum := some n
+  return (sum.getD c, s)
+
+/-- The node for a product of terms. -/
+def addMonomial (s : Planner) (m : Monomial) : Nat × Planner :=
+  match m with
+  | [] => s.add ⟨.int 1, []⟩ .int
+  | t :: ts => ts.foldl (init := ((t, s), [t])) (fun ((i, s), m) t =>
+      let m := m ++ [t]
+      match s.monomials[m]? with
+      | some i => ((i, s), m)
+      | none =>
+        let (i, s) := s.add ⟨.mul, [i, t]⟩ .int
+        let { monomials, factors, .. } := s
+        let s := { s with monomials := {}, factors := {} }
+        -- It may be a term of the problem that was looked at before.
+        ((i, { s with monomials := monomials.insert m i, factors := factors.insert i m
+                      products := s.products.push i, waiting := s.waiting.push i }), m)) |>.1
+
+/-- Look at a product of integers. If it is not the only one of its factors, or if these are sums, then an
+equation says which sum of products it is. -/
+def visitProduct (s : Planner) (i : Nat) : Planner :=
+  if s.factors.contains i then s
+  else match s.context.tables.get.polynomials[i]? with
+    | none => s
+    | some x =>
+      if x == .term i then { s with products := s.products.push i }
+      else
+        let isAlone : Option Monomial := match x, s.context.problem.nodes[i]!.args with
+          | [([t, u], 1)], [a, b] =>
+            if (a == t && b == u || a == u && b == t) && !s.monomials.contains [t, u] then some [t, u] else none
+          | _, _ => none
+        match isAlone with
+        | some m => { s with
+            monomials := s.monomials.insert m i, factors := s.factors.insert i m, products := s.products.push i }
+        | none => Id.run do
+          let mut s := s
+          let mut sum : Linear := {}
+          for (m, c) in x do
+            if m.isEmpty then sum := sum.add { const := c }
+            else
+              let (n, s') := s.addMonomial m
+              s := s'
+              sum := sum.add ((Linear.term n).scale c)
+          if sum == .term i then return s
+          let (n, s') := s.addLinear sum
+          let (e, done) := s'.add ⟨.eq, [i, n]⟩ .bool
+          return { done with waiting := done.waiting.push e }
+
 /-- Look at a number. A remainder needs a term that says what it is. -/
 def visitNumber (s : Planner) (i : Nat) : Planner :=
   if s.state.get! i != 0 then s
@@ -180,6 +251,10 @@ def visitNumber (s : Planner) (i : Nat) : Planner :=
     | ⟨.apply .., _⟩ => s.visitCall i
     | ⟨.ite, _⟩ | ⟨.div _, _⟩ | ⟨.floor, _⟩ | ⟨.add, _⟩ | ⟨.realAdd, _⟩ =>
       { s with waiting := s.waiting ++ n.args.toArray, sums := s.sums.push i }
+    | ⟨.mul, _⟩ =>
+      let isMultiple := n.args.any fun a => s.context.problem.nodes[a]!.op matches .int _
+      let s := { s with waiting := s.waiting ++ n.args.toArray }
+      if isMultiple then s else s.visitProduct i
     | _ => { s with waiting := s.waiting ++ n.args.toArray }
 
 /-- Look at the terms in an array later, so that its value can be computed. -/

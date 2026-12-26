@@ -264,12 +264,17 @@ slowly if a problem has more cases than arithmetic.
 - **Where explanations meet, there is a new equation.** The search remembers which terms are next to each
   other in explanations. A term with three neighbors is where different ones meet, and the part of an
   explanation between two such terms gets an equation of its own, which others can use.
-
 - **A comparison of numbers is an input too, and covers check what the true ones imply.** The search keeps
   the [simplex and the differences](../Eremos/Circuit/Numbers.lean) of the covers in step with its choices.
   Comparisons that contradict each other become a clause, whose fact gives the reasons that a cover would
   have for an empty cell. So the checker for covers accepts it, and the only new proof about arithmetic is
-  that of a rule for sums that are too long to be expanded. An integer whose value is a fraction gets a comparison that splits there.
+  that of a rule for sums that are too long to be expanded. An integer whose value is a fraction gets a
+  comparison that splits there.
+- **A product of integers has any value at first,** and [facts](../Eremos/Circuit/Products.lean) say
+  where that is wrong. If a factor has the value `v` in the solution, then the product is at least, or at
+  most, `v` times the other one on this side of `v`. That is enough if the factor has few values. If it has
+  not, an inequality that holds is multiplied by a factor with a known sign as well. The search looks for
+  small values first.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -506,9 +511,40 @@ Where cvc5 is ahead, equations between integers matter more than sums.
     time. In three such problems, most decisions that are still lost are so because the literal that joins
     the trail late contradicts something far below.
 
-**Still to do:** implied equations and disequalities of numbers, cuts for integers,
-products and divisions of wide words as inputs, with facts about them, `distinct` with many arguments,
-simplification that goes on during the search, and arrays with elements or indices of declared sorts. What
+**Products of integers are the next step up,** and most files about them come from one family, in which
+templates for invariants have small coefficients. These are held-out files, with 10 seconds for each:
+
+| | Files | Before | With products in circuits | cvc5 |
+| --- | --- | --- | --- | --- |
+| QF_NIA, up to 12 of each family | 125 | 77 | 82 | 72 |
+| Its largest family (VeryMax) | 200 | 110 | 127 | 93 |
+| QF_UFNIA, QF_ANIA, QF_AUFNIA, QF_UFDTNIA | 105 | 70 | 70 | 73 |
+
+No answers contradict each other. Generated problems of twelve shapes, such as factoring, areas of
+rectangles, and what `0 ≤ a ≤ b` and `0 ≤ c ≤ d` imply, show what the files do not. With 5 seconds, circuits
+alone solve 179 of 180, and cvc5 173.
+
+- **Values must be tried in some order.** Without one, the search went from one value to the next: in one
+  file it added facts 3,500 times and had 9 conflicts. So it first assumes that the chosen factors are at most
+  `1` away from `0`, or from the end of their domain that is closest to it, then `3`, `7` and so on. An
+  integer that gets fraction after fraction is treated in the same way.
+- **Facts in both directions are better than one.** With only the one that the solution violates, 190 of
+  324 development files are solved in 5 seconds, and 195 with both. Facts about all values of a factor with
+  up to five make no difference (194).
+- **Inequalities should only be multiplied if no factor has few values.** They solve problems that no number
+  of values can: 45 of 45 generated ones of three shapes, instead of 24 (this includes that products of
+  sums are expanded). But if they are always added, 184 development files are solved, instead of 191. With
+  the condition it is 199 instead of 201, which is no more than noise.
+- **Small samples of families are misleading.** With an equal share for each family, a short first turn for
+  circuits was best. In the largest family, a long one was. The turn is in between.
+- **A loop without steps blocks all engines.** For words with one bit, `1` and `-1` are the same
+  coefficient. The covers made an axiom that mentioned its own goal because of this, which says nothing,
+  and added it again without end. The random comparison found it, and its queries about products now have
+  more sums and more equal factors, because two of five planted mistakes had stayed hidden.
+
+**Still to do:** products of real numbers in circuits, implied equations and disequalities of numbers, cuts
+for integers, products and divisions of wide words as inputs, with facts about them, `distinct` with many
+arguments, simplification that goes on during the search, and arrays with elements or indices of declared sorts. What
 the unsolved finite models need is probably [symmetry reduction](brainstorm.md#x7--symmetry-reduction),
 because their constants can be exchanged.
 

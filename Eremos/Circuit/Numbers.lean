@@ -161,6 +161,8 @@ def extend (n : Numbers) (nodes : Array Node) (atoms : Array Nat) (b : Build)
       if let (some j, some k) := (g.index[(⟨op, [x, y]⟩ : Node)]?, g.index[(⟨op, [y, x]⟩ : Node)]?) then
         facts := ((facts.push (.law i [(i, true), (j, false), (k, false)])).push
           (.law i [(j, true), (i, false)])).push (.law i [(k, true), (i, false)])
+      if g.nodes[x]!.op matches .mul && g.polynomials[x]! == g.polynomials[y]! then
+        facts := facts.push (.law i [(i, true)])
     | ⟨.ite, [c, _, _]⟩ =>
       for v in [true, false] do
         for upper in [true, false] do a := bound a upper (some (c, v))
@@ -466,7 +468,7 @@ def settle (n : Numbers) : Numbers :=
   { n with bounds := { bounds with simplex := bounds.simplex.settle } }
 
 /-- The value of a sum. A term that nothing is known about is `0`. -/
-private def valueOf (n : Numbers) (x : Linear) : Rat :=
+def valueOf (n : Numbers) (x : Linear) : Rat :=
   x.terms.foldl (init := x.const) fun sum (t, c) => match n.arithmetic.varOf[t]? with
     | some v => Rational.add sum (Rational.mul c (n.bounds.simplex.valueAt v))
     | none => sum
@@ -501,13 +503,15 @@ def decideRest (n : Numbers) (value : ByteArray) : ByteArray :=
       | some false => (value.set! l 2).set! (l ^^^ 1) 1
       | none => value
 
-/-- An integer whose value is none, and that value. -/
+/-- An integer whose value is none, and that value. Products are left out, because what their factors
+are says what they are. -/
 def fractional (n : Numbers) : Option (Nat × Rat) :=
   n.arithmetic.termOf.size.fold (init := none) fun v _ found =>
     match found, n.arithmetic.termOf[v] with
     | none, some t =>
       let x := n.bounds.simplex.valueAt v
-      if x.den == 1 || n.bounds.simplex.isReal[v]! then none else some (t, x)
+      if x.den == 1 || n.bounds.simplex.isReal[v]! || n.graph.nodes[t]!.op matches .mul then none
+      else some (t, x)
     | _, _ => found
 
 end Numbers
