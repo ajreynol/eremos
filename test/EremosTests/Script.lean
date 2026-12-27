@@ -693,6 +693,22 @@ def pointers (rest : String) : List String := answer s!"
 #guard fails "(declare-const a (Array Int Real)) (assert (= (select a 0.5) 0.5))"
 #guard fails "(declare-const a (Array Int Real)) (assert (= (store a 1 1) a))"
 
+/-! ## Operators on bit-vectors next to functions -/
+
+/-- The answer in few steps for assertions about two bit-vectors, two integers and functions. -/
+def words (assertions : String) : List String := Script.output (
+  "(declare-const u (_ BitVec 32)) (declare-const v (_ BitVec 32)) (declare-const m Int) (declare-const n Int)
+  (declare-fun f (Int) (_ BitVec 32)) (declare-fun g (Int) (_ BitVec 32))" ++ assertions ++ "(check-sat)")
+  { steps := 20000 }
+
+-- No bit of a remainder has to be known to see that equal arguments make it equal.
+#guard words "(assert (= u v)) (assert (= (bvurem u #x0000000a) (f m))) (assert (= (g n) (f m)))
+  (assert (distinct (bvurem v #x0000000a) (g n)))" == ["unsat"]
+#guard words "(assert (= u (f m))) (assert (= v (f n))) (assert (<= m n)) (assert (>= m n))
+  (assert (distinct (bvudiv (g m) u) (bvudiv (g n) v)))" == ["unsat"]
+#guard words "(assert (= u v)) (assert (= (bvurem u #x0000000a) (f m))) (assert (= (g n) (f m)))
+  (assert (distinct (bvurem v #x0000000b) (g n)))" == ["sat"]
+
 /-! ## Finite sets -/
 
 /-- The answer for assertions about two sets of integers, one of Booleans, two integers and a Boolean. -/

@@ -201,7 +201,7 @@ def extend (c : Classes) (g : Graph) : Classes :=
 values matter from then on. -/
 def toMeet (g : Graph) (i : Nat) : List Nat :=
   let n := g.nodes[i]!
-  if n.op.isFunction || g.isProduct i then i :: n.args else [i]
+  if g.isCongruent i then i :: n.args else [i]
 
 /-- The terms to look at because a node has become a member: also the equations that it is a
 side of, and the condition if it is an `ite`. -/
@@ -482,7 +482,7 @@ def meetTerm (g : Graph) (q : Equations) (doms : Array Dom) («at» i : Nat) (c 
     if q.member[a]! && !doms[i]!.itv.isFalse then
       if let some (d, j, k) := c.apart doms c.root[a]! c.root[b]! then
         c := { c with found := c.found.push (.apart i d j k, i) }
-  if g.nodes[i]!.op.isFunction || g.isProduct i || q.compares g i then
+  if g.isCongruent i || q.compares g i then
     let (other, c') := c.enter g q i «at»
     c := c'
     if other != i then c := c.merge g q doms «at» [(i, other, c.congruence g i other)]

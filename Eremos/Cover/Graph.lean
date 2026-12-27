@@ -71,10 +71,16 @@ def quiet (op : Op) (sort : Option Srt) : Bool :=
     .emptySet _ | .singleton | .setOp _ | .member | .isSingleton _ &&
     !(sort matches some (.word _))
 
+/-- Whether an operator computes a number or a bit-vector in a way that no sum describes. -/
+def isIndirect (op : Op) : Bool :=
+  op matches .div _ | .mod _ | .quotient | .remainder | .wordUnary .. | .wordBinary .. | .concat _ |
+    .extract .. | .zeroExtend _ | .signExtend .. | .wordToInt | .intToWord _
+
 /-- Take note of a ground node. `sorts` has the sort of every node up to it, `product` says
-whether it is a product of terms, and `shift` whether it is a shift by a term. -/
-def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (product shift : Bool) :
-    Uses :=
+whether it is a product of terms, `shift` whether it is a shift by a term, and `congruent` whether
+equal arguments are looked for as for a function. -/
+def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node)
+    (product shift congruent : Bool) : Uses :=
   let args := n.args.eraseDups
   let use (a : Array (Array Nat)) (l : List Nat) := l.foldl (fun a t => a.modify t (·.push i)) a
   let isWord (t : Nat) : Bool := sorts[t]! matches some (.word _)
@@ -82,7 +88,7 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
   let ruled := if quiet n.op sorts[i]! then [] else args
   let u := { u with
     ruled := use u.ruled ruled
-    functions := if n.op.isFunction || product then use u.functions args else u.functions
+    functions := if congruent then use u.functions args else u.functions
     words := if isWord i || args.any isWord then u.words.push i else u.words
     datatypes := match sorts[i]! with
       | some (.datatype d) => u.datatypes.push (i, d)
@@ -361,8 +367,9 @@ partial def addMembers : List Nat → Graph → Graph
     else addMembers (g.linked[i]! ++ rest) { g with
       member := g.member.set! i true, joined := g.joined.push i }
 
-/-- Take note of what makes a new node or its arguments members. -/
-def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
+/-- Take note of what makes a new node or its arguments members. `indirect` says whether it is a product of
+terms, or another operator that no sum describes. -/
+def enroll (g : Graph) (i : Nat) (n : Node) (indirect : Bool) : Graph :=
   let g := { g with member := g.member.push false, linked := g.linked.push [] }
   let link (g : Graph) (all : List Nat) : Graph :=
     let g := { g with linked := all.foldl (fun l a => l.modify a (all ++ ·)) g.linked }
@@ -376,7 +383,7 @@ def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
   else if g.sorts[i]! matches some .string | some (.declared _) | some (.datatype _) | some (.array ..) |
       some (.set _) then
     { g with functional := true }.addMembers [i]
-  else if product then g.addMembers (i :: n.args)
+  else if indirect then g.addMembers (i :: n.args)
   else g
 
 def push (g : Graph) (n : Node) : Graph :=
@@ -412,7 +419,8 @@ def push (g : Graph) (n : Node) : Graph :=
     g.sorts[a]! matches some .int | some .real | some (.word _) | some (.datatype _))
   let g := if numeric then { g with numeric := g.numeric.push i } else g
   let product := n.op matches .mul && linear == .term i
-  let g := g.enroll i n product
+  let indirect := product || isIndirect n.op && linear == .term i && sum == .term i
+  let g := g.enroll i n indirect
   -- Take this out of the graph, so that it is updated in place.
   let u := g.uses
   let g := { g with uses := {} }
@@ -423,14 +431,17 @@ def push (g : Graph) (n : Node) : Graph :=
     | ⟨.wordBinary .shl _, [_, o]⟩ | ⟨.wordBinary .lshr _, [_, o]⟩ =>
       !g.linears[o]!.terms.isEmpty
     | _ => false
-  { g with uses := if free.isEmpty then u.add g.sorts i n product shift else u }
+  { g with uses := if free.isEmpty then u.add g.sorts i n product shift (n.op.isFunction || indirect) else u }
 
 /-- The equation between two terms, if there is one. -/
 def equation (g : Graph) (a b : Nat) : Option Nat :=
   g.index[(⟨.eq, [a, b]⟩ : Node)]? <|> g.index[(⟨.eq, [b, a]⟩ : Node)]?
 
-/-- Whether a node is a product of terms that are not constant. -/
-def isProduct (g : Graph) (i : Nat) : Bool := g.nodes[i]!.op matches .mul && g.linears[i]! == .term i
+/-- Whether a node equals another one with the same operator if their arguments are equal, and nothing else
+says so: it applies a function, or it is a product of terms or another operator that no sum describes. -/
+def isCongruent (g : Graph) (i : Nat) : Bool :=
+  let op := g.nodes[i]!.op
+  op.isFunction || (op matches .mul || isIndirect op && g.sums[i]! == .term i) && g.linears[i]! == .term i
 
 /-- The index of a node, which is added if it is not there. -/
 def add (n : Node) : GraphM Nat := modifyGet fun g =>
