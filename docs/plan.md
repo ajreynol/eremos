@@ -76,11 +76,15 @@ and [a model exists](../verification/EremosProofs/Interpretation.lean) in which 
 that has values of the right sort, which says more than that some model exists. The general results may save
 work when sorts are added.
 
-### Follow the Eunoia ecosystem's conventions, not its goals
+### Prepare to join the Eunoia ecosystem
 
-Eremos follows the
-[repository conventions](https://github.com/ajreynol/kanon/blob/main/docs/policy.md#main-repository-conventions)
-so that joining later stays easy. It is not a member, and sets its own goals.
+Eremos is meant to become a member, and is not one yet. Members follow a
+[shared policy](https://github.com/ajreynol/kanon/blob/main/docs/policy.md) about how a repository is laid out
+and documented, and Eremos already does. Each member sets its own goals. What joins it to the others is
+Logos's semantics today, and later a [proof calculus](#milestone-7-proof-output) in Eunoia.
+
+A person decides when to join. That takes two changes: the declaration that opens the last section of the
+README, and the job `anoieu / policy` in CI, with contract 1.
 
 ## The contract
 
@@ -527,7 +531,7 @@ of 41 of 75) than the held-out files suggest.
   It solved all 27 files of the family that were held out. But of 24 generated variants, with a guard, with
   `ite`, with clauses or with congruence, it solved 15. With new equations where explanations meet, it is 23
   without looking at the formula. Of 21 problems of other shapes that were made afterwards, that solves all,
-  and the first rule 18. cvc5 solves 18 of the 24 and 11 of the 21.
+  and 18 are solved with the first rule. cvc5 solves 18 of the 24 and 11 of the 21.
 - **The limits for finite ranges hardly matter.** With limits that are 2 to 4 times lower, or 3 to 4 times
   higher, the rounds solve 126 and 129 of the held-out files, and 127 with those in use.
 - **A size can keep an array alive.** The compiler moved the computation of an array's size behind the
@@ -1668,7 +1672,7 @@ What did not help:
 
 ### Milestone 7: proof output
 
-This is a plan, and nothing of it is built.
+This is a plan. Only the [declarations of sorts and operators](../proofs/eo/README.md) are there.
 
 **Goal:** after `unsat`, Eremos can print a proof in [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md),
 and Ethos checks it against the SMT-LIB file, with a signature for the steps that Eremos makes.
@@ -1696,10 +1700,11 @@ state, so each step has to say what it proves, and from what:
 | `Axiom` | instances and witnesses of quantifiers, and a rule for each axiom of a theory |
 | circuits | definitions of gates, the clauses for them, and a resolution step for each learned clause |
 
-**The assertions need steps too.** The reader expands `let` and definitions, and writes `=>`, `>` and others with fewer
-operators. Ethos compares an `assume` with the assertion in the file. So the reader has to keep each assertion as it
-was, and a proof starts with a step from that to the term that Eremos works with. The signature computes this
-translation again, which is what makes such a proof a check of the reader.
+**The assertions need steps too.** The reader writes `=>`, `>` and others with fewer operators. Ethos compares an
+`assume` with the assertion in the file. So the reader has to keep each assertion as it was, and a proof starts with a
+step from that to the term that Eremos works with. The signature computes this translation again, which is what makes
+such a proof a check of the reader. `let` and `define-fun` need no steps, since Ethos expands both in the file, the
+second with `--reference-define-fun=macro`.
 
 **How large proofs would be.** On 88 verification conditions that take about a second, the evidence has 8,200 steps
 in the median and 23,400 at most. With each hint of a learned cover as a step of its own, that is 15,300 and 45,600.
@@ -1721,14 +1726,21 @@ learned clauses, and the largest has 153,000.
 A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,
 so every stage can print proofs for all files, and the share of such steps measures what is missing.
 
-**Decisions to make first:**
+**Decided:**
 
-- **Which rules are new.** The rules about domains and covers have no counterpart in CPC. Instantiation,
-  congruence and sums of inequalities do. Proposal: a signature of its own that includes CPC's theory files, so
-  that terms are the same, and takes a rule from CPC where it is exactly the same. The Lean code still imports
+- **Eremos has a calculus of its own**, in [`proofs/eo/`](../proofs/eo/README.md), next to the code that will print its
+  steps, so that both change together.
+- **The theory files are a copy of CPC's**, and are maintained separately. Terms start out the same as in CPC, and
+  can change if a rule needs it. A change of what an operator means has to agree with Logos, or step g is lost.
+- **Rules are free to differ from CPC's.** Those about domains and covers have no counterpart there. Instantiation,
+  congruence and sums of inequalities do, and a rule can be copied where it fits. The Lean code still imports
   nothing of CPC.
-- **Where the signature is.** Proposal: in this repository, next to the code that prints its steps, so that both change
-  together.
+
+**Still open:**
+
+- **The name of the calculus.** It names the main file, which includes all others, and the format in options. The
+  [policy](https://github.com/ajreynol/kanon/blob/main/docs/policy.md#child-projects) prefers a Greek word that
+  describes the work.
 - **What `sat` gets.** A model can be evaluated, but Ethos only checks that formulas follow. With quantifiers, the
   evidence is a refutation in the model, so it could be printed as a proof that the assertions follow from the
   definitions in the model. That can wait.

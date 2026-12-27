@@ -115,6 +115,7 @@ code that the compiler would replace.
 | --- | --- |
 | [`Eremos/`](Eremos) | the solver, which depends only on Lean |
 | [`verification/`](verification) | the soundness proofs and their audit, a separate Lake project that uses Mathlib |
+| [`proofs/eo/`](proofs/eo/README.md) | the start of a signature in Eunoia, for proofs that another program can check |
 | [`test/`](test) | tests that run while they compile |
 | [`scripts/`](scripts) | [source and certificate reports](scripts/README.md), the Mathlib download, CI checks, runs on SMT-LIB files and comparison with another solver |
 
@@ -133,7 +134,8 @@ and its answers are meant to stand without a second tool to vouch for them.
 
 ## Licence
 
-Eremos is distributed under the [BSD 3-clause license](COPYING), as are Logos and Telos.
+Eremos is distributed under the [BSD 3-clause license](COPYING), as are Logos and Telos. The files in
+`proofs/eo/` started as a copy of files of cvc5, whose [license](licenses/cvc5-COPYING) is also BSD 3-clause.
 
 ## How this repository is maintained
 
@@ -143,7 +145,7 @@ does not include checking each algorithm or proof by hand. Lean checks the
 proofs. Nothing checks the claims in the documentation about other projects, or
 that an algorithm is a good one.
 
-Eremos is not a member of the **Eunoia ecosystem**, though it may join later. It
+Eremos is preparing to join the **Eunoia ecosystem**, and is not a member yet. It
 follows that ecosystem's
 [repository conventions](https://github.com/ajreynol/kanon/blob/main/docs/policy.md#main-repository-conventions)
 and sets its own goals.

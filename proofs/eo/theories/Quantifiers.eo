@@ -2,6 +2,7 @@
 (include "../programs/Nary.eo")
 
 (include "../theories/Arith.eo")
+(include "../theories/Strings.eo")
 
 ; disclaimer: >
 ;   This function is a builtin function symbol of SMT-LIB denoting
