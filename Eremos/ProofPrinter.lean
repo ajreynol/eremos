@@ -156,17 +156,21 @@ structure Raw where
 
 abbrev RawM := StateT Raw (Except String)
 
-/-- The operators that the rule `read` knows, with any number of arguments. All others that are not declared
-must not be changed by the reader. -/
+/-- The operators for which the program `$read` of the signature computes what the reader makes of them. -/
 def readOperators : List String :=
   ["not", "=>", "and", "or", "xor", "=", "distinct", "ite", "+", "-", "*", "div", "mod", "abs", "/", "to_real",
     "to_int", "is_int", "<=", "<", ">=", ">", "select", "store", "set.singleton", "set.member", "set.subset",
-    "set.insert"]
+    "set.insert", "concat", "bvnot", "bvneg", "bvand", "bvor", "bvxor", "bvadd", "bvmul", "bvnand", "bvnor", "bvxnor",
+    "bvcomp", "bvsub", "bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod", "bvshl", "bvlshr", "bvashr", "bvult", "bvule",
+    "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge", "ubv_to_int", "sbv_to_int"]
+
+/-- The same for operators with indices. -/
+def readIndexed : List String :=
+  ["is", "divisible", "extract", "zero_extend", "sign_extend", "repeat", "rotate_left", "rotate_right", "int_to_bv",
+    "int2bv"]
 
 /-- Operators that the reader does not change if they have two arguments, or one. -/
-def keptOperators : List String :=
-  ["set.union", "set.inter", "set.minus", "concat", "bvnot", "bvneg", "bvand", "bvor", "bvxor", "bvadd", "bvmul",
-    "bvudiv", "bvurem", "bvshl", "bvlshr", "bvult", "ubv_to_int"]
+def keptOperators : List String := ["set.union", "set.inter", "set.minus"]
 
 /-- Give a term a name, unless it is short. -/
 def nameTerm (text : String) : RawM String := do
@@ -242,7 +246,7 @@ partial def raw (source : Source) (names : Names) (locals : Std.HashMap String S
     | some n => return showWord w n
     | none => throw s!"the term {f}"
   | .list (.list (.reserved "_" :: .symbol f :: indices) :: args) =>
-    unless ["is", "extract", "zero_extend", "int_to_bv", "int2bv", "divisible"].contains f do strange
+    unless readIndexed.contains f do strange
     return app f ((← indices.mapM again) ++ (← args.mapM again))
   | .list (.symbol f :: args) =>
     let args ← args.mapM again

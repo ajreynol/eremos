@@ -5,6 +5,7 @@
 (include "../theories/Reals.eo")
 (include "../theories/Arrays.eo")
 (include "../theories/BitVectors.eo")
+(include "../theories/ArithBvConv.eo")
 (include "../theories/Sets.eo")
 
 ; =============================================
@@ -255,6 +256,109 @@
   )
 )
 
+; program: $nest_concat
+; args:
+; - v (BitVec m): A bit-vector.
+; - ws (BitVec n): The concatenation of the ones that come after it.
+; - d Int: See $read.
+; - env @List: See $read.
+; return: All of them after another, nested to the left. Those in ws are read.
+(program $nest_concat
+  ((m Int) (n Int) (k Int) (v (BitVec m)) (w (BitVec n)) (ws (BitVec k) :list) (d Int) (env @List))
+  :signature ((BitVec m) (BitVec n) Int @List) (BitVec (eo::add m n))
+  (
+  (($nest_concat v @bv_empty d env)     v)
+  (($nest_concat v (concat w ws) d env) ($nest_concat (concat v ($read w d env)) ws d env))
+  )
+)
+
+; define: $sign
+; args:
+; - v (BitVec m): A bit-vector.
+; return: Its highest bit.
+(define $sign ((T Type :implicit) (v T))
+  (eo::define ((k (eo::add ($bv_bitwidth (eo::typeof v)) -1))) (extract k k v)))
+
+; define: $is_minus
+; args:
+; - v (BitVec m): A bit-vector.
+; return: The formula that says that it is negative as a number with a sign.
+(define $is_minus ((T Type :implicit) (v T)) (= ($sign v) #b1))
+
+; define: $magnitude
+; args:
+; - v (BitVec m): A bit-vector.
+; return: Its absolute value as a number with a sign.
+(define $magnitude ((T Type :implicit) (v T)) (ite ($is_minus v) (bvneg v) v))
+
+; define: $signed_less
+; args:
+; - v (BitVec m): A bit-vector.
+; - w (BitVec m): A bit-vector.
+; return: The formula that says that v is less than w, both with signs.
+(define $signed_less ((T Type :implicit) (v T) (w T))
+  (or (and ($is_minus v) (= ($sign w) #b0)) (and (= ($sign v) ($sign w)) (bvult v w))))
+
+; define: $signed_quotient
+; args:
+; - v (BitVec m): A bit-vector.
+; - w (BitVec m): A bit-vector.
+; return: What (bvsdiv v w) is read as.
+(define $signed_quotient ((T Type :implicit) (v T) (w T))
+  (eo::define ((q (bvudiv ($magnitude v) ($magnitude w))))
+    (ite (= ($is_minus v) ($is_minus w)) q (bvneg q))))
+
+; define: $signed_remainder
+; args:
+; - v (BitVec m): A bit-vector.
+; - w (BitVec m): A bit-vector.
+; return: What (bvsrem v w) is read as.
+(define $signed_remainder ((T Type :implicit) (v T) (w T))
+  (eo::define ((r (bvurem ($magnitude v) ($magnitude w)))) (ite ($is_minus v) (bvneg r) r)))
+
+; define: $signed_modulus
+; args:
+; - v (BitVec m): A bit-vector.
+; - w (BitVec m): A bit-vector.
+; return: What (bvsmod v w) is read as.
+(define $signed_modulus ((T Type :implicit) (v T) (w T))
+  (eo::define ((r (bvurem ($magnitude v) ($magnitude w))) (F ($is_minus v)) (G ($is_minus w)))
+    (ite (= r (eo::to_bin ($bv_bitwidth (eo::typeof v)) 0))
+      r
+      (ite (= F G) (ite F (bvneg r) r) (ite F ($join bvadd (bvneg r) w) ($join bvadd r w))))))
+
+; define: $shift_with_sign
+; args:
+; - v (BitVec m): A bit-vector.
+; - w (BitVec m): A bit-vector.
+; return: What (bvashr v w) is read as.
+(define $shift_with_sign ((T Type :implicit) (v T) (w T))
+  (ite ($is_minus v) (bvnot (bvlshr (bvnot v) w)) (bvlshr v w)))
+
+; program: $repeat
+; args:
+; - k Int: How often.
+; - v (BitVec m): A bit-vector.
+; return: The bit-vector k times after another, nested to the right.
+(program $repeat ((m Int) (k Int) (v (BitVec m)))
+  :signature (Int (BitVec m)) (BitVec (eo::mul k m))
+  (
+  (($repeat 1 v) v)
+  (($repeat k v) (concat v ($repeat (eo::add k -1) v)))
+  )
+)
+
+; define: $rotate
+; args:
+; - k Int: A number that is less than the width.
+; - v (BitVec m): A bit-vector.
+; return: The lowest k bits moved above the others.
+(define $rotate ((T Type :implicit) (k Int) (v T))
+  (eo::ite (eo::eq k 0)
+    v
+    (concat (extract (eo::add k -1) 0 v)
+      (extract (eo::add ($bv_bitwidth (eo::typeof v)) -1) k v))))
+
 ; program: $read
 ; args:
 ; - t T: A term.
@@ -266,7 +370,8 @@
 (program $read
   ((T Type) (S Type) (t T) (f (-> S T)) (x S) (F Bool) (G Bool) (Fs Bool :list)
     (a T) (b T) (as T :list) (i Int) (j Int) (xs @List) (ts (@TList S)) (s (Set S)) (r (Set S))
-    (q Real) (d Int) (env @List))
+    (q Real) (d Int) (env @List) (m Int) (n Int) (v (BitVec m)) (u (BitVec m))
+    (ws (BitVec m) :list) (w (BitVec m)) (vs (BitVec n) :list))
   :signature (T Int @List) T
   (
   (($read (forall xs F) d env) ($read_forall xs F false d env))
@@ -310,6 +415,41 @@
     (eo::define ((c ($read s d env))) (= (set.inter c ($read r d env)) c)))
   (($read (set.insert x s) d env)
     (set.union (set.singleton ($read x d env)) ($read s d env)))
+  (($read (concat w vs) d env) ($nest_concat ($read w d env) vs d env))
+  (($read (bvand v ws) d env)  ($nest_all bvand ($read_nary bvand (bvand v ws) d env)))
+  (($read (bvor v ws) d env)   ($nest_all bvor ($read_nary bvor (bvor v ws) d env)))
+  (($read (bvxor v ws) d env)  ($nest_all bvxor ($read_nary bvxor (bvxor v ws) d env)))
+  (($read (bvadd v ws) d env)  ($nest_all bvadd ($read_nary bvadd (bvadd v ws) d env)))
+  (($read (bvmul v ws) d env)  ($nest_all bvmul ($read_nary bvmul (bvmul v ws) d env)))
+  (($read (bvnand v u) d env)  (bvnot ($join bvand ($read v d env) ($read u d env))))
+  (($read (bvnor v u) d env)   (bvnot ($join bvor ($read v d env) ($read u d env))))
+  (($read (bvxnor v u) d env)  (bvnot ($join bvxor ($read v d env) ($read u d env))))
+  (($read (bvcomp v u) d env)  (ite (= ($read v d env) ($read u d env)) #b1 #b0))
+  (($read (bvsub v u) d env)   ($join bvadd ($read v d env) (bvneg ($read u d env))))
+  (($read (bvsdiv v u) d env)  ($signed_quotient ($read v d env) ($read u d env)))
+  (($read (bvsrem v u) d env)  ($signed_remainder ($read v d env) ($read u d env)))
+  (($read (bvsmod v u) d env)  ($signed_modulus ($read v d env) ($read u d env)))
+  (($read (bvashr v u) d env)  ($shift_with_sign ($read v d env) ($read u d env)))
+  (($read (bvule v u) d env)   (not (bvult ($read u d env) ($read v d env))))
+  (($read (bvugt v u) d env)   (bvult ($read u d env) ($read v d env)))
+  (($read (bvuge v u) d env)   (not (bvult ($read v d env) ($read u d env))))
+  (($read (bvslt v u) d env)   ($signed_less ($read v d env) ($read u d env)))
+  (($read (bvsle v u) d env)   (not ($signed_less ($read u d env) ($read v d env))))
+  (($read (bvsgt v u) d env)   ($signed_less ($read u d env) ($read v d env)))
+  (($read (bvsge v u) d env)   (not ($signed_less ($read v d env) ($read u d env))))
+  (($read (sbv_to_int v) d env)
+    (eo::define ((w ($read v d env)))
+      (ite ($is_minus w)
+        ($join + (ubv_to_int w)
+          (eo::neg ($arith_eval_int_pow_2 ($bv_bitwidth (eo::typeof w)))))
+        (ubv_to_int w))))
+  (($read (repeat i v) d env)      ($repeat i ($read v d env)))
+  (($read (rotate_left i v) d env)
+    (eo::define ((w ($read v d env)))
+      ($rotate (eo::zmod (eo::neg i) ($bv_bitwidth (eo::typeof w))) w)))
+  (($read (rotate_right i v) d env)
+    (eo::define ((w ($read v d env)))
+      ($rotate (eo::zmod i ($bv_bitwidth (eo::typeof w))) w)))
   (($read (f x) d env)         (_ ($read f d env) ($read x d env)))
   (($read t d env)
     (eo::ite (eo::is_var t)

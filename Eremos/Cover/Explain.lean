@@ -328,6 +328,18 @@ def congruence (edges : Edges) (a b : Nat) : M Nat := do
 
 /-- Say that a term is a literal, because it is at most and at least that. -/
 def pin (t k : Nat) (premises : List Nat) : M Nat := do
+  let value : Rat ← match ← node k with
+    | some ⟨.int n, _⟩ => pure (n : Rat)
+    | some ⟨.word _ n, _⟩ => pure (n : Rat)
+    | some ⟨.real q, _⟩ => pure q
+    | _ => failure
+  -- The premises have to be bounds with just this value.
+  for i in premises do
+    let isEnd : Bool := match ← asBound (← factOf i) with
+      | .least _ n | .most _ n => (n : Rat) == value
+      | .above _ l | .below _ l => l == ⟨value, false⟩
+      | _ => false
+    unless isEnd do failure
   let e := Fact.holds (← mkEq t k) true
   match ← sortOf t with
   | some (.word _) => say "pin_word" e premises [.fact e]
@@ -360,7 +372,8 @@ def pinned (t : Nat) : M (Nat × Edges) := do
       | .above _ ⟨q, false⟩ => if known.any (· == .below t ⟨q, false⟩) then some q else none
       | _ => none
     let some q := known.findSome? ends | failure
-    equal (.real q) "pin" [← need (.below t ⟨q, false⟩), ← need (.above t ⟨q, false⟩)] fun _ => []
+    let k ← mkNode (.real q) []
+    return (k, [(t, k, ← pin t k [← need (.below t ⟨q, false⟩), ← need (.above t ⟨q, false⟩)])])
   | some .string =>
     let value (known : Fact × Nat) : Option (Text × Nat) := match known with
       | (.text _ s true, i) => some (s, i)
@@ -462,8 +475,8 @@ def notEqual (e a b : Nat) (f : Fact) : M Nat := do
     let rest ← match f.opposite with
       | .least t n => pin t k [← need (.most t n), start]
       | .most t n => pin t k [start, ← need (.least t n)]
-      | .above t l => say "pin" (.holds (← mkEq t k) true) [← need (.below t l), start]
-      | .below t l => say "pin" (.holds (← mkEq t k) true) [start, ← need (.above t l)]
+      | .above t l => pin t k [← need (.below t l), start]
+      | .below t l => pin t k [start, ← need (.above t l)]
       | .text .. => pure start
       | _ => failure
     let line ← connect ((f.term, k, rest) :: edges) a b
