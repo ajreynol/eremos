@@ -12,6 +12,7 @@ When nothing more follows in a cell and nothing is left to split on, its terms g
 * **A class of arrays** gets the elements that are read from it. The search asks for those before
   and after writing, so arrays that are written only have to agree on the element everywhere else.
   That is the default of the sort.
+* **A class of sets** gets the elements that are said to be in it.
 * **A function** gets a row in its table for each application. The terms are evaluated in
   order, so the rows always agree with the values of the arguments.
 
@@ -41,6 +42,7 @@ structure Supply where
 /-- The sort of what is in an array, or in the arrays in it. -/
 def core : Srt → Srt
   | .array _ t => core t
+  | .set t => core t
   | t => t
 
 namespace Supply
@@ -48,6 +50,7 @@ namespace Supply
 def firstOf (s : Supply) : Srt → Option Val
   | .datatype d => s.first[d]?
   | .array i t => (s.firstOf t).map (.array i)
+  | .set t => some (.set (.nothing t))
   | t => t.default
 
 /-- The number of values that `nth` has for a sort, or `none` if there are infinitely many. It is
@@ -58,6 +61,8 @@ def sizeOf (s : Supply) : Srt → Option Nat
   | .int | .real | .string | .declared _ => none
   | .datatype d => s.sizes[d]?
   | .array _ t => s.sizeOf t
+  -- Large numbers are as good as infinitely many.
+  | .set t => (s.sizeOf t).bind fun n => if n ≤ 16 then some (2 ^ n) else none
 
 /-- Different strings for different numbers, the short ones first. -/
 partial def textOf (n : Nat) : Text :=
@@ -73,6 +78,10 @@ partial def nth (s : Supply) (t : Srt) (n : Nat) : Option Val :=
   | .word w => if n < 2 ^ w then some (.word w (.ofNat w n)) else none
   | .declared id => some (.element id n)
   | .array i t => do (← s.firstOf (.array i t)).write (← s.nth i 0) (← s.nth t n)
+  -- The set has an element for each bit of the number that is one.
+  | .set t => do
+    let bits := (List.range (n.log2 + 1)).filter n.testBit
+    .set <$> bits.foldlM (fun a k => do a.write (← s.nth t k) (.bool true)) (.nothing t)
   | .datatype d =>
     match s.wide[d]? with
     | some (c, k) => do
@@ -363,6 +372,27 @@ partial def valueOf (t : Nat) : BuildM (Option Val) := do
           array := array.bind (·.write x y)
     if let some v := array then modify fun b => { b with classes := b.classes.insert r v }
     return array
+  | some (.set s) =>
+    let r := cell.root[t]!
+    if let some v := (← get).classes[r]? then return v
+    let mut array := some (Val.nothing s)
+    let mut rows : Std.HashMap Val (Nat × Nat) := {}
+    for u in cell.terms[r]! do
+      for i in cell.graph.uses.functions[u]! do
+        let ⟨.member, [a, j]⟩ := cell.graph.nodes[i]! | continue
+        if a != u || !cell.matters i then continue
+        let some x ← valueOf j | return none
+        match rows[x]? with
+        | some (k, i') =>
+          if cell.root[i]! != cell.root[i']! && (← valueOf i) != (← valueOf i') then
+            modify fun b => { b with wrong := .equal j k :: b.wrong }
+        | none =>
+          let some y ← valueOf i | return none
+          rows := rows.insert x (j, i)
+          array := array.bind (·.write x y)
+    let v := array.map .set
+    if let some v := v then modify fun b => { b with classes := b.classes.insert r v }
+    return v
   | some (.datatype e) =>
     let r := cell.root[t]!
     if let some v := (← get).classes[r]? then return v
@@ -514,7 +544,7 @@ def Sketch.buildWith (cell : Sketch) (spacing : Nat) : Build := Id.run do
           count := b.count.insert (.declared s) (max (n + 1) (b.count.getD (.declared s) 0)) }
       | .built .. => b := { b with
           classes := b.classes.insert cell.root[i]! v, used := b.used.insert v }
-      | .array .. | .updated .. => b := { b with classes := b.classes.insert cell.root[i]! v }
+      | .array .. | .updated .. | .set _ => b := { b with classes := b.classes.insert cell.root[i]! v }
       | _ => pure ()
   return ((run.run cell).run (b.relate cell)).2
 
@@ -536,6 +566,7 @@ partial def arraysIn : Val → List Val
   | .array s e => .array s e :: arraysIn e
   | .updated i e r => .updated i e r :: (arraysIn i ++ arraysIn e ++ (arraysIn r).tail)
   | .built _ _ us => us.flatMap arraysIn
+  | .set a => a.entries.flatMap fun (x, _) => arraysIn x
   | _ => []
 
 /-- For each declared sort with values in this one, a number that is greater than theirs. -/
@@ -544,6 +575,7 @@ partial def sizesIn (sizes : Std.HashMap Nat Nat) : Val → Std.HashMap Nat Nat
   | .array _ e => sizesIn sizes e
   | .updated i e r => sizesIn (sizesIn (sizesIn sizes i) e) r
   | .built _ _ us => us.foldl sizesIn sizes
+  | .set a => sizesIn sizes a
   | _ => sizes
 
 /-- The model, with a table for each symbol that the graph has. With `finite`, the declared sorts
@@ -571,7 +603,7 @@ def Build.model (b : Build) (g : Graph) (finite : Bool := false) : Model := Id.r
     if let some (.declared s) := s then
       if !sizes.contains s then sizes := sizes.insert s (max 1 (b.count.getD (.declared s) 0))
   for i in g.ground do
-    if g.sorts[i]! matches some (.array ..) then
+    if g.sorts[i]! matches some (.array ..) | some (.set _) then
       for v in (valueOrAny b supply g i).elim [] arraysIn do
         tables := tables.insertIfNew (Symbol.array v) { default := v }
   -- Some sorts are only those of fields and elements.

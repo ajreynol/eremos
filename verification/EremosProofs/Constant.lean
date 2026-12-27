@@ -52,7 +52,7 @@ theorem setReal_select (s : native_String) (dd : SmtDatatypeDecl) (c k : Nat) (a
 theorem setReal_difference (a b : SmtValue) : __smtx_map_diff (setReal M x r) a b = __smtx_map_diff M a b := rfl
 
 -- There is a case for each operator and number of arguments.
-set_option maxHeartbeats 400000 in
+set_option maxHeartbeats 600000 in
 /-- Only a term that mentions the constant can have another value. -/
 theorem Op.eval_setReal {op : Op} (hbinds : op.binds = none) (hconst : op ≠ .const x .real)
     (happly : ∀ f s, op ≠ .apply f [] s) {ts : List SmtTerm}
@@ -104,6 +104,7 @@ theorem Op.eval_setReal {op : Op} (hbinds : op.binds = none) (hconst : op ≠ .c
         | exact TextOp.eval_congr _ hmap
         | (rename_i f w; cases f <;>
             simp only [Op.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
+        | (rename_i f; cases f <;> simp only [Op.toSmt, SetOp.toSmt, __smtx_model_eval, h])
 
 end
 

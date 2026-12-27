@@ -234,7 +234,7 @@ theorem sorts_has : Root.Has { doms := p.sorts.map domOfSort } (p.den M) := by
         obtain ⟨t, _, ht⟩ := eq_text_of_typeof ht
         rw [ht]
         exact Dom.mem_text_of (TextSet.has_top t)
-      | declared _ | array _ _ => exact Dom.mem_any _
+      | declared _ | array _ _ | set _ => exact Dom.mem_any _
       | datatype d =>
         obtain ⟨c, us, ss, hf, _, hv⟩ := d.exists_built ht
         rw [hv]

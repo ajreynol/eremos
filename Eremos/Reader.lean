@@ -482,15 +482,28 @@ def realOperators : List (String × Nat × Option Nat) :=
 def arrayOperators : List (String × Nat × Option Nat) :=
   [("select", 2, some 2), ("store", 3, some 3)]
 
+/-- The operators on finite sets, whose names are also free in other scripts. SMT-LIB has no such
+theory. These are the names and the sorts that cvc5 has. -/
+def setOperators : List (String × Nat × Option Nat) :=
+  [("set.singleton", 1, some 1), ("set.union", 2, none), ("set.inter", 2, none), ("set.minus", 2, none),
+    ("set.member", 2, some 2), ("set.subset", 2, some 2), ("set.insert", 2, none),
+    ("set.is_empty", 1, some 1), ("set.is_singleton", 1, some 1)]
+
+/-- The sort of the elements of a set. -/
+def elementsOf (a : Nat) (name : String) : ReadM Srt := do
+  match (← get).sorts[a]? with
+  | some (.set s) => return s
+  | _ => malformed s!"the arguments of {name} have the wrong sorts"
+
 /-- Names that belong to SMT-LIB's core and integers, and cannot be declared. -/
 def isTheorySymbol (s : String) : Bool :=
   s == "true" || s == "false" || operators.any (·.1 == s)
 
-/-- Apply an operator to a number of arguments that `operators`, `realOperators`, `arrayOperators`
-or `wordOperators` allows. -/
+/-- Apply an operator to a number of arguments that `operators`, `realOperators`, `arrayOperators`,
+`setOperators` or `wordOperators` allows. -/
 def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
   -- An index and an element of an array have nothing to do with each other.
-  match op, ← if arrayOperators.any (·.1 == op) then pure args else mixed args op with
+  match op, ← if (arrayOperators ++ setOperators).any (·.1 == op) then pure args else mixed args op with
   | "not", [a] => mkNot a op
   | "=>", as =>
     match as.reverse with
@@ -526,6 +539,19 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
   | ">", as => chain (fun a b => mkLt b a op) as
   | "select", [a, i] => mk .read [a, i] op
   | "store", [a, i, e] => mk .write [a, i, e] op
+  | "set.singleton", [a] => mk .singleton [a] op
+  | "set.union", as => leftAssoc (fun a b => mk (.setOp .union) [a, b] op) as
+  | "set.inter", as => leftAssoc (fun a b => mk (.setOp .inter) [a, b] op) as
+  | "set.minus", as => leftAssoc (fun a b => mk (.setOp .minus) [a, b] op) as
+  | "set.member", [x, a] => mk .member [a, x] op
+  -- As in Logos, `a` is a subset of `b` if `a ∩ b` is `a`.
+  | "set.subset", [a, b] => do mk .eq [← mk (.setOp .inter) [a, b] op, a] op
+  | "set.insert", as =>
+    match as.reverse with
+    | [] => malformed "set.insert has no arguments"
+    | last :: init => init.foldlM (fun a x => do mk (.setOp .union) [← mk .singleton [x] op, a] op) last
+  | "set.is_empty", [a] => do mk .eq [a, ← mk (.emptySet (← elementsOf a op)) [] op] op
+  | "set.is_singleton", [a] => do mk (.isSingleton (← elementsOf a op)) [a] op
   | "concat", as => leftAssoc (fun a b => do mk (.concat (← widthOf b op)) [a, b] op) as
   | "bvnot", [a] => mkUnary .not op a
   | "bvneg", [a] => mkUnary .neg op a
@@ -570,11 +596,14 @@ def applyOperator (op : String) (args : List Nat) : ReadM Nat := do
 exponentially many. -/
 def maxArrays : Nat := 1000
 
-/-- What is left of a number after taking one away for each array in a sort. -/
+/-- What is left of a number after taking one away for each array or set in a sort. -/
 def withoutArrays (n : Nat) : Srt → Nat
   | .array s t => match n with
     | 0 => 0
     | n + 1 => withoutArrays (withoutArrays n s) t
+  | .set s => match n with
+    | 0 => 0
+    | n + 1 => withoutArrays n s
   | _ => n
 
 def readSort : Sexp → ReadM Srt
@@ -592,6 +621,10 @@ def readSort : Sexp → ReadM Srt
   | .list [.symbol "Array", s, t] => do
     let srt := .array (← readSort s) (← readSort t)
     if withoutArrays maxArrays srt == 0 then unsupported "a sort with too many arrays"
+    return srt
+  | .list [.symbol "Set", s] => do
+    let srt := .set (← readSort s)
+    if withoutArrays maxArrays srt == 0 then unsupported "a sort with too many sets"
     return srt
   | .list (_ :: _) => unsupported "a sort with arguments"
   | _ => malformed "expected a sort"
@@ -802,6 +835,9 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Item (List Task)) := do
     return .inr ((body :: patterns.flatten).map (.read · inner) ++ [task])
   | .list [.reserved "as", .symbol s, srt] =>
     let srt ← readSort srt
+    if s == "set.empty" && !(← get).globals.contains s then
+      let .set element := srt | malformed "set.empty needs the sort of a set"
+      return ← node (mk (.emptySet element) [] s)
     return .inr [.read (.symbol s) locals, .sort srt]
   | .list (.reserved w :: _) =>
     if w == "_" || w == "as" || w == "match" then unsupported s!"a term that starts with {w}"
@@ -852,7 +888,8 @@ def start (t : Sexp) (locals : Locals) : ReadM (Sum Item (List Task)) := do
           return ← apply args (.node (.test d c) (Sexp.quote f) 1)
       let inTexts := textOperators.find? (·.1 == f)
       match inTexts <|>
-          (operators ++ realOperators ++ arrayOperators ++ wordOperators).find? (·.1 == f) with
+          (operators ++ realOperators ++ arrayOperators ++ setOperators ++ wordOperators).find?
+            (·.1 == f) with
       | none => unsupported s!"{Sexp.quote f} is not declared, or not known to Eremos"
       | some (_, least, greatest) =>
         if args.length < least || greatest.any (args.length > ·) then
@@ -1060,6 +1097,7 @@ where
     | .declared id => .declared id
     | .datatype d => .outer d.name d.block
     | .array s t => .array (fieldOf s) (fieldOf t)
+    | .set s => .set (fieldOf s)
 
 /-- Put datatypes in an order in which each has a constructor whose fields refer only to
 later ones. -/
@@ -1095,6 +1133,7 @@ def declareDatatypes (datatypes : List (String × Sexp)) : ReadM Unit := do
   let rec sizeOf : Field → Nat
     | .outer s _ => 1 + sizes.getD s 0
     | .array f g => 1 + sizeOf f + sizeOf g
+    | .set f => 1 + sizeOf f
     | _ => 1
   let size := (declared.flatMap (·.2)).foldl (init := 0) fun n c =>
     c.fields.foldl (fun n (_, f) => n + sizeOf f) n

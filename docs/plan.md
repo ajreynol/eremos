@@ -6,7 +6,7 @@ semantics is the only fixed point. Algorithms, architecture and proof methods ar
 open, and work that differs from existing solvers is preferred.
 
 **Current milestone: [5, combination and breadth](#milestones).** The solver works end to
-end for Booleans, integers, real numbers, bit-vectors, arrays, strings, functions, quantifiers
+end for Booleans, integers, real numbers, bit-vectors, arrays, finite sets, strings, functions, quantifiers
 and datatypes, with three unrelated engines.
 
 - [Decisions](#decisions)
@@ -306,7 +306,7 @@ Each has a result that would change the plan.
 | **2. Covering experiment** (done) | covers for Booleans, linear integers and bit-vectors | results on a fixed benchmark sample, including failures | covers blow up on problems that are easy for clause learning |
 | **3. Competing engines** (done) | at least two unrelated engines, developed independently | each solves something the others do not | engines only rediscover clause learning with theories |
 | **4. Verification conditions** | functions, quantifiers, datatypes and division (done), then speed | problems that a program verifier writes are refuted, with the theorem intact | finding instances needs more than triggers |
-| **5. Combination and breadth** (current) | real numbers and arrays (done), and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
+| **5. Combination and breadth** (current) | real numbers, arrays and finite sets (done), and sharing facts between engines | mixed-theory benchmarks solved with both theorems intact | sharing needs a fixed calculus after all |
 
 ### Milestone 2: what covers can do
 
@@ -1471,9 +1471,41 @@ elements that the counterexample reads, since others bring in numbers that mean 
 terms of the problem to those of other instances.
 
 **What is missing:** constant arrays, `((as const (Array Int Int)) 0)`, for which Logos has no term;
-an order for indices that are arrays or datatypes, without which such an array has at most one
-element that differs; and the default of a datatype, without which a model has no arrays from a finite
-sort to a datatype.
+and the default of a datatype, without which a model has no arrays from a finite sort to a datatype.
+
+### Milestone 5: finite sets
+
+SMT-LIB has no theory of finite sets. The names and sorts of the operators are those of cvc5, and the
+meaning is that of Logos, where a set is an array of Booleans with `false` everywhere else. So values of sets
+are canonical for the same reason as arrays, and models use the same code.
+
+**The search knows three facts about sets,** each an [axiom](../Eremos/Cover/Axioms.lean) with a proof:
+
+- **Whether something is in the result of an operator** follows from whether it is in the arguments. This is
+  asked for if it matters whether it is in a set that has the class of the result or of an argument. The
+  element of `{y}` is in it.
+- **Sets that are different** differ in an element, for which Logos has the same operator as for arrays.
+- **A set has one element** if it is `{d}`, where `d` is an element in which it differs from the empty set.
+  This only leads to an answer if the search also decides whether the set is empty.
+
+`a ⊆ b` is read as `a ∩ b = a`, as in Logos, and all else needs no more facts. Membership is a function for
+the closure and for triggers, as reading an array is.
+
+**Order.** A set with two elements has a value only if the elements have an order, which has to be that of
+Logos. So there is now one for [all sorts](../Eremos/Model.lean): for datatypes, the number of fields
+decides, then the constructor, then the first field that differs. That also gives values to arrays whose
+indices are datatypes, arrays or sets.
+
+**Results.** Of the 95 regression tests of cvc5 with sets that use no other operators on them, 86 are solved in 10
+seconds, and no answer is wrong. Five of the others need sorts or terms that Eremos does not read, such as datatypes
+with parameters, and two an array from a finite sort to a datatype. Random formulas agree with cvc5, among them laws of sets and their opposites. Of 60 generated
+problems with up to 40 sets, such as laws for long unions, chains of subsets and disjoint sets, all are solved in
+less than a second each.
+
+**What is missing:** the number of elements, complements, the set of all values, `set.filter`, `set.map`,
+`set.fold` and relations, for which Logos has no terms. `set.choose` is left out on purpose. In Logos, the
+element that is chosen from the empty set is the default value of its sort, so that
+`(= (set.choose (as set.empty (Set Int))) 0)` is valid. Others leave it open.
 
 ### Milestone 5: strings
 

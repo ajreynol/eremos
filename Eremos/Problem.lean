@@ -100,8 +100,17 @@ inductive Op where
   /-- The array with another element at an index: `write a i e`. -/
   | write
   /-- An index at which two arrays have different elements, if there is one. No script has this
-  operator. The search uses it. -/
+  operator. The search uses it, also for sets. -/
   | difference
+  /-- The set without elements. -/
+  | emptySet (element : Srt)
+  /-- The set with one element. -/
+  | singleton
+  | setOp (f : SetOp)
+  /-- Whether a set has an element. The set comes first, as for `read`. -/
+  | member
+  /-- Whether a set has exactly one element. -/
+  | isSingleton (element : Srt)
   /-- An operator on strings, or one with a string as its result. -/
   | text (f : TextOp)
 deriving DecidableEq, Repr, Hashable, Inhabited
@@ -150,6 +159,12 @@ def Op.sort : Op → List Srt → Option Srt
   | .read, [.array s t, u] => if u = s then some t else none
   | .write, [.array s t, u, v] => if u = s ∧ v = t then some (.array s t) else none
   | .difference, [.array s t, u] => if u = .array s t then some s else none
+  | .difference, [.set s, u] => if u = .set s then some s else none
+  | .emptySet s, [] => some (.set s)
+  | .singleton, [s] => some (.set s)
+  | .setOp _, [.set s, u] => if u = .set s then some (.set s) else none
+  | .member, [.set s, u] => if u = s then some .bool else none
+  | .isSingleton s, [.set t] => if t = s then some .bool else none
   | .text f, ss => if ss = f.params ∧ f.valid then some f.result else none
   | _, _ => none
 
@@ -214,6 +229,17 @@ def Op.eval (m : Model) : Op → List Val → Option Val
   | .test d c, [.built e c' _] => if e = d then some (.bool (c' == c)) else none
   | .read, [a, i] => a.read i
   | .write, [a, i, e] => a.write i e
+  | .emptySet s, [] => some (.set (.nothing s))
+  | .singleton, [v] =>
+    if v.proper m.sizes then some (.set (.updated v (.bool true) (.nothing v.srt))) else none
+  | .setOp f, [.set a, .set b] => match a.srt with
+    | .array s _ => if a.proper m.sizes then (f.eval s a b).map .set else none
+    | _ => none
+  | .member, [.set a, i] => a.read i
+  | .isSingleton s, [.set a] =>
+    if a.proper m.sizes ∧ a.srt = .array s .bool ∧ a.base = some (.bool false) then
+      some (.bool (a.entries.length == 1))
+    else none
   | .text f, vs => f.eval vs
   | _, _ => none
 

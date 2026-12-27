@@ -82,7 +82,7 @@ def domOfSort : Option Srt → Dom
   | some (.datatype d) => .oneOf d.size (Bits.mask d.size)
   | some .real => .real .top
   | some .string => .text .top
-  | some (.declared _) | some (.array ..) | none => .any
+  | some (.declared _) | some (.array ..) | some (.set _) | none => .any
 
 /-- The cell that every step so far leads to. -/
 structure Root where

@@ -658,7 +658,8 @@ theorem impliedByOp_sound {n : Node} (h : n.op.Spec (n.args.map v) (v i)) :
   have hmod (n w : Nat) : n % 2 ^ w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
   cases h with
   | text => exact impliedText_sound hv hspec
-  | const | apply | var | «forall» | witness | read | write | difference =>
+  | const | apply | var | «forall» | witness | read | write | difference | setDifference | emptySet
+  | singleton | setOp | member | isSingleton =>
     simp [impliedByOp, impliedReal, impliedNum, impliedWord]
   | real | realAdd | realMul | realLe | realDiv | toReal | floor =>
     simpa only [impliedByOp, impliedNum, impliedWord, List.map_nil, List.append_nil]

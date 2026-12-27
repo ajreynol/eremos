@@ -25,6 +25,7 @@ def Field.toSmt : Field → SmtType
   | .inner n => .TypeRef (native_string_lit n)
   | .outer n b => .Datatype (native_string_lit n) b.toSmt
   | .array f g => .Map f.toSmt g.toSmt
+  | .set f => .Set f.toSmt
 
 def Fields.toSmt : Fields → SmtDatatypeCons
   | .nil => .unit
@@ -49,6 +50,7 @@ def Srt.toSmt : Srt → SmtType
   | .declared id => .USort id
   | .datatype d => .Datatype (native_string_lit d.name) d.block.toSmt
   | .array s t => .Map s.toSmt t.toSmt
+  | .set s => .Set s.toSmt
 
 /-- Whether bit `k` of a term is one. -/
 def bitTerm (a : SmtTerm) (k : Nat) : SmtTerm :=
@@ -117,6 +119,12 @@ def TextOp.toSmt : TextOp → List SmtTerm → SmtTerm
   | .difference, [a, b] => .seq_diff a b
   | _, _ => .None
 
+/-- An operator on two sets. -/
+def SetOp.toSmt : SetOp → SmtTerm → SmtTerm → SmtTerm
+  | .union => .set_union
+  | .inter => .set_inter
+  | .minus => .set_minus
+
 /-- The type of a function. Logos applies a function to one argument at a time. -/
 def functionType (params : List Srt) (result : Srt) : SmtType :=
   params.foldr (fun s T => .FunType s.toSmt T) result.toSmt
@@ -177,6 +185,12 @@ def Op.toSmt : Op → List SmtTerm → SmtTerm
   | .read, [a, i] => .select a i
   | .write, [a, i, e] => .store a i e
   | .difference, [a, b] => .map_diff a b
+  | .emptySet s, [] => .set_empty s.toSmt
+  | .singleton, [a] => .set_singleton a
+  | .setOp f, [a, b] => f.toSmt a b
+  | .member, [a, x] => .set_member x a
+  -- As in Logos: the set that has only some element at which `a` and the empty set differ.
+  | .isSingleton s, [a] => .eq a (.set_singleton (.map_diff a (.set_empty s.toSmt)))
   | .text f, args => f.toSmt args
   | _, _ => .None
 

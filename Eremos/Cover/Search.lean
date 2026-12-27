@@ -140,6 +140,12 @@ inductive Request where
   | known (t r : Nat)
   /-- Where the arrays in the equation `e` differ. -/
   | difference (e : Nat)
+  /-- Whether `j` is in the set `u` that an operator gives, because of the node `r`. -/
+  | member (u j r : Nat)
+  /-- That the set `u` with only `y` has it as an element. -/
+  | own (u y : Nat)
+  /-- What the node `i` means, which says that a set has one element. -/
+  | single (i : Nat)
   /-- The elements at an index of arrays that are equal in the cell, because of a node. -/
   | entry (because : Nat) (arrays : List Nat) (index : Val)
   /-- The product of two integers. -/
@@ -1167,7 +1173,7 @@ partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
     | .forall .., _, some v =>
       .inl ((ctx.graph.instances.getD i #[]).toList.filterMap fun m =>
         if m.witness != v then some m.result else none)
-    | .apply .., args, _ | .read, args, _ => .inl (args ++ ctx.graph.tests.getD i [])
+    | .apply .., args, _ | .read, args, _ | .member, args, _ => .inl (args ++ ctx.graph.tests.getD i [])
     | .witness .., _, _ => .inl []
     | _, args, _ => .inl args
   match next with
@@ -1948,8 +1954,42 @@ partial def newEntry (ctx : Context) (because a b : Nat) (x y : Val) : Option Re
   let g := ((Graph.addEntry because [a, b] index).run ctx.graph).2
   if !g.wanted.isEmpty then return .entry because [a, b] index
   let j ← ((Graph.nodeOf index).run g).1
-  let element (t : Nat) : Option Nat := g.index[(⟨.read, [t, j]⟩ : Node)]?
+  let op : Op := if g.sorts[a]! matches some (.set _) then .member else .read
+  let element (t : Nat) : Option Nat := g.index[(⟨op, [t, j]⟩ : Node)]?
   newEntry ctx because (← element a) (← element b) (← x.read index) (← y.read index)
+
+/-- What the cell needs to know of the elements of sets. For each operator, that is whether something
+is in the result, if it matters whether it is in a set that equals the result or an argument. -/
+def missingMembers (ctx : Context) (s : Search) : List Request := Id.run do
+  let g := ctx.graph
+  let u := g.uses
+  let root (t : Nat) : Nat := s.classes.root[t]!
+  let mut found := []
+  for i in u.singletons do
+    if matters ctx s i && !g.asked.contains (i, i) then found := .single i :: found
+  if u.sets.isEmpty then return found
+  -- The nodes that give sets, by the classes of these and of the arguments.
+  let mut sets : Std.HashMap Nat (List Nat) := {}
+  for t in u.sets do
+    -- What is in a set with a value is known from that.
+    if !matters ctx s t || (g.value t).isSome then continue
+    let n := g.nodes[t]!
+    if let ⟨.singleton, [y]⟩ := n then
+      unless g.asked.contains (t, t) do found := .own t y :: found
+    let args := if n.op matches .setOp _ then n.args else []
+    for r in ((t :: args).map root).eraseDups do
+      sets := sets.alter r fun l => some (t :: l.getD [])
+  let mut seen : Std.HashSet (Nat × Nat) := {}
+  for r in u.members do
+    if !matters ctx s r then continue
+    if let [b, j] := g.nodes[r]!.args then
+      for t in sets.getD (root b) [] do
+        if seen.contains (t, root j) then continue
+        seen := seen.insert (t, root j)
+        let known := (g.kept.getD t []).any fun (k, m) =>
+          root k == root j && (matters ctx s m || g.asked.contains (r, m))
+        unless known do found := .member t j r :: found
+  return found
 
 /-- What the cell needs to know of the elements of arrays: those that are written, those that are
 read before or after that, those of a given model, and one that shows that two arrays are
@@ -1957,9 +1997,11 @@ different. -/
 def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
   let g := ctx.graph
   let u := g.uses
-  if u.writes.isEmpty && u.arrays.isEmpty && (g.model.isNone || u.reads.isEmpty) then return []
+  let hasSets := !(u.sets.isEmpty && u.singletons.isEmpty)
+  if u.writes.isEmpty && u.arrays.isEmpty && !hasSets &&
+    (g.model.isNone || u.reads.isEmpty && u.members.isEmpty) then return []
   let root (t : Nat) : Nat := s.classes.root[t]!
-  let mut found := []
+  let mut found := if hasSets then missingMembers ctx s else []
   for e in u.arrays do
     if matters ctx s e && s.doms[e]!.itv.isFalse && !g.asked.contains (e, e) then
       found := .difference e :: found
@@ -1977,7 +2019,7 @@ def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
   if g.model.isSome then
     let mut values : Std.HashMap Nat (Nat × Val) := {}
     for t in g.ground do
-      if g.sorts[t]! matches some (.array ..) && matters ctx s t then
+      if g.sorts[t]! matches some (.array ..) | some (.set _) && matters ctx s t then
         let some x := g.value t | continue
         match values[root t]? with
         | none => values := values.insert (root t) (t, x)
@@ -1985,7 +2027,7 @@ def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
           if x == y then continue
           if let some request := newEntry ctx t o t y x then found := request :: found
   let mut seen : Std.HashSet (Nat × Nat) := {}
-  for r in u.reads do
+  for r in if g.model.isSome then u.reads ++ u.members else u.reads do
     if !matters ctx s r then continue
     if let [b, j] := g.nodes[r]!.args then
       for (w, i) in writes.getD (root b) [] do
@@ -1996,7 +2038,7 @@ def missingElements (ctx : Context) (s : Search) : List Request := Id.run do
         unless known do found := .kept w j r :: found
       if g.model.isSome && (g.value b).isNone then
         if let some t := s.classes.terms[root b]!.find? fun t => (g.value t).isSome then
-          let known := match g.index[(⟨.read, [t, j]⟩ : Node)]? with
+          let known := match g.index[(⟨g.nodes[r]!.op, [t, j]⟩ : Node)]? with
             | some n => matters ctx s n || g.asked.contains (r, n)
             | none => false
           unless known do found := .known t r :: found
@@ -2010,11 +2052,27 @@ def coincidences (ctx : Context) (s : Search) : List Request :=
       let roots := ctx.graph.nodes[d]!.args.map (s.classes.root[·]!)
       if (Std.HashSet.ofList roots).size < roots.length then none else some (.coincidence d)
 
+/-- A node that says whether something is in what an operator on sets gives or in one of its
+arguments, or whether a set is empty that has one element or not, where that is not known. -/
+def undecidedMember (ctx : Context) (s : Search) : Option Nat :=
+  let g := ctx.graph
+  let isOpen (i : Nat) : Bool := s.doms[i]!.point?.isNone
+  let member := g.uses.sets.findSome? fun u => (g.kept.getD u []).findSome? fun (j, m) =>
+    if isOpen m then some m
+    else if g.nodes[u]!.op matches .setOp _ then
+      g.nodes[u]!.args.findSome? fun a => (g.index[(⟨.member, [a, j]⟩ : Node)]?).filter isOpen
+    else none
+  member <|> g.uses.singletons.findSome? fun i => match g.nodes[i]! with
+    | ⟨.isSingleton s, [a]⟩ => do
+      let z ← g.index[(⟨.emptySet s, []⟩ : Node)]?
+      (g.equation a z).filter isOpen
+    | _ => none
+
 /-- A node that says that an element is as before, where that is not known, and neither is whether
 something was written there. -/
 def undecidedElement (ctx : Context) (s : Search) : Option Nat :=
   if ctx.justify then none
-  else ctx.graph.uses.writes.findSome? fun w =>
+  else undecidedMember ctx s <|> ctx.graph.uses.writes.findSome? fun w =>
     (ctx.graph.kept.getD w []).findSome? fun (_, o) =>
       match ctx.graph.nodes[o]!.args with
       | [q, c] =>
@@ -2332,11 +2390,23 @@ are built from. -/
 partial def arraysOf (ctx : Context) (s : Search) (a b : Nat) : Option (Nat × Nat) :=
   let (r, r') := (s.classes.root.getD a a, s.classes.root.getD b b)
   if r == r' then none
-  else if ctx.graph.sorts[a]! matches some (.array ..) then some (a, b)
+  else if ctx.graph.sorts[a]! matches some (.array ..) | some (.set _) then some (a, b)
   else match s.classes.built.getD r none, s.classes.built.getD r' none with
     | some i, some j =>
       let (m, n) := (ctx.graph.nodes[i]!, ctx.graph.nodes[j]!)
       if m.op == n.op then (m.args.zip n.args).findSome? fun (x, y) => arraysOf ctx s x y else none
+    | _, _ => none
+
+/-- A Boolean without a value in the cell that could make `a` and `b` different, since it is part of what
+one of them is built from. -/
+partial def booleanOf (ctx : Context) (s : Search) (a b : Nat) : Option Nat :=
+  let (r, r') := (s.classes.root.getD a a, s.classes.root.getD b b)
+  if r == r' then none
+  else if ctx.graph.sorts[a]! == some .bool then [a, b].find? (s.doms[·]!.point?.isNone)
+  else match s.classes.built.getD r none, s.classes.built.getD r' none with
+    | some i, some j =>
+      let (m, n) := (ctx.graph.nodes[i]!, ctx.graph.nodes[j]!)
+      if m.op == n.op then (m.args.zip n.args).findSome? fun (x, y) => booleanOf ctx s x y else none
     | _, _ => none
 
 /-- What to do about the first term that does not get the value that it has in the cell: split on
@@ -2367,16 +2437,19 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
           else none
         | _ => none
       | _ =>
-        let arrays := (differing ctx s i).findSome? fun (x, y) =>
-          if b.values[x]! == b.values[y]! then arraysOf ctx s x y else none
+        let same := (differing ctx s i).filter fun (x, y) => b.values[x]! == b.values[y]!
+        let arrays := same.findSome? fun (x, y) => arraysOf ctx s x y
+        let boolean := same.findSome? fun (x, y) =>
+          if ctx.graph.sorts[x]! matches some (.datatype _) then booleanOf ctx s x y else none
         -- Arrays that are equal in the cell, but one of them is built from others.
         let element := match ctx.graph.nodes[i]! with
           | ⟨.eq, [x, y]⟩ =>
-            if s.doms[i]!.itv.isTrue && ctx.graph.sorts[x]! matches some (.array ..) then do
+            if s.doms[i]!.itv.isTrue && ctx.graph.sorts[x]! matches some (.array ..) | some (.set _) then do
               newEntry ctx i x y (← b.values[x]!) (← b.values[y]!)
             else none
           | _ => none
         if let some request := element then some (.inr request)
+        else if let some t := boolean then some (.inl (t, .bool (b.values[t]! != some (.bool true))))
         else match arrays with
         | some (u, v) => compare u v
         | none => split i
@@ -3165,6 +3238,18 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let g ← get
       modify ({ · with current := max g.generation[w]! g.generation[j]! })
       covers := covers ++ (← Graph.addKept w j r)
+    | .member u j r =>
+      let g ← get
+      modify ({ · with current := max g.generation[u]! g.generation[j]! })
+      covers := covers ++ (← Graph.addMember u j r)
+    | .own u y =>
+      let g ← get
+      modify ({ · with current := g.generation[u]!, asked := g.asked.insert (u, u) })
+      covers := covers ++ (← Graph.addMember u y u)
+    | .single i =>
+      let g ← get
+      modify ({ · with current := g.generation[i]!, asked := g.asked.insert (i, i) })
+      covers := covers ++ (← Graph.addSingle i)
     | .known t r =>
       let g ← get
       modify ({ · with current := max g.generation[t]! g.generation[r]! })

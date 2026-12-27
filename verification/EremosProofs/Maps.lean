@@ -1,6 +1,7 @@
 import Cpc.Proofs.Canonical.Fresh
 import Cpc.Proofs.SmtValueOrder
 import EremosProofs.Sort
+import EremosProofs.Value
 
 /-!
 # Values of arrays
@@ -11,6 +12,7 @@ calls such lists canonical, and every value in a model is.
 
 * `lookup_update`: what a `store` changes.
 * `map_ext`: arrays with the same values at all indices are equal.
+* `those_spec`: what an operator on sets changes. A set is an array of Booleans.
 -/
 
 namespace Eremos
@@ -339,5 +341,113 @@ theorem map_ext (huc : usort_dom_wf uc) {A B : SmtType} (hA : __smtx_type_wf_com
   by_cases hi : __smtx_typeof_value i = A ∧ __smtx_value_canonical uc i = true
   · exact h i hi.1 hi.2
   · rw [lookup_of_not_ranges hi hm hS, lookup_of_not_ranges hi hn hT, hd]
+
+/-! ## Sets -/
+
+/-- The array has a Boolean everywhere, and `false` where nothing says what it has. -/
+def IsSet (uc : SmtUSortDom) (A : SmtType) (m : SmtMap) : Prop :=
+  __smtx_typeof_map_value m = .Map A .Bool ∧ __smtx_map_canonical uc m = true ∧
+    __smtx_map_get_default m = .Boolean false
+
+theorem isSet_iff {A : SmtType} {m : SmtMap} : IsSet uc A m ↔
+    __smtx_typeof_value (.Set m) = .Set A ∧ __smtx_value_canonical uc (.Set m) = true := by
+  simp only [IsSet, __smtx_typeof_value, __smtx_value_canonical, SmtEval.native_and, native_veq,
+    Bool.and_eq_true, decide_eq_true_eq]
+  refine and_congr_left fun _ => ⟨fun h => by rw [h]; rfl, fun h => ?_⟩
+  unfold __smtx_map_to_set_type at h
+  split at h
+  · next hm => rw [SmtType.Set.injEq] at h; rw [hm, h]
+  · simp at h
+
+theorem isSet_empty (A : SmtType) : IsSet uc A (.default A (.Boolean false)) := by
+  simp [IsSet, __smtx_typeof_map_value, __smtx_typeof_value, __smtx_map_canonical,
+    __smtx_map_default_canonical, SmtEval.native_and, __smtx_value_canonical, native_ite, native_veq,
+    __smtx_type_default, __smtx_map_get_default]
+
+/-- Whether something is in a set. -/
+def Has (m : SmtMap) (x : SmtValue) : Prop := __smtx_map_lookup m x = .Boolean true
+
+theorem IsSet.lookup {A : SmtType} {m : SmtMap} (h : IsSet uc A m) (x : SmtValue) :
+    ∃ b : Bool, __smtx_map_lookup m x = .Boolean b ∧ (b = true ↔ Has m x) := by
+  obtain ⟨b, hb⟩ := eq_boolean_of_typeof (typeof_lookup x h.1)
+  exact ⟨b, hb, by simp [Has, hb]⟩
+
+/-- Sets with the same elements are equal. -/
+theorem IsSet.ext {A : SmtType} {m n : SmtMap} (hm : IsSet uc A m) (hn : IsSet uc A n)
+    (h : ∀ x, Has m x ↔ Has n x) : m = n := by
+  refine map_ext_of_lookup hm.2.1 hn.2.1 hm.1 hn.1 (hm.2.2.trans hn.2.2.symm) fun x => ?_
+  obtain ⟨a, ha, ha'⟩ := hm.lookup x
+  obtain ⟨b, hb, hb'⟩ := hn.lookup x
+  rw [ha, hb, Bool.eq_iff_iff.2 (ha'.trans ((h x).trans hb'.symm))]
+
+theorem isSet_insert {A : SmtType} {m : SmtMap} {x : SmtValue} (hm : IsSet uc A m)
+    (hx : __smtx_typeof_value x = A) (hc : __smtx_value_canonical uc x = true) :
+    IsSet uc A (__smtx_map_update_aux (__smtx_map_get_default m) m x (.Boolean true)) ∧
+      ∀ y, Has (__smtx_map_update_aux (__smtx_map_get_default m) m x (.Boolean true)) y ↔
+        y = x ∨ Has m y := by
+  refine ⟨⟨typeof_update hx (by simp [__smtx_typeof_value]) hm.1,
+    canonical_update hc (by simp [__smtx_value_canonical]) hm.2.1, by rw [default_update, hm.2.2]⟩,
+    fun y => ?_⟩
+  rw [Has, lookup_update y hm.2.1]
+  by_cases h : y = x <;> simp [h, Has]
+
+theorem has_singleton {x : SmtValue} {A : SmtType} (y : SmtValue) :
+    Has (.cons x (.Boolean true) (.default A (.Boolean false))) y ↔ y = x := by
+  simp [Has, __smtx_map_lookup, ite_veq, eq_comm]
+
+theorem isSet_singleton {x : SmtValue} {A : SmtType} (hx : __smtx_typeof_value x = A)
+    (hc : __smtx_value_canonical uc x = true) :
+    IsSet uc A (.cons x (.Boolean true) (.default A (.Boolean false))) := by
+  have := (isSet_insert (isSet_empty (uc := uc) A) hx hc).1
+  simpa [__smtx_map_update_aux, __smtx_map_update_aux_no_default, __smtx_map_get_default,
+    native_ite, native_veq] using this
+
+/-- Logos goes through the elements of the first set, and adds some to a third one. -/
+theorem those_spec {A : SmtType} (inter : Bool) {n : SmtMap} : ∀ {m k : SmtMap}, IsSet uc A m →
+    IsSet uc A k → IsSet uc A (__smtx_set_op_rec inter m n k) ∧
+      ∀ x, Has (__smtx_set_op_rec inter m n k) x ↔ Has k x ∨ Has m x ∧ (Has n x ↔ inter = true)
+  | .default T d, k, hm, hk => by
+    have hd : d = .Boolean false := hm.2.2
+    simp [__smtx_set_op_rec, hk, Has, __smtx_map_lookup, hd]
+  | .cons e b m, k, hm, hk => by
+    obtain ⟨ht, hb, htm⟩ := typeof_cons.1 hm.1
+    obtain ⟨he, _, hcm, hafter, hne⟩ := canonical_cons.1 hm.2.1
+    have hm' : IsSet uc A m := ⟨htm, hcm, hm.2.2⟩
+    obtain ⟨b, rfl⟩ := eq_boolean_of_typeof hb
+    have hbase : __smtx_map_get_default m = .Boolean false := hm'.2.2
+    obtain rfl : b = true := by
+      cases b
+      · exact absurd hbase.symm hne
+      · rfl
+    have hhas : ∀ x, Has (.cons e (.Boolean true) m) x ↔ x = e ∨ Has m x := by
+      intro x
+      simp only [Has, __smtx_map_lookup, ite_veq]
+      by_cases h : e = x
+      · simp [h]
+      · simp [h, Ne.symm h]
+    rw [__smtx_set_op_rec]
+    have hiff : native_iff (native_veq (__smtx_map_lookup n e) (.Boolean true)) inter = true ↔
+        (Has n e ↔ inter = true) := by
+      cases inter <;> simp [native_iff, native_veq, Has]
+    by_cases h : Has n e ↔ inter = true
+    · rw [native_ite, ite_eq_left (hiff.2 h)]
+      obtain ⟨hset, hadd⟩ := isSet_insert hk ht he
+      obtain ⟨h1, h2⟩ := those_spec inter (n := n) hm' hset
+      refine ⟨h1, fun x => ?_⟩
+      rw [h2, hadd, hhas]
+      by_cases hx : x = e
+      · subst hx; simp [h]
+      · simp [hx]
+    · rw [native_ite, ite_eq_right fun h' => h (hiff.1 h')]
+      obtain ⟨h1, h2⟩ := those_spec inter (n := n) hm' hk
+      refine ⟨h1, fun x => ?_⟩
+      rw [h2, hhas]
+      by_cases hx : x = e
+      · subst hx; simp [h]
+      · simp [hx]
+
+theorem index_typeof {A B : SmtType} {m : SmtMap} (h : __smtx_typeof_map_value m = .Map A B) :
+    __smtx_index_typeof_map (__smtx_typeof_map_value m) = A := by
+  rw [h]; rfl
 
 end Eremos

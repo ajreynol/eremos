@@ -38,6 +38,9 @@ theorem Field.toSmt_inj : ∀ {f g : Field}, f.toSmt = g.toSmt → f = g
   | .array f f', g, h => by
     cases g <;> simp only [Field.toSmt, SmtType.Map.injEq, reduceCtorEq] at h
     rw [Field.toSmt_inj h.1, Field.toSmt_inj h.2]
+  | .set f, g, h => by
+    cases g <;> simp only [Field.toSmt, SmtType.Set.injEq, reduceCtorEq] at h
+    rw [Field.toSmt_inj h]
 
 theorem Fields.toSmt_inj : ∀ {fs gs : Fields}, fs.toSmt = gs.toSmt → fs = gs
   | .nil, gs, h => by cases gs <;> simp_all [Fields.toSmt]
@@ -72,6 +75,9 @@ theorem Srt.toSmt_inj {s t : Srt} (h : s.toSmt = t.toSmt) : s = t := by
   | array s t hs ht =>
     cases t <;> simp only [toSmt, SmtType.Map.injEq, reduceCtorEq] at h
     rw [hs h.1, ht h.2]
+  | set s hs =>
+    cases t <;> simp only [toSmt, SmtType.Set.injEq, reduceCtorEq] at h
+    rw [hs h]
   | _ => cases t <;> simp_all [toSmt]
 
 /-! ## Logos accepts every sort -/
@@ -117,6 +123,7 @@ theorem Field.inhabited : ∀ (f : Field) (all : Block), f.valid all = true → 
     simp only [Field.valid, Bool.and_eq_true] at h
     rw [Field.toSmt, __smtx_inhabited_type]
     exact Field.inhabited g all h.2 (Field.ne_inner h.1.1.2)
+  | .set f, _, _, _ => by simp [Field.toSmt, __smtx_inhabited_type]
 
 theorem Fields.inhabited : ∀ (fs : Fields) (all rest : Block), fs.valid all = true →
     fs.grounded rest = true →
@@ -191,6 +198,10 @@ theorem Field.type_wf_rec : ∀ (f : Field) (all : Block), f.valid all = true �
       Field.inhabited f all hf' (Field.ne_inner hf), Field.inhabited g all hg' (Field.ne_inner hg),
       Field.type_wf_rec f all hf' (Field.ne_inner hf),
       Field.type_wf_rec g all hg' (Field.ne_inner hg)]
+  | .set f, all, h, _ => by
+    simp only [Field.valid, Bool.and_eq_true] at h
+    simp [Field.toSmt, __smtx_type_wf_rec, SmtEval.native_and,
+      Field.inhabited f all h.2 (Field.ne_inner h.1), Field.type_wf_rec f all h.2 (Field.ne_inner h.1)]
 
 theorem Fields.cons_wf_rec : ∀ (fs : Fields) (all : Block), fs.valid all = true →
     __smtx_dt_cons_wf_rec all.toSmt fs.toSmt = true
@@ -249,6 +260,10 @@ theorem Srt.type_wf_component (s : Srt) : __smtx_type_wf_component s.toSmt = tru
     simp only [__smtx_type_wf_component, SmtEval.native_and, Bool.and_eq_true] at hs ht
     simp [toSmt, __smtx_type_wf_component, SmtEval.native_and, __smtx_type_wf_rec,
       __smtx_inhabited_type, hs, ht]
+  | set s hs =>
+    simp only [__smtx_type_wf_component, SmtEval.native_and, Bool.and_eq_true] at hs
+    simp [toSmt, __smtx_type_wf_component, SmtEval.native_and, __smtx_type_wf_rec,
+      __smtx_inhabited_type, hs]
   | _ => simp [toSmt, __smtx_type_wf_component, SmtEval.native_and, __smtx_type_wf_rec,
       __smtx_inhabited_type]
 
@@ -284,6 +299,10 @@ theorem Field.toSmt_srt {all : Block} (hall : all.validIn all = true) :
     simp only [Field.valid, Bool.and_eq_true] at h'
     simp only [Field.srt, Field.toSmt, Srt.toSmt, toSmt_srt hall h'.1.2 h'.1.1.1,
       toSmt_srt hall h'.2 h'.1.1.2]
+  | .set f, h, _ => by
+    have h' := h
+    simp only [Field.valid, Bool.and_eq_true] at h'
+    simp only [Field.srt, Field.toSmt, Srt.toSmt, toSmt_srt hall h'.2 h'.1]
   | .bool, _, _ | .int, _, _ | .real, _, _ | .string, _, _ | .word _, _, _ | .declared _, _, _
   | .outer _ _, _, _ => by
     simp [Field.srt, Field.toSmt, Srt.toSmt]

@@ -250,7 +250,8 @@ partial def variablesOf (c : Counter) (vars : List Nat) (t : Nat) : List Nat :=
 /-- Whether two nodes apply the same function, or read arrays that have the same value. -/
 def alike (c : Counter) (i j : Nat) : Bool :=
   c.graph.head[j]! == c.graph.head[i]! && match c.graph.nodes[i]!, c.graph.nodes[j]! with
-    | ⟨.read, a :: _⟩, ⟨.read, b :: _⟩ => a == b || c.isKnown a && c.graph.value a == c.graph.value b
+    | ⟨.read, a :: _⟩, ⟨.read, b :: _⟩
+    | ⟨.member, a :: _⟩, ⟨.member, b :: _⟩ => a == b || c.isKnown a && c.graph.value a == c.graph.value b
     | _, _ => true
 
 /-- The term from which a function has its value in the model for the value of `v`. Reading an
@@ -258,7 +259,7 @@ array is such a function too. -/
 def argument (c : Counter) (v : Nat) : Option Nat :=
   c.graph.uses.functions[v]!.findSome? fun i =>
     let n := c.graph.nodes[i]!
-    if n.op matches .apply .. | .read then
+    if n.op matches .apply .. | .read | .member then
       (n.args.idxOf? v).bind fun k => c.graph.uses.applications.findSome? fun j =>
         if j < c.size && c.alike i j then do
           let t ← c.graph.nodes[j]!.args[k]?
@@ -271,7 +272,7 @@ def argument (c : Counter) (v : Nat) : Option Nat :=
 def arguments (c : Counter) (v : Nat) : List Nat :=
   c.graph.uses.functions[v]!.toList.flatMap fun i =>
     let n := c.graph.nodes[i]!
-    if n.op matches .apply .. | .read then
+    if n.op matches .apply .. | .read | .member then
       match n.args.idxOf? v with
       | some k => c.graph.uses.applications.toList.filterMap fun j =>
         if j < c.size && c.alike i j then c.graph.nodes[j]!.args[k]? else none
@@ -417,6 +418,45 @@ partial def arrayTerm (c : Counter) (v : Nat) (value : Val) (exact : Bool) :
     term ← Graph.add ⟨.write, [term, index, element]⟩
   return some term
 
+/-- A term for a set with this value if it is `exact`, and otherwise only with its elements where the
+counterexample looks. -/
+def setTerm (c : Counter) (value : Val) (exact : Bool) : GraphM (Option Nat) := do
+  let g := c.graph
+  let .set s := value.srt | return none
+  let looks := c.marks.toList.filterMap fun r => match g.nodes[r]! with
+    | ⟨.member, [a, i]⟩ =>
+      if c.values[a]! == some value || g.value a == some value then
+        (c.values[i]! <|> g.value i).map fun x => (x, i)
+      else none
+    | _ => none
+  let has (x i : Val) : Bool := x.contents.read i == some (.bool true)
+  let listed (x : Val) : List Val := if exact then x.contents.entries.map (·.1) else []
+  -- The set to start with is the one that differs least.
+  let mut (start, rest) := (none, (looks.map (·.1) ++ listed value).filter (has value) |>.eraseDups)
+  for t in g.ground do
+    if t < c.size && g.sorts[t]! == some (.set s) then
+      if let some x := g.value t then
+        let differences := (looks.map (·.1) ++ listed value ++ listed x).filter fun i =>
+          has x i != has value i
+        let differences := differences.eraseDups
+        if differences.length < rest.length || start.isNone && differences.length == rest.length then
+          (start, rest) := (some t, differences)
+  if rest.length > maxPieces then return none
+  let mut term := start
+  for i in rest do
+    let known := (looks.find? (·.1 == i)).map (·.2)
+    let index ← match known.filter (· < c.size), ← Graph.nodeOf i with
+      | some j, _ | none, some j => pure j
+      -- No term has this element, so any other one is as good.
+      | none, none => Graph.anyOf s
+    let one ← Graph.add ⟨.singleton, [index]⟩
+    term ← match term with
+      | none => pure (some one)
+      | some t => some <$> Graph.add ⟨.setOp (if has value i then .union else .minus), [t, one]⟩
+  match term with
+  | some t => return some t
+  | none => some <$> Graph.add ⟨.emptySet s, []⟩
+
 end Counter
 
 /-- Terms for the variables `vars` of a quantifier, given a counterexample: those that say where
@@ -457,8 +497,11 @@ def Counter.terms (c : Counter) (vars : List Nat) (exact : Bool) (chosen : Std.H
           match c.argument v <|> (if search then c.anyWith v value else none) with
           | some t => pure t
           | none =>
-            let isArray := value matches .array .. | .updated ..
-            if let some t ← (if isArray then c.arrayTerm v value exact else pure none) then pure t
+            let found ← match value with
+              | .array .. | .updated .. => c.arrayTerm v value exact
+              | .set _ => c.setTerm value exact
+              | _ => pure none
+            if let some t := found then pure t
             else
               let some t ← Graph.nodeOf value | return none
               pure t

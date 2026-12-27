@@ -11,7 +11,7 @@ encouraged to devise their own algorithms, preferably ones that other solvers do
 not use.
 
 **Status: Eremos works end to end.** It reads SMT-LIB files with Booleans, integers, real numbers,
-bit-vectors, arrays, strings, datatypes, functions and quantifiers. With 20 seconds for a file, it solves
+bit-vectors, arrays, finite sets, strings, datatypes, functions and quantifiers. With 20 seconds for a file, it solves
 86.7 % of a sample of SMT-LIB without floating point, z3 87.4 %, and cvc5 79.7 % in its safe mode. The
 [plan](docs/plan.md#measuring-success) has the comparison, also with more time and with other solvers, and
 describes what comes next.
@@ -47,7 +47,9 @@ constructors, selectors and testers, the operators on bit-vectors, integer arith
 including multiplication, `div` and `mod`, arithmetic with real numbers, `select`,
 `store`, the operators on strings and regular expressions, `let`, `define-fun`, and incremental
 commands such as `push` and `check-sat-assuming`. There are no constant arrays, since Logos has no
-term for them. A regular expression has to be known: it cannot contain a string that is not.
+term for them. Finite sets are written as in cvc5: the sort `(Set T)`, `(as set.empty (Set T))`, and
+`set.singleton`, `set.insert`, `set.union`, `set.inter`, `set.minus`, `set.member`, `set.subset`, `set.is_empty`
+and `set.is_singleton`. A regular expression has to be known: it cannot contain a string that is not.
 
 With quantifiers, a `sat` takes a model that Eremos can describe: a function has a table with
 finitely many rows, and one value for everything else. `get-model` prints functions as such

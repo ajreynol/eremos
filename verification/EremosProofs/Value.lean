@@ -217,6 +217,35 @@ theorem eq_map_of_typeof {v : SmtValue} {A B : SmtType} (h : __smtx_typeof_value
     rcases typeof_seq_value_cases q with ⟨_, hq⟩ | hq <;> simp [hq] at h
   | _ => simp [__smtx_typeof_value] at h
 
+/-- The values of a type of sets are maps to Booleans. -/
+theorem eq_set_of_typeof {v : SmtValue} {A : SmtType} (h : __smtx_typeof_value v = .Set A) :
+    ∃ m, v = .Set m ∧ __smtx_typeof_map_value m = .Map A .Bool := by
+  have hFinal : ¬ IsDatatypeOrNone (finalType (.Set A)) := by simp [finalType, IsDatatypeOrNone]
+  cases v with
+  | Set m =>
+    rw [__smtx_typeof_value] at h
+    unfold __smtx_map_to_set_type at h
+    split at h
+    · next hm => rw [SmtType.Set.injEq] at h; exact ⟨m, rfl, by rw [hm, h]⟩
+    · simp at h
+  | Binary w n | Char c =>
+    simp only [__smtx_typeof_value, native_ite] at h
+    split at h <;> simp at h
+  | DtCons s dd n =>
+    have := finalType_typeof_dt_cons s dd (__smtx_dt_resolve (__smtx_dd_lookup s dd) dd) n
+    rw [__smtx_typeof_value] at h
+    exact absurd (h ▸ this) hFinal
+  | Apply f x =>
+    rw [__smtx_typeof_value] at h
+    exact absurd (finalType_of_typeof_app f (typeof_apply_value_eq h (by simp))) hFinal
+  | Map m =>
+    rw [__smtx_typeof_value] at h
+    rcases typeof_map_value_cases m with ⟨_, _, hm⟩ | hm <;> simp [hm] at h
+  | Seq q =>
+    rw [__smtx_typeof_value] at h
+    rcases typeof_seq_value_cases q with ⟨_, hq⟩ | hq <;> simp [hq] at h
+  | _ => simp [__smtx_typeof_value] at h
+
 /-- The values of a sequence type are sequences. -/
 theorem eq_seq_of_typeof {v : SmtValue} {A : SmtType} (h : __smtx_typeof_value v = .Seq A) :
     ∃ q, v = .Seq q ∧ __smtx_typeof_seq_value q = .Seq A := by

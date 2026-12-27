@@ -20,6 +20,7 @@ one of a datatype, of arrays or of strings. -/
 def _root_.Eremos.Op.isFunction : Op → Bool
   | .apply .. | .construct .. | .select .. | .test .. | .quotient | .remainder | .realDiv => true
   | .read | .write | .difference => true
+  | .singleton | .setOp _ | .member | .isSingleton _ => true
   | .text f => f.params != []
   | _ => false
 
@@ -49,6 +50,12 @@ structure Uses where
   reads : Array Nat := #[]
   writes : Array Nat := #[]
   arrays : Array Nat := #[]
+  /-- The nodes that say whether something is in a set, and the operators that give sets. An equation
+  between sets is in `arrays`. -/
+  members : Array Nat := #[]
+  sets : Array Nat := #[]
+  /-- The nodes that say whether a set has one element. -/
+  singletons : Array Nat := #[]
   /-- The divisions by terms. -/
   divisions : Array Nat := #[]
   /-- The shifts by terms. -/
@@ -60,7 +67,8 @@ deriving Inhabited
 /-- Whether no rule says anything about the nodes with an operator, because of it or of the sort.
 What is known of them comes from other nodes. -/
 def quiet (op : Op) (sort : Option Srt) : Bool :=
-  op matches .const .. | .apply .. | .forall .. | .witness .. | .read | .write | .difference &&
+  op matches .const .. | .apply .. | .forall .. | .witness .. | .read | .write | .difference |
+    .emptySet _ | .singleton | .setOp _ | .member | .isSingleton _ &&
     !(sort matches some (.word _))
 
 /-- Take note of a ground node. `sorts` has the sort of every node up to it, `product` says
@@ -86,12 +94,15 @@ def Uses.add (u : Uses) (sorts : Array (Option Srt)) (i : Nat) (n : Node) (produ
   | ⟨.apply .., _⟩ => { u with applications := u.applications.push i }
   | ⟨.read, _⟩ => { u with applications := u.applications.push i, reads := u.reads.push i }
   | ⟨.write, _⟩ => { u with writes := u.writes.push i }
+  | ⟨.member, _⟩ => { u with applications := u.applications.push i, members := u.members.push i }
+  | ⟨.emptySet _, _⟩ | ⟨.singleton, _⟩ | ⟨.setOp _, _⟩ => { u with sets := u.sets.push i }
+  | ⟨.isSingleton _, _⟩ => { u with singletons := u.singletons.push i }
   | ⟨.quotient, _⟩ | ⟨.remainder, _⟩ => { u with divisions := u.divisions.push i }
   | ⟨.eq, [a, _]⟩ =>
     let u := { u with equations := use u.equations args }
     match sorts[a]! with
     | some (.datatype _) => { u with structural := u.structural.push i }
-    | some (.array ..) => { u with arrays := u.arrays.push i }
+    | some (.array ..) | some (.set _) => { u with arrays := u.arrays.push i }
     | _ => u
   | ⟨.distinct, a :: _⟩ =>
     let u := { u with distincts := u.distincts.push i }
@@ -332,7 +343,7 @@ def evaluateLast (g : Graph) (n : Node) : Graph :=
     let g := { g with values := g.values.push v }
     match v with
     | some v =>
-      if g.isOpen i || !(v matches .element .. | .array .. | .updated ..) then g
+      if g.isOpen i || !(v matches .element .. | .array .. | .updated .. | .set _) then g
       else { g with elements := g.elements.insertIfNew v i }
     | none => g
 
@@ -362,7 +373,8 @@ def enroll (g : Graph) (i : Nat) (n : Node) (product : Bool) : Graph :=
     | _ => g
   if n.op.isFunction then { g with functional := true }.addMembers (i :: n.args)
   else if n.op == .distinct then { g with functional := true }.addMembers n.args
-  else if g.sorts[i]! matches some .string | some (.declared _) | some (.datatype _) | some (.array ..) then
+  else if g.sorts[i]! matches some .string | some (.declared _) | some (.datatype _) | some (.array ..) |
+      some (.set _) then
     { g with functional := true }.addMembers [i]
   else if product then g.addMembers (i :: n.args)
   else g
@@ -395,8 +407,8 @@ def push (g : Graph) (n : Node) : Graph :=
     generation := g.generation.push g.current
     index := g.index.insertIfNew n i, heads := g.heads.insertIfNew n.op i, products }
   let g := g.evaluateLast n
-  -- All nodes that read arrays have the same operator.
-  let numeric := head == i && (n.op == .read || n.op matches .apply .. && n.args.any fun a =>
+  -- All nodes that read arrays have the same operator, and so have those about members of sets.
+  let numeric := head == i && (n.op == .read || n.op == .member || n.op matches .apply .. && n.args.any fun a =>
     g.sorts[a]! matches some .int | some .real | some (.word _) | some (.datatype _))
   let g := if numeric then { g with numeric := g.numeric.push i } else g
   let product := n.op matches .mul && linear == .term i
@@ -666,18 +678,54 @@ def addKept (w j r : Nat) : GraphM (List (Cover × Axiom)) := do
   modify fun g => { g with kept := g.kept.insert w ((j, o) :: known) }
   return [([(o, .bool true)], .element (.kept o))]
 
-/-- Read the array `t` at the index where the node `r` reads one that is equal. -/
+/-- The node that has the element of an array at an index, or says whether something is in a set. -/
+def addElement (a j : Nat) : GraphM Nat := do
+  add ⟨if (← get).sorts[a]! matches some (.set _) then .member else .read, [a, j]⟩
+
+/-- Say what being in the set `u` means for `j`, if `u` is what an operator gives. This matters because
+of the node `r`. -/
+def addMember (u j r : Nat) : GraphM (List (Cover × Axiom)) := do
+  let m ← add ⟨.member, [u, j]⟩
+  if m != r then want r m
+  modify fun g => { g with asked := g.asked.insert (r, m) }
+  let known := (← get).kept.getD u []
+  if known.any (·.1 == j) then return []
+  modify fun g => { g with kept := g.kept.insert u ((j, m) :: known) }
+  let parts ← match (← get).nodes[u]! with
+    | ⟨.singleton, [y]⟩ =>
+      if y == j then pure []
+      else match (← get).equation j y with
+        | some e => pure [e]
+        | none => pure [← add ⟨.eq, [j, y]⟩]
+    | ⟨.setOp _, [a, b]⟩ => pure [← add ⟨.member, [a, j]⟩, ← add ⟨.member, [b, j]⟩]
+    | _ => pure []
+  for n in parts do want m n
+  let covers := memberCovers { nodes := (← get).nodes } m parts
+  return covers.map (·, .element (.member m parts))
+
+/-- Say that the set in the node `i` has one element if it is the set of a certain element. That is an
+element of the set if there is one, so whether the set is empty matters too. -/
+def addSingle (i : Nat) : GraphM (List (Cover × Axiom)) := do
+  let ⟨.isSingleton s, [a]⟩ := (← get).nodes[i]! | return []
+  let z ← add ⟨.emptySet s, []⟩
+  if a != z then want i (← add ⟨.eq, [a, z]⟩)
+  let d ← add ⟨.difference, [a, z]⟩
+  let e ← add ⟨.eq, [a, ← add ⟨.singleton, [d]⟩]⟩
+  want i e
+  return (sameTruth i e).map (·, .element (.single i e))
+
+/-- Read the array or set `t` at the index where the node `r` reads one that is equal. -/
 def addKnown (t r : Nat) : GraphM Unit := do
-  let ⟨.read, [_, j]⟩ := (← get).nodes[r]! | return
-  let n ← add ⟨.read, [t, j]⟩
+  let ⟨_, [_, j]⟩ := (← get).nodes[r]! | return
+  let n ← addElement t j
   want r n
   modify fun g => { g with asked := g.asked.insert (r, n) }
 
-/-- Say where the arrays in the equation `e` differ if they are not equal. -/
+/-- Say where the arrays or sets in the equation `e` differ if they are not equal. -/
 def addDifference (e : Nat) : GraphM (List (Cover × Axiom)) := do
   let ⟨.eq, [a, b]⟩ := (← get).nodes[e]! | return []
   let d ← add ⟨.difference, [a, b]⟩
-  let q ← add ⟨.eq, [← add ⟨.read, [a, d]⟩, ← add ⟨.read, [b, d]⟩]⟩
+  let q ← add ⟨.eq, [← addElement a d, ← addElement b d]⟩
   want e q true
   return [([(e, .bool true), (q, .bool false)], .element (.difference e q))]
 
@@ -939,8 +987,9 @@ def _root_.Eremos.Symbol.element (s n : Nat) : Symbol := ⟨s!"@value_{s}_{n}", 
 Another value can have the same name, so the model says whether this is the one. -/
 def _root_.Eremos.Symbol.array (v : Val) : Symbol := ⟨s!"@array_{hash v}", [], v.srt⟩
 
-/-- An index at which two arrays have different elements. -/
+/-- An index at which two arrays have different elements, or what is in only one of two sets. -/
 def differsAt (x y : Val) : Option Val :=
+  let (x, y) := (x.contents, y.contents)
   let indices := (x.entries ++ y.entries).map (·.1)
   match indices.find? fun i => x.read i != y.read i with
   | some i => some i
@@ -980,22 +1029,35 @@ partial def nodeOf (v : Val) : GraphM (Option Nat) := do
     if (g.model.bind (·.tables[f]?)).any (·.default == v) then
       some <$> add ⟨.const f.name f.result, []⟩
     else return none
+  | .set a =>
+    if let some t := (← get).elements[v]? then return some t
+    let some (.set s) := some v.srt | return none
+    let mut found : Option Nat := none
+    for (x, _) in a.entries do
+      let some t ← nodeOf x | return none
+      let one ← add ⟨.singleton, [t]⟩
+      found ← match found with
+        | none => pure (some one)
+        | some u => some <$> add ⟨.setOp .union, [u, one]⟩
+    match found with
+    | some u => return some u
+    | none => some <$> add ⟨.emptySet s, []⟩
 
-/-- Read some arrays at an index. This matters because of the node `because`. -/
+/-- Read some arrays or sets at an index. This matters because of the node `because`. -/
 def addEntry (because : Nat) (arrays : List Nat) (index : Val) : GraphM Unit := do
   let some j ← nodeOf index | return
   for a in arrays do
-    let n ← add ⟨.read, [a, j]⟩
+    let n ← addElement a j
     unless (← get).asked.contains (because, n) do
       want because n
       modify fun g => { g with asked := g.asked.insert (because, n) }
 
-/-- Say which value a term has. For a declared sort and for arrays, that is said by an equation with
+/-- Say which value a term has. For a declared sort, arrays and sets, that is said by an equation with
 the first term with the value, and by one node that says that all of these are different. -/
 def tellValue (a : Nat) : GraphM Unit := do
   let g ← get
   let some v := g.value a | return
-  unless v matches .element .. | .built .. | .array .. | .updated .. do return
+  unless v matches .element .. | .built .. | .array .. | .updated .. | .set _ do return
   let some y ← nodeOf v | return
   if y != a then
     let _ ← add ⟨.eq, [a, y]⟩
@@ -1005,7 +1067,7 @@ def tellValue (a : Nat) : GraphM Unit := do
     todo := todo.tail
     let g ← get
     if let .construct .. := g.nodes[y]!.op then todo := g.nodes[y]!.args ++ todo
-    else if g.sorts[y]! matches some (.declared _) | some (.array ..) then
+    else if g.sorts[y]! matches some (.declared _) | some (.array ..) | some (.set _) then
       let s := g.sorts[y]!.getD .bool
       let all := g.told.getD s []
       if !all.contains y then
@@ -1045,10 +1107,10 @@ def addRows (i : Nat) (f : Symbol) (args : List Nat) : GraphM Unit := do
   modify fun g => { g with
     pending := g.pending.push (.default e rows), tests := g.tests.insert i (rows.map (·.1)) }
 
-/-- Add what the model says about the node `i`, which reads the array `a` at the index `j`. -/
+/-- Add what the model says about the node `i`, which reads the array or set `a` at the index `j`. -/
 def addEntries (i a j : Nat) : GraphM Unit := do
   let g ← get
-  let some u := g.value a | return
+  let some u := (g.value a).map (·.contents) | return
   let some base := u.base | return
   if (g.value j).isSome then return
   let mut rows := []
@@ -1115,7 +1177,7 @@ def addTerms (start : Nat) : GraphM Unit := do
       define i
     | ⟨.text _, _⟩ | ⟨.ite, _⟩ => define i
     | ⟨.apply f ps s, args⟩ => addRows i ⟨f, ps, s⟩ args
-    | ⟨.read, [a, j]⟩ => addEntries i a j
+    | ⟨.read, [a, j]⟩ | ⟨.member, [a, j]⟩ => addEntries i a j
     | ⟨.wordBinary .and w, [a, b]⟩ | ⟨.wordBinary .or w, [a, b]⟩ | ⟨.wordBinary .xor w, [a, b]⟩ =>
       if let some n := (← get).index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? then
         for op in [WordBinary.or, .xor] do
@@ -1402,6 +1464,7 @@ def anyOf (s : Srt) : GraphM Nat := do
   | .real => add ⟨.real 0, []⟩
   | .string => add ⟨.text (.literal []), []⟩
   | .word w => add ⟨.word w 0, []⟩
+  | .set s => add ⟨.emptySet s, []⟩
   | .declared _ | .datatype _ | .array _ _ => add ⟨.witness 0 s, [← add ⟨.bool true, []⟩]⟩
 
 /-- Instances that show that a quantifier is false, for all of its variables. -/
@@ -1443,7 +1506,8 @@ def choosePatterns (g : Graph) (q : Nat) : List (List Nat) := Id.run do
     let n := g.nodes[a]!
     let free := g.free[a]!
     if n.args.any inside.contains then inside := inside.insert a
-    else if n.op matches .apply .. | .construct .. | .select .. | .read | .write then
+    else if n.op matches .apply .. | .construct .. | .select .. | .read | .write | .singleton |
+        .setOp _ | .member then
       if free.isEmpty || !free.all vars.contains then continue
       if vars.all free.contains then
         found := [a] :: found

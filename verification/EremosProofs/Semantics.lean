@@ -95,6 +95,22 @@ inductive Op.Spec : Op → List SmtValue → SmtValue → Prop
       (hi : __smtx_typeof_value i = A)
       (h : m ≠ n → __smtx_map_lookup m i ≠ __smtx_map_lookup n i) :
       Spec .difference [.Map m, .Map n] i
+  | setDifference {m n i A} (hm : __smtx_typeof_value (.Set m) = .Set A)
+      (hi : __smtx_typeof_value i = A)
+      (h : m ≠ n → __smtx_map_lookup m i ≠ __smtx_map_lookup n i) :
+      Spec .difference [.Set m, .Set n] i
+  | emptySet {s m} (h : __smtx_typeof_value (.Set m) = Srt.toSmt (.set s))
+      (hm : ∀ x, __smtx_map_lookup m x = .Boolean false) :
+      Spec (.emptySet s) [] (.Set m)
+  | singleton {u m} (h : __smtx_typeof_value (.Set m) = .Set (__smtx_typeof_value u))
+      (hm : ∀ x, Has m x ↔ x = u) : Spec .singleton [u] (.Set m)
+  | setOp {f : SetOp} {m n k} (h : __smtx_typeof_value (.Set k) = __smtx_typeof_value (.Set m))
+      (hk : ∀ x (a b : Bool), (a = true ↔ Has m x) → (b = true ↔ Has n x) →
+        (Has k x ↔ f.apply a b = true)) : Spec (.setOp f) [.Set m, .Set n] (.Set k)
+  | member {m x} {b : Bool} (h : __smtx_map_lookup m x = .Boolean b) :
+      Spec .member [.Set m, x] (.Boolean b)
+  | isSingleton {s m} {b : Bool} (h : b = true ↔ ∃ x, ∀ y, Has m y ↔ y = x) :
+      Spec (.isSingleton s) [.Set m] (.Boolean b)
   | text {f : TextOp} {vs v} (hvs : List.Forall₂ Val.IsPlain vs f.params) (h : f.Means vs v)
       (hv : v.IsPlain f.result) : Spec (.text f) (vs.map Val.plain) v.plain
 
@@ -304,6 +320,41 @@ theorem difference_ranges {M : SmtModel} (hM : model_wf M) {A B : SmtType}
       exact type_default_kernel hM.2.2.2 A hA.1 hA.2
     · by_contra hne
       exact h ⟨i, hi, hc, by simpa [native_veq] using hne⟩
+
+/-- The value that Logos picks for two sets. -/
+theorem difference_ranges_set {M : SmtModel} (hM : model_wf M) {A : SmtType}
+    (hA : __smtx_type_wf_component A = true) {m n : SmtMap} (hm : IsSet M.usortDom A m)
+    (hn : IsSet M.usortDom A n) :
+    Ranges M A (__smtx_map_diff M (.Set m) (.Set n)) ∧
+      (m ≠ n → __smtx_map_lookup m (__smtx_map_diff M (.Set m) (.Set n)) ≠
+        __smtx_map_lookup n (__smtx_map_diff M (.Set m) (.Set n))) :=
+  difference_ranges hM hA hm.1 hn.1 hm.2.1 hn.2.1
+
+/-- The value of an operator on two sets. -/
+theorem SetOp.eval_toSmt {M : SmtModel} (f : SetOp) {A : SmtType} {m n : SmtMap} {a b : SmtTerm}
+    (ha : __smtx_model_eval M a = .Set m) (hb : __smtx_model_eval M b = .Set n)
+    (hm : IsSet M.usortDom A m) (hn : IsSet M.usortDom A n) :
+    ∃ k, __smtx_model_eval M (f.toSmt a b) = .Set k ∧ IsSet M.usortDom A k ∧
+      ∀ x (a b : Bool), (a = true ↔ Has m x) → (b = true ↔ Has n x) →
+        (Has k x ↔ f.apply a b = true) := by
+  have hno : ∀ x, ¬Has (.default A (.Boolean false)) x := by simp [Has, __smtx_map_lookup]
+  have hindex := index_typeof hm.1
+  cases f with
+  | union =>
+    obtain ⟨h, hk⟩ := those_spec false (n := .default A (.Boolean false)) hm hn
+    refine ⟨_, by simp only [toSmt, __smtx_model_eval, ha, hb, __smtx_model_eval_set_union,
+      __smtx_set_union, hindex], h, fun x a b ha hb => ?_⟩
+    rw [hk]; simp [apply, ha, hb, hno, or_comm]
+  | inter =>
+    obtain ⟨h, hk⟩ := those_spec true (n := n) hm (isSet_empty A)
+    refine ⟨_, by simp only [toSmt, __smtx_model_eval, ha, hb, __smtx_model_eval_set_inter,
+      __smtx_set_inter, hindex], h, fun x a b ha hb => ?_⟩
+    rw [hk]; simp [apply, ha, hb, hno]
+  | minus =>
+    obtain ⟨h, hk⟩ := those_spec false (n := n) hm (isSet_empty A)
+    refine ⟨_, by simp only [toSmt, __smtx_model_eval, ha, hb, __smtx_model_eval_set_minus,
+      __smtx_set_minus, hindex], h, fun x a b ha hb => ?_⟩
+    rw [hk]; simp [apply, ha, ← hb, hno]
 
 open Classical in
 /-- What Logos's `choice` picks. -/
@@ -621,6 +672,65 @@ theorem Op.spec_toSmt {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt}
       have := difference_ranges hM (Srt.type_wf_component _) htm htn hcm hcn
       exact .difference htm this.1.1 this.2
     · simp at hs
+  -- Sets.
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hranges
+    split at hs
+    · next h =>
+      subst h
+      obtain ⟨m, hm, _⟩ := eq_set_of_typeof ha.1
+      obtain ⟨n, hn, _⟩ := eq_set_of_typeof hb.1
+      have := difference_ranges_set hM (Srt.type_wf_component _) (isSet_iff.2 (hm ▸ ha))
+        (isSet_iff.2 (hn ▸ hb))
+      simp only [Op.toSmt, List.map, __smtx_model_eval, hm, hn]
+      exact .setDifference (hm ▸ ha.1) this.1.1 this.2
+    · simp at hs
+  · cases hts
+    simp only [Op.toSmt, List.map, __smtx_model_eval]
+    exact .emptySet (isSet_iff.1 (isSet_empty (uc := M.usortDom) _)).1
+      (by simp [__smtx_map_lookup])
+  · obtain _ | ⟨ha, _ | _⟩ := hranges
+    simp only [Op.toSmt, List.map, __smtx_model_eval, __smtx_model_eval_set_singleton]
+    exact .singleton (by simp [__smtx_typeof_value, __smtx_typeof_map_value, native_ite,
+      native_Teq, __smtx_map_to_set_type]) has_singleton
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hranges
+    split at hs
+    · next h =>
+      subst h
+      obtain ⟨m, hm, _⟩ := eq_set_of_typeof ha.1
+      obtain ⟨n, hn, _⟩ := eq_set_of_typeof hb.1
+      obtain ⟨k, hk, hset, hspec⟩ := SetOp.eval_toSmt ‹SetOp› hm hn (isSet_iff.2 (hm ▸ ha))
+        (isSet_iff.2 (hn ▸ hb))
+      simp only [Op.toSmt, List.map, hm, hn, hk]
+      exact .setOp ((isSet_iff.1 hset).1.trans (hm ▸ ha.1).symm) hspec
+    · simp at hs
+  · obtain _ | ⟨ha, _ | ⟨_, _ | _⟩⟩ := hranges
+    obtain ⟨m, hm, _⟩ := eq_set_of_typeof ha.1
+    simp only [Op.toSmt, List.map, __smtx_model_eval, hm, __smtx_model_eval_set_member,
+      __smtx_map_select]
+    obtain ⟨b, hb, _⟩ := (isSet_iff.2 (hm ▸ ha)).lookup (__smtx_model_eval M _)
+    rw [hb]
+    exact .member hb
+  · next s t =>
+    obtain _ | ⟨ha, _ | _⟩ := hranges
+    split at hs
+    · next h =>
+      subst h
+      obtain ⟨m, hm, _⟩ := eq_set_of_typeof ha.1
+      have hset := isSet_iff.2 (hm ▸ ha)
+      obtain ⟨⟨hd, hcd⟩, hdiff⟩ := difference_ranges_set hM (Srt.type_wf_component _) hset
+        (isSet_empty _)
+      simp only [Op.toSmt, List.map, __smtx_model_eval, hm, __smtx_model_eval_set_singleton,
+        __smtx_model_eval_eq, hd]
+      refine .isSingleton ?_
+      simp only [native_veq, decide_eq_true_eq, SmtValue.Set.injEq]
+      refine ⟨fun h => ⟨_, fun y => by rw [h]; exact has_singleton y⟩, fun ⟨x, hx⟩ => ?_⟩
+      have hin := hdiff (by rintro rfl; simpa [Has, __smtx_map_lookup] using (hx x).2 rfl)
+      refine hset.ext (isSet_singleton hd hcd) fun y => ?_
+      obtain ⟨b, hb, hb'⟩ := hset.lookup (__smtx_map_diff M (.Set m) (.Set (.default t.toSmt (.Boolean false))))
+      rw [hb] at hin
+      have : b = true := by simpa [__smtx_map_lookup] using hin
+      rw [has_singleton, hx, (hx _).1 (hb'.1 this)]
+    · simp at hs
   -- Strings.
   · split at hs
     · next f h =>
@@ -696,9 +806,25 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
     obtain _ | ⟨ha, _⟩ := hus
     exact ht.trans ha
   | difference hm hi =>
-    obtain ⟨t, rfl⟩ := Op.sort_difference hs
+    rcases Op.sort_difference hs with ⟨t, rfl⟩ | rfl <;> obtain _ | ⟨ha, _⟩ := hus
+    · exact hi.trans (SmtType.Map.inj (hm.symm.trans ha)).1
+    · simp [__smtx_typeof_value, hm, Srt.toSmt] at ha
+  | setDifference hm hi =>
+    rcases Op.sort_difference hs with ⟨t, rfl⟩ | rfl <;> obtain _ | ⟨ha, _⟩ := hus
+    · rw [hm] at ha; simp [Srt.toSmt] at ha
+    · exact hi.trans (SmtType.Set.inj (hm.symm.trans ha))
+  | emptySet h =>
+    cases hus
+    simp only [Op.sort, Option.some.injEq] at hs
+    rw [← hs, h]
+  | singleton h =>
+    obtain _ | ⟨ha, _ | _⟩ := hus
+    simp only [Op.sort, Option.some.injEq] at hs
+    rw [← hs, h, ha, Srt.toSmt]
+  | setOp h =>
+    obtain ⟨t, rfl, rfl⟩ := Op.sort_setOp hs
     obtain _ | ⟨ha, _⟩ := hus
-    exact hi.trans (SmtType.Map.inj (hm.symm.trans ha)).1
+    exact h.trans ha
   | text _ _ hv =>
     simp only [Op.sort, Option.ite_none_right_eq_some, Option.some.injEq] at hs
     rw [← hs.2, hv.typeof]
@@ -712,7 +838,7 @@ theorem Op.Spec.typeof {op : Op} {us : List SmtValue} {v : SmtValue} (h : op.Spe
 /-- The sorts whose values are all canonical because of their type. -/
 def Srt.isBasic : Srt → Bool
   | .bool | .int | .real | .string | .word _ => true
-  | .declared _ | .datatype _ | .array _ _ => false
+  | .declared _ | .datatype _ | .array _ _ | .set _ => false
 
 /-- An operator gives a canonical value if its arguments have such values. -/
 theorem Op.canonical {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt} {s : Srt}
@@ -791,6 +917,29 @@ theorem Op.canonical {M : SmtModel} (hM : model_wf M) {op : Op} {ss : List Srt} 
     simp only [hm, hn, __smtx_value_canonical] at hcm hcn
     simp only [Op.toSmt, __smtx_model_eval, hm, hn]
     exact (difference_ranges hM (Srt.type_wf_component _) htm htn hcm hcn).1.2
+  · next h =>
+    subst h
+    obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hranges
+    obtain ⟨m, hm, _⟩ := eq_set_of_typeof ha.1
+    obtain ⟨n, hn, _⟩ := eq_set_of_typeof hb.1
+    simp only [Op.toSmt, __smtx_model_eval, hm, hn]
+    exact (difference_ranges_set hM (Srt.type_wf_component _) (isSet_iff.2 (hm ▸ ha))
+      (isSet_iff.2 (hn ▸ hb))).1.2
+  · rw [List.forall₂_nil_right_iff.1 hranges]
+    simp only [Op.toSmt, __smtx_model_eval]
+    exact (isSet_iff.1 (isSet_empty _)).2
+  · obtain _ | ⟨ha, _ | _⟩ := hranges
+    simp only [Op.toSmt, __smtx_model_eval, __smtx_model_eval_set_singleton]
+    exact (isSet_iff.1 (isSet_singleton rfl ha.2)).2
+  · next h =>
+    subst h
+    obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hranges
+    obtain ⟨m, hm, _⟩ := eq_set_of_typeof ha.1
+    obtain ⟨n, hn, _⟩ := eq_set_of_typeof hb.1
+    obtain ⟨k, hk, hset, _⟩ := SetOp.eval_toSmt ‹SetOp› hm hn (isSet_iff.2 (hm ▸ ha))
+      (isSet_iff.2 (hn ▸ hb))
+    rw [Op.toSmt, hk]
+    exact (isSet_iff.1 hset).2
   · next f _ =>
     subst hop
     cases f <;> simp [TextOp.result, Srt.isBasic] at hs
@@ -812,7 +961,7 @@ theorem ranges_of_isBasic {M : SmtModel} {s : Srt} (hs : s.isBasic = true) {v : 
     simp only [__smtx_value_canonical, native_ite, native_zleq, native_zeq,
       native_mod_total, pow2_natCast, ← Int.natCast_mod, Nat.mod_eq_of_lt hlt]
     simp
-  | declared _ | datatype _ | array _ _ => simp [Srt.isBasic] at hs
+  | declared _ | datatype _ | array _ _ | set _ => simp [Srt.isBasic] at hs
 
 namespace Problem
 

@@ -64,6 +64,12 @@ class Generator:
         if self.rng.random() < 0.3:
             self.declared = ["U", "|a sort|"][:self.rng.randint(1, 2)]
             self.sorts = self.declared + self.sorts
+        # The sorts of finite sets, each with the sort of its elements. Some are in arrays, or have
+        # arrays or sets as elements.
+        self.sets = {}
+        early = self.rng.random() < 0.5
+        if self.rng.random() < 0.35 and early:
+            self.add_sets()
         # The sorts of arrays, each with the sorts of its indices and elements.
         self.arrays = {}
         if self.rng.random() < 0.35:
@@ -74,6 +80,8 @@ class Generator:
                 if f"(Array {index} {element})" not in self.arrays:
                     self.arrays[f"(Array {index} {element})"] = index, element
                     self.sorts.insert(0, f"(Array {index} {element})")
+        if self.rng.random() < 0.35 and not early:
+            self.add_sets()
         # For each datatype, its constructors, each with its selectors and their sorts. The
         # terms of the first constructor in `base` do not need others of the same datatype.
         self.datatypes, self.base = {}, {}
@@ -97,6 +105,13 @@ class Generator:
         if self.wired:
             self.only_wires()
 
+    def add_sets(self):
+        for _ in range(self.rng.randint(1, 2)):
+            element = self.rng.choice(self.sorts)
+            if f"(Set {element})" not in self.sets:
+                self.sets[f"(Set {element})"] = element
+                self.sorts.insert(0, f"(Set {element})")
+
     def only_wires(self):
         rng = self.rng
         widths = rng.sample([1, 2, 3, 4, 5, 6, 8], rng.randint(1, 2))
@@ -104,7 +119,7 @@ class Generator:
         self.declared = ["U", "|a sort|"][:rng.choice([0, 0, 1, 1, 2])]
         self.datatypes, self.base = {}, {}
         self.functions, self.declarations, self.quantifiers = [], [], False
-        self.arrays = {}
+        self.arrays, self.sets = {}, {}
         for _ in range(rng.randint(1, 2)):
             index = rng.choice(flat if rng.random() < 0.2 else flat[1:])
             element = rng.choice(flat if rng.random() < 0.3 else flat[1:])
@@ -521,6 +536,40 @@ class Generator:
         n = self.rng.choice([1, 2, 3, 5, 7])
         return f"(- {n})" if self.rng.random() < 0.4 else str(n)
 
+    def members(self):
+        """A formula about sets that is often valid, or the opposite of a valid one."""
+        rng = self.rng
+        sort = rng.choice(list(self.sets))
+        element = self.sets[sort]
+        a, b, c = (self.term(sort, rng.choice([0, 0, 1]), self.names) for _ in range(3))
+        x, y = (self.term(element, rng.choice([0, 0, 1]), self.names) for _ in range(2))
+        union, inter, minus = (f"(set.{op} {a} {b})" for op in ("union", "inter", "minus"))
+        one, two, empty = f"(set.singleton {x})", f"(set.singleton {y})", f"(as set.empty {sort})"
+        return rng.choice([
+            f"(= (set.member {x} {union}) (or (set.member {x} {a}) (set.member {x} {b})))",
+            f"(= (set.member {x} {minus}) (xor (set.member {x} {a}) (set.member {x} {inter})))",
+            f"(= (set.union {minus} {inter}) {a})",
+            f"(= (set.minus {a} {minus}) {rng.choice([inter, inter, b])})",
+            f"(= (set.inter {union} {c}) (set.union (set.inter {a} {c}) (set.inter {b} {c})))",
+            f"(= (set.minus {union} {c}) (set.union (set.minus {a} {c}) (set.minus {b} {c})))",
+            f"(= (set.inter {union} {c}) (set.union {a} (set.inter {b} {c})))",
+            f"(= (set.subset {a} {b}) (= {rng.choice([f'{union} {b}', f'{inter} {a}', f'{minus} {empty}'])}))",
+            f"(=> (and (set.subset {a} {b}) (set.subset {b} {rng.choice([a, a, c])})) (= {a} {b}))",
+            f"(=> (and (set.subset {a} {b}) (set.member {x} {a})) (set.member {rng.choice([x, x, y])} {b}))",
+            f"(= (= {one} {two}) (= {x} {y}))",
+            f"(= (set.member {x} (set.insert {y} {a})) (or (= {x} {y}) (set.member {x} {a})))",
+            f"(= (set.insert {x} {y} {a}) (set.insert {y} {rng.choice([x, x, y])} {a}))",
+            f"(=> (set.member {x} {a}) (= (set.union (set.minus {a} {one}) {rng.choice([one, one, two])}) {a}))",
+            f"(=> (set.is_singleton {a}) (=> (and (set.member {x} {a}) (set.member {y} {a})) (= {x} {y})))",
+            f"(=> (and (set.is_singleton {a}) (set.member {x} {a})) (= {a} {rng.choice([one, one, two])}))",
+            f"(= (set.is_singleton (set.union {one} {two})) (= {x} {y}))",
+            f"(=> (set.is_singleton {a}) (or (set.is_empty {minus}) (set.is_empty {inter})))",
+            f"(= (set.is_empty {union}) (and (set.is_empty {a}) (= {b} {empty})))",
+            f"(or (set.is_empty {a}) (set.is_singleton {a}) (= {a} {b}) (set.member {x} {a}))",
+            f"(=> (distinct {a} {b}) (exists ((k {element})) (xor (set.member k {a}) (set.member k {b}))))",
+            f"(=> (forall ((k {element})) (= (set.member k {a}) (set.member k {b}))) (= {a} {b}))",
+        ])
+
     def leaf(self, sort, scope):
         names = scope.get(sort, [])
         if names and self.rng.random() < 0.8:
@@ -533,6 +582,9 @@ class Generator:
             return f"some{list(self.datatypes).index(sort)}"
         if sort in self.arrays:
             return f"array{list(self.arrays).index(sort)}"
+        if sort in self.sets:
+            some = f"set{list(self.sets).index(sort)}"
+            return some if self.rng.random() < 0.7 else f"(as set.empty {sort})"
         if sort == "Real":
             return self.real_literal()
         if sort == "String":
@@ -790,12 +842,30 @@ class Generator:
         if sort in self.arrays and rng.random() < 0.7:
             index, element = self.arrays[sort]
             return f"(store {terms(sort, 1, 1)} {terms(index, 1, 1)} {terms(element, 1, 1)})"
+        if sort in self.sets and rng.random() < 0.8:
+            element = self.sets[sort]
+            return rng.choice([
+                lambda: f"(set.singleton {terms(element, 1, 1)})",
+                lambda: f"(set.insert {terms(element, 1, 2)} {terms(sort, 1, 1)})",
+                lambda: f"(set.{rng.choice(['union', 'inter', 'minus'])} {terms(sort, 2, 2)})",
+                lambda: f"(set.{rng.choice(['union', 'inter', 'minus'])} {terms(sort, 2, 3)})",
+            ])()
         arrays = [a for a, (_, element) in self.arrays.items() if element == sort]
         if arrays and rng.random() < 0.3:
             a = rng.choice(arrays)
             return f"(select {terms(a, 1, 1)} {terms(self.arrays[a][0], 1, 1)})"
-        if sort in self.declared or sort in self.datatypes or sort in self.arrays:
+        if sort in self.declared or sort in self.datatypes or sort in self.arrays or sort in self.sets:
             return self.leaf(sort, scope)
+        if sort == "Bool" and self.sets and rng.random() < 0.4:
+            s = rng.choice(list(self.sets))
+            return rng.choice([
+                lambda: f"(set.member {terms(self.sets[s], 1, 1)} {terms(s, 1, 1)})",
+                lambda: f"(set.member {terms(self.sets[s], 1, 1)} {terms(s, 1, 1)})",
+                lambda: f"(set.subset {terms(s, 2, 2)})",
+                lambda: f"({rng.choice(['=', '=', 'distinct'])} {terms(s, 2, 3)})",
+                lambda: f"(set.is_empty {terms(s, 1, 1)})",
+                lambda: f"(set.is_singleton {terms(s, 1, 1)})",
+            ])()
         if width_of(sort):
             return self.word_term(width_of(sort), depth, scope)
         if sort == "Real":
@@ -1531,6 +1601,7 @@ class Generator:
             self.lines += [f"(declare-sort {sort} 0)", f"(declare-const element{i} {sort})"]
         self.lines += self.declarations
         self.lines += [f"(declare-const array{i} {sort})" for i, sort in enumerate(self.arrays)]
+        self.lines += [f"(declare-const set{i} {sort})" for i, sort in enumerate(self.sets)]
         self.lines += [f"(declare-const some{i} {sort})" for i, sort in enumerate(self.datatypes)]
         for _ in range(rng.randint(2, 6)):
             self.declare()
@@ -1580,6 +1651,7 @@ class Generator:
         closed = [self.closed() for _ in range(12 if self.quantifiers else 0)]
         closed += [self.structural() for _ in range(20 if self.datatypes else 0)]
         closed += [self.elements() for _ in range(20 if self.arrays else 0)]
+        closed += [self.members() for _ in range(30 if self.sets else 0)]
         closed += [self.written() for _ in range(12 if self.arrays and self.quantifiers else 0)]
         closed += [self.masks() for _ in range(12 if self.words() else 0)]
         for formula in closed:

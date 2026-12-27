@@ -29,6 +29,8 @@ inductive Field where
   | outer (name : String) (block : Block)
   /-- Arrays. As in Logos, their indices and elements are not datatypes of the block. -/
   | array (index element : Field)
+  /-- Finite sets. Their elements are not datatypes of the block either. -/
+  | set (element : Field)
 
 /-- The sorts of the fields of a constructor. -/
 inductive Fields where
@@ -85,6 +87,7 @@ def Field.valid : Field → (all : Block) → Bool
   | .inner n, all => all.has n
   | .outer n b, _ => b.has n && b.validIn b
   | .array f g, all => f.closed && g.closed && f.valid all && g.valid all
+  | .set f, all => f.closed && f.valid all
   | .bool, _ | .int, _ | .real, _ | .string, _ | .word _, _ | .declared _, _ => true
 
 def Fields.valid : Fields → (all : Block) → Bool
@@ -134,6 +137,8 @@ inductive Srt where
   | datatype (d : Datatype)
   /-- Arrays. Each has the same element at all but finitely many indices, as in Logos. -/
   | array (index element : Srt)
+  /-- Finite sets. -/
+  | set (element : Srt)
 deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-! ## The fields of a datatype -/
@@ -150,6 +155,7 @@ def Field.srt (all : Block) (hall : all.validIn all = true) :
   | .outer n b, h => .datatype ⟨n, b, by simpa [Field.valid] using h⟩
   | .array f g, h =>
     .array (f.srt all hall (by simp_all [Field.valid])) (g.srt all hall (by simp_all [Field.valid]))
+  | .set f, h => .set (f.srt all hall (by simp_all [Field.valid]))
 
 def Fields.srts (all : Block) (hall : all.validIn all = true) :
     (fs : Fields) → fs.valid all = true → List Srt

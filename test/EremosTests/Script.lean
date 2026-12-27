@@ -693,6 +693,65 @@ def pointers (rest : String) : List String := answer s!"
 #guard fails "(declare-const a (Array Int Real)) (assert (= (select a 0.5) 0.5))"
 #guard fails "(declare-const a (Array Int Real)) (assert (= (store a 1 1) a))"
 
+/-! ## Finite sets -/
+
+/-- The answer for assertions about two sets of integers, one of Booleans, two integers and a Boolean. -/
+def sets (assertions : String) : List String := Script.output (
+  "(declare-const s (Set Int)) (declare-const t (Set Int)) (declare-const b (Set Bool))
+  (declare-const x Int) (declare-const y Int) (declare-const p Bool)" ++ assertions ++ "(check-sat)")
+
+#guard sets "(assert (set.member x (set.union s t)))" == ["sat"]
+#guard sets "(assert (set.member x (set.union s t))) (assert (not (set.member x s)))
+  (assert (not (set.member x t)))" == ["unsat"]
+#guard sets "(assert (set.member x (set.minus s t))) (assert (= x y)) (assert (set.member y t))" == ["unsat"]
+#guard sets "(assert (set.member x (set.inter s t))) (assert (not (set.member x t)))" == ["unsat"]
+#guard sets "(assert (not (set.member y (set.insert x y s))))" == ["unsat"]
+#guard sets "(assert (distinct (set.minus s (set.minus s t)) (set.inter s t)))" == ["unsat"]
+#guard sets "(assert (distinct (set.minus s (set.minus s t)) t))" == ["sat"]
+#guard sets "(assert (distinct (set.insert x 5 s) (set.insert 5 x s)))" == ["unsat"]
+#guard sets "(assert (set.subset s t)) (assert (set.subset t s)) (assert (distinct s t))" == ["unsat"]
+#guard sets "(assert (set.subset s t)) (assert (distinct s t))" == ["sat"]
+#guard sets "(assert (= (set.singleton x) (set.singleton y))) (assert (< x y))" == ["unsat"]
+#guard sets "(assert (set.is_empty (set.union s (set.singleton x))))" == ["unsat"]
+-- A set that does not have one element is empty, or it has two.
+#guard sets "(assert (not (set.is_singleton (set.insert x (set.singleton y)))))" == ["sat"]
+#guard sets "(assert (not (set.is_singleton (set.insert x (set.singleton y))))) (assert (= x y))" == ["unsat"]
+#guard sets "(assert (set.is_singleton (set.insert x (set.singleton y)))) (assert (< x y))" == ["unsat"]
+#guard sets "(assert (set.member true b)) (assert (not (set.member false b)))
+  (assert (not (set.is_singleton b)))" == ["unsat"]
+-- Quantifiers over elements and over sets, where an instance is built from what the counterexample looks at.
+#guard sets "(assert (forall ((k Int)) (= (set.member k s) (set.member k t)))) (assert (distinct s t))" == ["unsat"]
+#guard sets "(assert (forall ((k Int)) (= (set.member k s) (< 0 k 3))))" == ["sat"]
+#guard sets "(assert (forall ((z (Set Int))) (=> (set.member x z) (set.member y z)))) (assert (distinct x y))"
+  == ["unsat"]
+#guard answer "(declare-sort U 0) (assert (forall ((z (Set U))) (= z (as set.empty (Set U)))))" == ["unsat"]
+#guard outputs "(declare-const s (Set Int)) (declare-const t (Set Int)) (assert (set.subset t s))
+  (assert (set.member 2 t)) (assert (set.member (- 3) s)) (assert (not (set.member (- 3) t)))
+  (check-sat) (get-model)" ["sat", "(
+  (define-fun s () (Set Int) (set.union (set.singleton (- 3)) (set.singleton 2)))
+  (define-fun t () (Set Int) (set.singleton 2))
+)"]
+-- Two elements have an order if they are values of a datatype, sets or arrays, and so do indices.
+#guard answer "(declare-datatype D ((red) (mk (code Int) (rest D)))) (declare-const s (Set D))
+  (assert (set.member red s)) (assert (set.member (mk 2 red) s)) (assert (set.member (mk 1 (mk 2 red)) s))
+  (assert (set.member (mk 2 (mk 0 red)) s)) (assert (not (set.member (mk 1 red) s)))" == ["sat"]
+#guard answer "(declare-const s (Set (Set Int))) (assert (set.member (set.singleton 1) s))
+  (assert (set.member (as set.empty (Set Int)) s)) (assert (set.member (set.insert 1 (set.singleton 2)) s))
+  (assert (not (set.member (set.singleton 2) s)))" == ["sat"]
+#guard answer "(declare-datatype D ((red) (green) (blue))) (declare-const a (Array D Int))
+  (assert (< (select a blue) (select a red) (select a green)))" == ["sat"]
+-- Different values of a datatype can differ in a Boolean field.
+#guard answer "(declare-datatype D ((mk (flag Bool) (elements (Set Int))))) (declare-const c D) (declare-const d D)
+  (assert (distinct c d)) (assert (= (elements c) (elements d)))" == ["sat"]
+-- The names of the operators are free, and the sorts have to fit.
+#guard answer "(declare-fun set.member (Int Int) Bool) (assert (set.member 1 2))" == ["sat"]
+#guard fails "(declare-const s (Set Int)) (assert (set.member s 1))"
+#guard fails "(declare-const s (Set Int)) (assert (set.member 0.5 s))"
+#guard fails "(declare-const s (Set Int)) (assert (set.is_empty 1))"
+#guard fails "(declare-const s (Set Int)) (assert (= s (as set.empty Int)))"
+#guard fails "(declare-const s (Set Int)) (assert (set.member 1 s s))"
+#guard outputs "(declare-const s (Set Int)) (assert (= (set.card s) 1)) (check-sat)" ["unknown"]
+
 /-! ## What names stand for in a definition
 
 The body of a function has the meaning that it had where the function was defined. -/

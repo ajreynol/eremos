@@ -34,6 +34,7 @@ def showSort : Srt → String
   | .declared id => names.sorts.getD id s!"@{id}"
   | .datatype d => Sexp.quote d.name
   | .array s t => s!"(Array {showSort s} {showSort t})"
+  | .set s => s!"(Set {showSort s})"
 
 /-- A string literal. SMT-LIB writes a quote twice, and has codes for characters that ASCII does not
 print, and for a backslash, so that it does not start a code. -/
@@ -63,6 +64,14 @@ def showVal : Val → String
     | v :: vs => s!"({name} {showVal v}{showVals vs})"
   | .array s e => s!"((as const {showSort names (.array s e.srt)}) {showVal e})"
   | .updated i e r => s!"(store {showVal r} {showVal i} {showVal e})"
+  | .set a => showElements a
+
+/-- A set, given as an array. -/
+def showElements : Val → String
+  | .updated i _ (.array _ _) => s!"(set.singleton {showVal i})"
+  | .updated i _ r => s!"(set.union (set.singleton {showVal i}) {showElements r})"
+  | .array s _ => s!"(as set.empty {showSort names (.set s)})"
+  | _ => "@set"
 
 /-- Each value after a space. -/
 def showVals : List Val → String

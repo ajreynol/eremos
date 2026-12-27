@@ -22,7 +22,7 @@ def Val.dom : Val → Option Dom
   | .word _ x => some (.num (.point x.toNat))
   | .real q => some (.real (.point q))
   | .text s => some (.text (.only s))
-  | .element _ _ | .array _ _ | .updated .. => none
+  | .element _ _ | .array _ _ | .updated .. | .set _ => none
   | .built d c _ => some (.oneOf d.size (2 ^ c))
 
 /-- What it implies that node `i` is `a / k`. -/

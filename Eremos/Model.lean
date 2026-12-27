@@ -35,6 +35,9 @@ inductive Val where
   each index comes after the next one in the order `Val.before`, and none has the element that is
   everywhere else. `Val.proper` says so. -/
   | updated (index element rest : Val)
+  /-- The set of the indices at which an array of Booleans has `true`. As in Logos, the array has
+  `false` everywhere else than at the indices that are listed. -/
+  | set (elements : Val)
 deriving Repr, Inhabited, Hashable
 
 mutual
@@ -50,6 +53,7 @@ def Val.same : Val → Val → Bool
   | .built d c us, .built e k vs => c == k && allSame us vs && decide (d = e)
   | .array s u, .array t v => u.same v && decide (s = t)
   | .updated i u r, .updated j v q => i.same j && u.same v && r.same q
+  | .set a, .set b => a.same b
   | _, _ => false
 
 def Val.allSame : List Val → List Val → Bool
@@ -93,6 +97,10 @@ theorem Val.same_iff : ∀ (u v : Val), u.same v = true ↔ u = v
       simp only [Val.same, Bool.and_eq_true, Val.same_iff i j, Val.same_iff u w, Val.same_iff r q,
         Val.updated.injEq, and_assoc]
     | _ => simp [Val.same]
+  | .set a, v => by
+    cases v with
+    | set b => simp only [Val.same, Val.same_iff a b, Val.set.injEq]
+    | _ => simp [Val.same]
 
 theorem Val.allSame_iff : ∀ (us vs : List Val), Val.allSame us vs = true ↔ us = vs
   | [], vs => by cases vs <;> simp [Val.allSame]
@@ -113,6 +121,9 @@ def Val.srt : Val → Srt
   | built d _ _ => .datatype d
   | array s e => .array s e.srt
   | updated _ _ r => r.srt
+  | set a => match a.srt with
+    | .array s _ => .set s
+    | t => t
 
 /-- The value of a constant that a model does not mention, for sorts where there is
 an obvious one. It is also the one that Logos has as the default of the sort. -/
@@ -125,6 +136,7 @@ def Srt.default : Srt → Option Val
   | .declared s => some (.element s 0)
   | .datatype _ => none
   | .array s t => t.default.map (.array s)
+  | .set s => some (.set (.array s (.bool false)))
 
 /-! ### Arrays -/
 
@@ -137,8 +149,21 @@ def textBefore : Text → Text → Bool
   | _ :: _, [] => true
   | [], _ => false
 
-/-- An order of indices, which is that of Logos: `0, 1, 2, …, -1, -2, …` for integers. It says
-nothing about sorts whose values contain others. -/
+/-- The element of an array at all indices that are not listed. -/
+def base : Val → Option Val
+  | .array _ e => some e
+  | .updated _ _ r => r.base
+  | _ => none
+
+def isArray : Val → Bool
+  | .array _ _ | .updated _ _ _ => true
+  | _ => false
+
+mutual
+
+/-- An order of the values of a sort, which is that of Logos: `0, 1, 2, …, -1, -2, …` for integers. For values
+of a datatype, the number of fields comes first, then the constructor, and then the first field that differs. For
+arrays and sets, the first index that is listed comes first, then its element, and then the rest. -/
 def before : Val → Val → Bool
   | .bool a, .bool b => !a && b
   | .int m, .int n => if 0 ≤ m then n < 0 || m < n else n < 0 && n < m
@@ -146,13 +171,22 @@ def before : Val → Val → Bool
   | .text s, .text t => textBefore s t
   | .word u x, .word v y => u == v && x.toNat < y.toNat
   | .element s m, .element t n => s == t && m < n
+  | .built d c us, .built e k vs => d == e && (us.length < vs.length ||
+      us.length == vs.length && (c < k || c == k && allBefore us vs))
+  | .array s x, .array t y => s == t && x.before y
+  | .updated _ _ _, .array _ _ => true
+  | .updated i x r, .updated j y q =>
+    i.before j || decide (i = j) &&
+      (x.before y || decide (x = y) && (r.isArray && q.isArray && r.before q))
+  | .set a, .set b => a.isArray && b.isArray && a.before b
   | _, _ => false
 
-/-- The element of an array at all indices that are not listed. -/
-def base : Val → Option Val
-  | .array _ e => some e
-  | .updated _ _ r => r.base
-  | _ => none
+/-- The same for lists: the first values that differ decide. -/
+def allBefore : List Val → List Val → Bool
+  | u :: us, v :: vs => u.before v || decide (u = v) && allBefore us vs
+  | _, _ => false
+
+end
 
 /-- Whether an index can be put before those of an array. -/
 def fits (i : Val) : Val → Bool
@@ -184,7 +218,47 @@ def writeWith : (a d i e : Val) → Option Val
 the index and the others. -/
 def write (a i e : Val) : Option Val := a.base.bind fun d => a.writeWith d i e
 
+/-! ### Sets -/
+
+/-- The set without elements, as an array. -/
+def nothing (s : Srt) : Val := .array s (.bool false)
+
+/-- Add the elements of the set `a` to `found` that are in `b`, or those that are not. All of these
+are arrays. -/
+def addThose (inside : Bool) : (a b found : Val) → Option Val
+  | .array _ _, _, found => some found
+  | .updated i _ r, b, found => do
+    let x ← b.read i
+    let found ← if decide (x = .bool true) = inside then found.write i (.bool true) else some found
+    r.addThose inside b found
+  | _, _, _ => none
+
+/-- What reads as an array: the array itself, or that of a set. -/
+def contents : Val → Val
+  | .set a => a
+  | v => v
+
 end Val
+
+/-- An operator on two sets. -/
+inductive SetOp where
+  | union
+  | inter
+  /-- The elements of the first set that are not in the second. -/
+  | minus
+deriving DecidableEq, Repr, Hashable, Inhabited
+
+/-- Whether something is in the result, given whether it is in the arguments. -/
+def SetOp.apply : SetOp → Bool → Bool → Bool
+  | .union, a, b => a || b
+  | .inter, a, b => a && b
+  | .minus, a, b => a && !b
+
+/-- The result for two sets of elements of the sort `s`, as arrays. -/
+def SetOp.eval (s : Srt) : SetOp → Val → Val → Option Val
+  | .union, a, b => a.addThose false (.nothing s) b
+  | .inter, a, b => a.addThose true b (.nothing s)
+  | .minus, a, b => a.addThose false b (.nothing s)
 
 /-! ### Values of a model -/
 
@@ -192,6 +266,7 @@ end Val
 def Srt.infinite (sizes : Std.HashMap Nat Nat) : Srt → Bool
   | .int | .real | .string => true
   | .declared s => sizes[s]?.isNone
+  | .set s => s.infinite sizes
   | _ => false
 
 mutual
@@ -208,6 +283,7 @@ def Val.proper (sizes : Std.HashMap Nat Nat) : Val → Bool
   | .array s e => (s.infinite sizes || e.srt.default == some e) && e.proper sizes
   | .updated i e r => i.proper sizes && e.proper sizes && r.proper sizes &&
     r.srt == .array i.srt e.srt && i.fits r && r.base != some e
+  | .set a => a.proper sizes && a.base == some (.bool false)
   | _ => true
 
 def Val.allProper (sizes : Std.HashMap Nat Nat) : List Val → Bool

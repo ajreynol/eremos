@@ -28,6 +28,14 @@ theorem spec_mul {us : List SmtValue} {w : SmtValue} (h : Op.Spec .mul us w) :
 theorem spec_read {us : List SmtValue} {w : SmtValue} (h : Op.Spec .read us w) :
     ∃ m i, us = [.Map m, i] ∧ w = __smtx_map_lookup m i := by cases h; exact ⟨_, _, rfl, rfl⟩
 
+theorem spec_member {us : List SmtValue} {w : SmtValue} (h : Op.Spec .member us w) :
+    ∃ m x, ∃ b : Bool, us = [.Set m, x] ∧ w = .Boolean b ∧ __smtx_map_lookup m x = .Boolean b := by
+  cases h with | member h => exact ⟨_, _, _, rfl, rfl, h⟩
+
+theorem spec_emptySet {s : Srt} {us : List SmtValue} {w : SmtValue} (h : Op.Spec (.emptySet s) us w) :
+    ∃ m, w = .Set m ∧ ∀ x, __smtx_map_lookup m x = .Boolean false := by
+  cases h with | emptySet _ h => exact ⟨_, rfl, h⟩
+
 /-- What `distinct` says about two of its arguments. -/
 theorem spec_distinct {us : List SmtValue} {w : SmtValue} (h : Op.Spec .distinct us w) :
     ∃ b : Bool, w = .Boolean b ∧ ∀ (i j : Nat) (x y : SmtValue), us[i]? = some x →
@@ -134,6 +142,7 @@ theorem Op.eval_congr {M N : SmtModel} (hMN : Similar M N) {op : Op} (hbinds : o
         | exact TextOp.eval_congr _ (by simp only [List.map_cons, List.map_nil, h])
         | (rename_i f w; cases f <;>
             simp only [Op.toSmt, WordBinary.toSmt, __smtx_model_eval, h])
+        | (rename_i f; cases f <;> simp only [Op.toSmt, SetOp.toSmt, __smtx_model_eval, h])
 
 namespace Parents
 

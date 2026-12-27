@@ -312,6 +312,44 @@ theorem Op.eval_sound {M : SmtModel} {m : Model} (hm : Agree M m) {op : Op} {vs 
     obtain ⟨hmap, hwrite⟩ := Val.write_sound h
     rw [Op.toSmt, __smtx_model_eval, ha, hb, hc, hmap, hwrite]
     rfl
+  · cases hts; cases h
+    simp [Op.toSmt, __smtx_model_eval, Val.toSmt, Val.toSmt_nothing, mapOf_map]
+  · obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next hproper =>
+      cases h
+      simp [Op.toSmt, __smtx_model_eval, ha, Val.toSmt, Val.toSmt_nothing, mapOf_map,
+        __smtx_model_eval_set_singleton, (Val.isValueOf _ hproper).1]
+    · simp at h
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    split at h
+    · next s t hs =>
+      split at h
+      · next hproper =>
+        obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.1 h
+        have ht := (Val.isValueOf _ hproper).1
+        rw [hs] at ht
+        obtain ⟨n, hn, htn⟩ := eq_map_of_typeof ht
+        exact SetOp.eval_sound hc (by rw [hn, mapOf_map, index_typeof htn]) ha hb
+      · simp at h
+    · simp at h
+  · obtain _ | ⟨ha, _ | ⟨hb, _ | _⟩⟩ := hts
+    obtain ⟨_, hread⟩ := Val.read_sound h
+    simpa [Op.toSmt, __smtx_model_eval, ha, hb, Val.toSmt, __smtx_model_eval_set_member,
+      __smtx_map_select] using hread
+  · next s a =>
+    obtain _ | ⟨ha, _ | _⟩ := hts
+    split at h
+    · next hproper =>
+      cases h
+      obtain ⟨hproper, hs, hbase⟩ := hproper
+      simp only [Op.toSmt, __smtx_model_eval, ha, Val.toSmt, __smtx_model_eval_set_singleton,
+        __smtx_model_eval_eq, native_veq, SmtValue.Set.injEq, SmtValue.Boolean.injEq]
+      have hvalue := Val.isValueOf a hproper
+      rw [hs] at hvalue
+      rw [Bool.eq_iff_iff, decide_eq_true_eq, beq_iff_eq]
+      exact Val.isSingleton_iff hm.sorts hproper hs hbase
+    · simp at h
   · next f =>
     obtain ⟨hf, hvs, huniq⟩ := TextOp.eval_spec h
     have hplain : vs.map Val.toSmt = vs.map Val.plain := by

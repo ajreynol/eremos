@@ -9,7 +9,7 @@ What a pass over a problem computes, and what being well-formed gives.
 
 namespace Eremos
 
-/-! ## Operators on arrays -/
+/-! ## Operators on arrays and sets -/
 
 theorem Op.sort_read {ss : List Srt} {s : Srt} (h : Op.sort .read ss = some s) :
     ∃ t, ss = [.array t s, t] := by
@@ -26,11 +26,20 @@ theorem Op.sort_write {ss : List Srt} {s : Srt} (h : Op.sort .write ss = some s)
     exact ⟨_, _, rfl, (Option.some.inj h).symm⟩
 
 theorem Op.sort_difference {ss : List Srt} {s : Srt} (h : Op.sort .difference ss = some s) :
-    ∃ t, ss = [.array s t, .array s t] := by
+    (∃ t, ss = [.array s t, .array s t]) ∨ ss = [.set s, .set s] := by
   unfold Op.sort at h
   split at h <;> try contradiction
   · obtain ⟨hu, hs⟩ := Option.ite_none_right_eq_some.1 h
-    exact ⟨_, by rw [hu, Option.some.inj hs]⟩
+    exact .inl ⟨_, by rw [hu, Option.some.inj hs]⟩
+  · obtain ⟨hu, hs⟩ := Option.ite_none_right_eq_some.1 h
+    exact .inr (by rw [hu, Option.some.inj hs])
+
+theorem Op.sort_setOp {f : SetOp} {ss : List Srt} {s : Srt} (h : Op.sort (.setOp f) ss = some s) :
+    ∃ t, ss = [.set t, .set t] ∧ s = .set t := by
+  unfold Op.sort at h
+  split at h <;> try contradiction
+  · obtain ⟨hu, hs⟩ := Option.ite_none_right_eq_some.1 h
+    exact ⟨_, by rw [hu], (Option.some.inj hs).symm⟩
 
 namespace Problem
 

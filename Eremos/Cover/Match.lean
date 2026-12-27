@@ -469,7 +469,7 @@ partial def evaluate (v : View) (parts : Array Part) (found : Found) (a : Arg) :
 where
   /-- The rules say what follows for a term from what is known of its arguments. -/
   apply (p : Part) (args : List Value) : Value := Id.run do
-    let function := p.op matches .apply .. | .read | .write
+    let function := p.op matches .apply .. | .read | .write | .singleton | .setOp _ | .member
     let mut dom : Dom := .any
     if !function then
       let get (j : Nat) : Dom := if j == 0 then .any else (args[j - 1]?.map (·.dom)).getD .any

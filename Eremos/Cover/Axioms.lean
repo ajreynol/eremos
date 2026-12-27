@@ -568,18 +568,21 @@ def call (k : Known) (p : Problem) (e : Nat) : Option (Symbol × List Nat × Val
     | _, _ => none
   | _ => none
 
-/-- The value of the array that the equation `e` reads, the index, and the element that it says is
+/-- The value of the array or set that the equation `e` reads, the index, and the element that it says is
 there. -/
 def entry (k : Known) (p : Problem) (e : Nat) : Option (Val × Nat × Val) :=
   match p.nodes[e]? with
   | some ⟨.eq, [i, y]⟩ => match p.nodes[i]?, k.value y with
     | some ⟨.read, [a, j]⟩, some v => (k.value a).map (·, j, v)
+    | some ⟨.member, [a, j]⟩, some v => match k.value a with
+      | some (.set u) => some (u, j, v)
+      | _ => none
     | _, _ => none
   | _ => none
 
 end Known
 
-/-! ## Arrays -/
+/-! ## Arrays and sets -/
 
 /-- The node `r` reads an element where `e` was written. -/
 def isWritten (p : Problem) (r e : Nat) : Bool :=
@@ -598,14 +601,55 @@ def isKept (p : Problem) (c r s : Nat) : Bool :=
     | _ => false
   | _, _, _ => false
 
-/-- The nodes `r` and `s` read the arrays `a` and `b` where these are different, if they are. -/
+/-- The nodes `r` and `s` read the arrays `a` and `b` where these are different, if they are. For sets,
+they say whether some value is in them. -/
 def isDifference (p : Problem) (a b r s : Nat) : Bool :=
   match p.nodes[r]?, p.nodes[s]? with
   | some ⟨.read, [x, d]⟩, some ⟨.read, [y, e]⟩ =>
     x == a && y == b && d == e && p.nodes[d]? == some ⟨.difference, [a, b]⟩
+  | some ⟨.member, [x, d]⟩, some ⟨.member, [y, e]⟩ =>
+    x == a && y == b && d == e && p.nodes[d]? == some ⟨.difference, [a, b]⟩
   | _, _ => false
 
-/-- What is known of the elements of arrays. -/
+/-- What `m` is, whether something is in the result of an operator on sets, if `x` and `y` are whether it
+is in the arguments. -/
+def _root_.Eremos.SetOp.covers (m x y : Nat) : SetOp → List Cover
+  | .union => [[(m, .bool false), (x, .bool true), (y, .bool true)], [(m, .bool true), (x, .bool false)],
+    [(m, .bool true), (y, .bool false)]]
+  | .inter => [[(m, .bool true), (x, .bool false), (y, .bool false)], [(m, .bool false), (x, .bool true)],
+    [(m, .bool false), (y, .bool true)]]
+  | .minus => [[(m, .bool true), (x, .bool false), (y, .bool true)], [(m, .bool false), (x, .bool true)],
+    [(m, .bool false), (y, .bool false)]]
+
+/-- Two nodes have the same truth value. -/
+def sameTruth (i j : Nat) : List Cover :=
+  [[(i, .bool false), (j, .bool true)], [(i, .bool true), (j, .bool false)]]
+
+/-- What the node `m` is, which says whether something is in the set that an operator gives. -/
+def memberCovers (p : Problem) (m : Nat) (parts : List Nat) : List Cover :=
+  match p.nodes[m]? with
+  | some ⟨.member, [u, j]⟩ => match p.nodes[u]?, parts with
+    | some ⟨.emptySet _, _⟩, [] => [[(m, .bool false)]]
+    | some ⟨.singleton, [y]⟩, [] => if y = j then [[(m, .bool true)]] else []
+    | some ⟨.singleton, [y]⟩, [e] =>
+      if p.nodes[e]? = some ⟨.eq, [j, y]⟩ ∨ p.nodes[e]? = some ⟨.eq, [y, j]⟩ then sameTruth m e else []
+    | some ⟨.setOp f, [a, b]⟩, [x, y] =>
+      if p.nodes[x]? = some ⟨.member, [a, j]⟩ ∧ p.nodes[y]? = some ⟨.member, [b, j]⟩ then f.covers m x y
+      else []
+    | _, _ => []
+  | _ => []
+
+/-- The node `u` is the set that only has some value at which `a` differs from the empty set. -/
+def isPicked (p : Problem) (a u : Nat) : Bool :=
+  match p.nodes[u]? with
+  | some ⟨.singleton, [d]⟩ => match p.nodes[d]? with
+    | some ⟨.difference, [b, z]⟩ => b == a && match p.nodes[z]? with
+      | some ⟨.emptySet _, _⟩ => true
+      | _ => false
+    | _ => false
+  | _ => false
+
+/-- What is known of the elements of arrays and sets. -/
 inductive Element where
   /-- The equation `q` says that an array has the element that was written. -/
   | written (q : Nat)
@@ -613,6 +657,12 @@ inductive Element where
   | kept (o : Nat)
   /-- The arrays in the equation `e` are equal, or the elements in the equation `q` are not. -/
   | difference (e q : Nat)
+  /-- The node `m` says whether something is in a set that an operator gives. That depends on the
+  nodes `parts`: whether it is in the arguments, or whether it is the one element. -/
+  | member (m : Nat) (parts : List Nat)
+  /-- The node `i` says that a set has one element, and `e` that it is the set that only has a certain
+  element of it. -/
+  | single (i e : Nat)
 deriving Repr, Inhabited
 
 def Element.covers (p : Problem) : Element → List Cover
@@ -627,6 +677,11 @@ def Element.covers (p : Problem) : Element → List Cover
   | .difference e q => match p.nodes[e]?, p.nodes[q]? with
     | some ⟨.eq, [a, b]⟩, some ⟨.eq, [r, s]⟩ =>
       if isDifference p a b r s then [[(e, .bool true), (q, .bool false)]] else []
+    | _, _ => []
+  | .member m parts => memberCovers p m parts
+  | .single i e => match p.nodes[i]?, p.nodes[e]? with
+    | some ⟨.isSingleton _, [a]⟩, some ⟨.eq, [b, u]⟩ =>
+      if a = b ∧ isPicked p a u then sameTruth i e else []
     | _, _ => []
 
 /-- Why a cover holds. -/

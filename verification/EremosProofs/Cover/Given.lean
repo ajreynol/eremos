@@ -163,6 +163,18 @@ theorem entry_iff {e j : Nat} {u v : Val} (h : k.entry p e = some (u, j, v)) :
       refine ⟨b, hr, fun hmap => ?_⟩
       rw [den_of_value hk hu, hmap, SmtValue.Map.injEq] at hm
       rw [hb, ← hxz.1, ← hxz.2, den_of_value hk hy, hread, ← hm.1, ← hm.2]
+    · next a j' v' hi hy =>
+      split at h
+      · next u' hu =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        obtain ⟨x, z, b, hxz, hr, hb⟩ := spec_eq (spec_node hp hM he)
+        obtain ⟨m, l, c, hm, hread, hc⟩ := spec_member (spec_node hp hM hi)
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hxz hm
+        refine ⟨b, hr, fun _ => ?_⟩
+        rw [den_of_value hk hu, Val.toSmt, SmtValue.Set.injEq] at hm
+        rw [hb, ← hxz.1, ← hxz.2, den_of_value hk hy, hread, hm.1, hm.2, hc]
+      · simp at h
     · simp at h
   · simp at h
 
