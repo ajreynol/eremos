@@ -200,14 +200,19 @@
 ; program: $as_inequality
 ; args:
 ; - F Bool: This compares two numbers.
-; return: The inequality that it is.
-(program $as_inequality ((T Type) (a T) (b T))
+; return: >
+;   The inequality that it is. That of two bit-vectors is about their numbers.
+(program $as_inequality ((T Type) (a T) (b T) (m Int) (v (BitVec m)) (w (BitVec m)))
   :signature (Bool) @Inequality
   (
   (($as_inequality (<= a b))       ($inequality ($sum_sub b a) false))
   (($as_inequality (< a b))        ($inequality ($sum_sub b a) true))
   (($as_inequality (not (<= a b))) ($inequality ($sum_sub a b) true))
   (($as_inequality (not (< a b)))  ($inequality ($sum_sub a b) false))
+  (($as_inequality (bvult v w))
+    ($inequality ($sum_sub (ubv_to_int w) (ubv_to_int v)) true))
+  (($as_inequality (not (bvult v w)))
+    ($inequality ($sum_sub (ubv_to_int v) (ubv_to_int w)) false))
   )
 )
 

@@ -101,3 +101,48 @@
   :requires (((eo::is_eq (eo::to_z v) n) true) ((eo::is_bin v) true))
   :conclusion (= w v)
 )
+
+; rule: word_number
+; premises:
+; - F Bool: An integer e is not negative.
+; - G Bool: It is less than 2 to the power of the width, as a bound.
+; args:
+; - E Bool: The equation of the number of a bit-vector and e.
+; conclusion: E holds.
+; sound: >
+;   Both numbers are the same sum modulo 2 to the power of the width, and both
+;   are between 0 and that power.
+(declare-rule word_number ((m Int) (w (BitVec m)) (e Int) (n Int))
+  :premises ((<= 0 e) (<= e n))
+  :args ((= (ubv_to_int w) e))
+  :requires (((eo::add n 1) (eo::pow 2 ($bv_bitwidth (eo::typeof w))))
+    (($is_number_modulo w e) true))
+  :conclusion (= (ubv_to_int w) e)
+)
+
+; rule: operator_number
+; args:
+; - E Bool: The equation of the number of a bit-vector and an integer.
+; conclusion: E holds.
+; sound: >
+;   This is what SMT-LIB says that the operator does with numbers. An operator
+;   that takes bits from the lower end is a remainder, and one that takes them
+;   from the upper end is a quotient.
+(declare-rule operator_number ((m Int) (w (BitVec m)) (e Int))
+  :args ((= (ubv_to_int w) e))
+  :requires (((eo::eq ($number_sum w) ($sum e)) true))
+  :conclusion (= (ubv_to_int w) e)
+)
+
+; rule: word_order
+; args:
+; - F Bool: The number of a bit-vector is at most that of another one.
+; conclusion: F holds.
+; sound: >
+;   The operator only removes bits of the argument, or adds some, or is a
+;   remainder or a quotient. A remainder by zero is the first argument.
+(declare-rule word_order ((m Int) (s (BitVec m)) (t (BitVec m)))
+  :args ((<= (ubv_to_int s) (ubv_to_int t)))
+  :requires ((($is_at_most s t) true))
+  :conclusion (<= (ubv_to_int s) (ubv_to_int t))
+)

@@ -153,3 +153,104 @@
   (($is_other_number x)                 false)
   )
 )
+
+; program: $number_as_word_sum
+; args:
+; - x @Sum: A sum of integers.
+; - m Int: A width.
+; return: >
+;   The sum with $word_sum for each number of a bit-vector. Modulo 2 to the power
+;   of m, it is the same. This does not evaluate if a coefficient is not an
+;   integer, or if a term is not the number of a bit-vector with this width.
+(program $number_as_word_sum ((m Int) (w (BitVec m)) (a Real) (x @Sum))
+  :signature (@Sum Int) @Sum
+  (
+  (($number_as_word_sum (@sum.number a) m)
+    (eo::requires (eo::to_q (eo::to_z a)) a (@sum.number a)))
+  (($number_as_word_sum (@sum.term (ubv_to_int w) a x) m)
+    (eo::requires (eo::to_q (eo::to_z a)) a
+      ($sum_add ($sum_scale_rec a ($word_sum w)) ($number_as_word_sum x m))))
+  )
+)
+
+; define: $is_number_modulo
+; args:
+; - w (BitVec m): A bit-vector.
+; - e Int: An integer.
+; return: >
+;   true if e is the number of w modulo 2 to the power of m because both are the
+;   same sum. Else this is false, or does not evaluate.
+(define $is_number_modulo ((T Type :implicit) (w T) (e Int))
+  (eo::define ((m ($bv_bitwidth (eo::typeof w))))
+    (eo::eq
+      ($sum_modulo
+        ($sum_add ($word_sum w) ($sum_scale_rec -1/1 ($number_as_word_sum ($sum e) m)))
+        (eo::pow 2 m))
+      (@sum.number 0/1))))
+
+; define: $divided
+; args:
+; - a Int: An integer.
+; - k Int: How many times to divide it by 2.
+; return: The quotient.
+(define $divided ((a Int) (k Int)) (eo::ite (eo::eq k 0) a (div a (eo::pow 2 k))))
+
+; program: $number_sum
+; args:
+; - t (BitVec m): A bit-vector.
+; return: >
+;   Its number as a sum, if it is an operator whose number is one of others, or of
+;   their quotients and remainders. Else this does not evaluate.
+(program $number_sum
+  ((m Int) (n Int) (a (BitVec m)) (b (BitVec m)) (c (BitVec n)) (cs (BitVec n) :list)
+    (h Int) (l Int))
+  :signature ((BitVec m)) @Sum
+  (
+  (($number_sum (concat a cs))
+    (eo::define ((n1 ($bv_bitwidth (eo::typeof cs))))
+      (eo::ite (eo::eq n1 0)
+        ($sum (ubv_to_int a))
+        ($sum_add
+          ($sum_scale_rec (eo::to_q (eo::pow 2 n1)) ($sum (ubv_to_int a)))
+          ($number_sum cs)))))
+  (($number_sum (extract h l a))
+    (eo::define ((d ($divided (ubv_to_int a) l)))
+      (eo::ite (eo::eq (eo::add h 1) ($bv_bitwidth (eo::typeof a)))
+        ($sum d)
+        ($sum (mod d (eo::pow 2 (eo::add h (eo::neg l) 1)))))))
+  (($number_sum (zero_extend h a)) ($sum (ubv_to_int a)))
+  (($number_sum (bvlshr a b))
+    (eo::requires (eo::is_bin b) true
+      (eo::requires (eo::gt (eo::len b) (eo::to_z b)) true
+        ($sum ($divided (ubv_to_int a) (eo::to_z b))))))
+  (($number_sum (bvudiv a b))
+    (eo::requires (eo::is_bin b) true
+      (eo::requires (eo::gt (eo::to_z b) 0) true
+        ($sum (div (ubv_to_int a) (eo::to_z b))))))
+  (($number_sum (bvurem a b))
+    (eo::requires (eo::is_bin b) true
+      (eo::requires (eo::gt (eo::to_z b) 0) true
+        ($sum (mod (ubv_to_int a) (eo::to_z b))))))
+  )
+)
+
+; program: $is_at_most
+; args:
+; - s (BitVec m): A bit-vector.
+; - t (BitVec m): A bit-vector.
+; return: >
+;   true if the number of s is at most that of t, because one of them is an
+;   operator and the other one of its arguments. Else false.
+(program $is_at_most
+  ((m Int) (s (BitVec m)) (t (BitVec m)) (b (BitVec m)) (bs (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m)) Bool
+  (
+  (($is_at_most (bvand t bs) t)  true)
+  (($is_at_most s (bvor s bs))   true)
+  (($is_at_most (bvurem t b) t)  true)
+  (($is_at_most (bvlshr t b) t)  true)
+  (($is_at_most (bvand b bs) t)  ($is_at_most bs t))
+  (($is_at_most s (bvor b bs))   ($is_at_most s bs))
+  (($is_at_most s t)             false)
+  )
+)
