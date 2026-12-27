@@ -2,6 +2,7 @@ import Eremos.Solve
 import EremosProofs.Bridge
 import EremosProofs.Circuit.Engine
 import EremosProofs.Cover.Check
+import EremosProofs.Rewrite
 import EremosProofs.Roots
 
 /-!
@@ -329,6 +330,22 @@ theorem runRounds_sat {p : Problem} (hp : p.wellFormed = true) {limits : Limits}
       exact ⟨fun p limits hp h => (hes e hmem).unsat p _ hp h,
         fun p limits m hp h => (hes e hmem).sat p _ m hp h⟩
 
+theorem Problem.prepared_sound {p : Problem} (hp : p.wellFormed = true) :
+    p.prepared.wellFormed = true ∧ ∀ M, model_wf M → (p.prepared.True M ↔ p.True M) := by
+  unfold prepared
+  dsimp only
+  generalize hq : (if p.recognize.wellFormed = true then p.recognize else p) = q
+  have hwf : q.wellFormed = true ∧ ∀ M, model_wf M → (q.True M ↔ p.True M) := by
+    subst hq
+    split
+    · next hq => exact ⟨hq, fun M hM => true_recognize hp hq hM⟩
+    · exact ⟨hp, fun M _ => Iff.rfl⟩
+  split
+  · next h =>
+    rw [Bool.and_eq_true] at h
+    exact ⟨h.2, fun M hM => (true_restrict hwf.1 h.2 h.1).trans (hwf.2 M hM)⟩
+  · exact hwf
+
 /-- If the solver answers `unsat`, the problem is unsatisfiable. -/
 theorem solve_unsat {p : Problem} {limits : Limits} (h : solve p limits = .unsat) :
     smt_satisfiability p.toSmt false := by
@@ -336,8 +353,9 @@ theorem solve_unsat {p : Problem} {limits : Limits} (h : solve p limits = .unsat
   dsimp only at h
   split at h
   · next hp =>
-    split at h <;> exact unsat_of_den hp
-      (runRounds_unsat hp (fun e he => engines_sound e (List.mem_filter.1 he).1) h)
+    refine unsat_of_den hp fun M hM => ((Problem.prepared_sound hp).2 M hM).not.1 ?_
+    split at h <;> exact runRounds_unsat (Problem.prepared_sound hp).1
+      (fun e he => engines_sound e (List.mem_filter.1 he).1) h M hM
   · simp at h
 
 /-- If the solver answers `sat`, the problem is satisfiable. -/
@@ -347,8 +365,11 @@ theorem solve_sat {p : Problem} {limits : Limits} {m : Model} (h : solve p limit
   dsimp only at h
   split at h
   · next hp =>
-    split at h <;> exact sat_of_true hp
-      (runRounds_sat hp (fun e he => engines_sound e (List.mem_filter.1 he).1) h)
+    have : ∃ M, model_wf M ∧ p.prepared.True M := by
+      split at h <;> exact runRounds_sat (Problem.prepared_sound hp).1
+        (fun e he => engines_sound e (List.mem_filter.1 he).1) h
+    obtain ⟨M, hM, htrue⟩ := this
+    exact sat_of_true hp ⟨M, hM, ((Problem.prepared_sound hp).2 M hM).1 htrue⟩
   · simp at h
 
 end Eremos

@@ -149,6 +149,10 @@ problem, it gets all steps at once: starting again took about half of the time o
 quantifiers. An engine also says after how many steps it is not worth going on, and the last one that is
 left gets the rest.
 
+Before the engines start, a problem is [prepared](../Eremos/Rewrite.lean): sums that say what number a
+bit-vector stands for become that operator, and nodes that no assertion needs become `true`. A theorem says
+that the assertions still mean the same, so this helps every engine and is not trusted.
+
 ### Theories are added, not built in
 
 The theories in [scope](../README.md#scope) have to fit without changing what is there.
@@ -1122,6 +1126,34 @@ The last column counts files that cvc5 or z3 refutes. For the 582 files that Ere
 Eremos takes 43 seconds and cvc5 403. For the 658 that Eremos and z3 both refute, Eremos takes 121 seconds and
 z3 113. cvc5 runs in its safe mode. No refutation was rejected. Files near the limit make the numbers change by
 up to four between runs.
+
+**Conditions of SPARK programs.** The logic AUFBVDTNIRA has about 2,100 of them. Integers, bit-vectors of up
+to 128 bits, functions and quantifiers meet there. Two things kept most of these files open:
+
+- **Equal bit-vectors were not used.** `u = v` did not say that `u mod 10 = v mod 10`, because only functions
+  and products of integers took part in the closure. The search tried the bits of `u` and `v` instead. Now
+  every operator on numbers and bit-vectors takes part that no sum describes. The proof of congruence was
+  there already.
+- **The number that a bit-vector stands for is defined as a sum of 128 terms,** one for each bit. It says
+  nothing until most bits are known, and one such sum is enough to keep the search from a refutation that needs
+  two other assertions. Now it is [recognized](../Eremos/Rewrite.lean). The nodes of the sum have to go too:
+  without that, 76 of 120 development files are solved and not 81.
+
+Of 200 held-out files, 123 are solved in 5 seconds, and 86 without the two. z3 solves 77 and cvc5 28. Files of the other
+logics hardly change.
+
+To see what a file needs, it helps to reduce it twice: to the assertions that another solver needs, and then
+the rest to those that keep Eremos from an answer. If the first part alone is open, a deduction is missing.
+
+**Other ideas for files with many axioms.** They were measured on 220 development files of the logics UF, UFLIA,
+UFNIA and UFDT, most of them from Isabelle, of which 89 are solved in 4 seconds (cvc5 90, z3 70):
+
+- Looking at a model, or at quantifiers without patterns, before the matches of the next generation solves two
+  more. Of 500 held-out files it solves as many as before, and of 148 slow ones from Verus 78 and not 108.
+- Only keeping the axioms that share rare symbols with the goal solves 4 of the 131 open files, with the best of
+  five settings for each.
+- Letting the matches of the next generation in after 200 or 1,000 conflicts gains one of 42 files that
+  others solve, and with 1,000 it loses another.
 
 **Still to do:**
 

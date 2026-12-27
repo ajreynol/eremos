@@ -28,7 +28,7 @@ GROUPS = {
         "Rules and certificate checking": (
             "Eremos/Bits Eremos/Dom Eremos/Equality Eremos/Itv Eremos/Linear Eremos/LinearReal "
             "Eremos/Polynomial Eremos/Products Eremos/Quantifier Eremos/Rational Eremos/Roots "
-            "Eremos/Rules Eremos/Span Eremos/WordRules "
+            "Eremos/Rewrite Eremos/Rules Eremos/Span Eremos/WordRules "
             "Eremos/Cover/Axioms Eremos/Cover/Check Eremos/Cover/TextAxioms "
             "Eremos/Circuit/Clauses Eremos/Circuit/Steps Eremos/Circuit/Wires"
         ),
