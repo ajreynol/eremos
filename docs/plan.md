@@ -1056,6 +1056,14 @@ anything, so an instance for `f x` says nothing about `f e`. [Instances](../Erem
 have `e` for `x`, if there is no other equation about `x`. One lemma about counting takes 0.02
 seconds, and is not solved in 60 without this.
 
+**Rules for quotients (done).** `x div (y * 2) = (x div y) div 2` needs the product of `y` and the last quotient,
+and no term has it. The search only asked for products of terms that are factors already, and split on values
+without end. After 8 splits on one term, it now asks for products where one term of each inequality is a factor.
+Asking at once lost five files that values solve in less than a second. For `(x mod (y * 2)) div y = (x div y) mod 2`,
+multiples of one number (above) have to be found across two divisions: `(y * 2) * q` is a multiple of `y * q`,
+and a remainder that is divided again is a sum with a product. Of 600 random facts about quotients, remainders and
+products, each in 2 seconds, Eremos refutes the negation of 470 instead of 435, z3 of 450 and cvc5 of 431.
+
 **What a cover implies holds in its cell only.** The covers of terms that are no longer followed are looked at once
 more before a split. What one implied about an integer could be left waiting there, and was applied after the search
 had gone back, where it did not hold. The checker rejected the refutation, for 1 of 700 files.
@@ -1065,24 +1073,25 @@ time:
 
 | | Files | cvc5 | z3 | Eremos | Only Eremos | Not Eremos |
 | --- | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 460 | 382 | 434 | 432 | 5 | 7 |
-| UFDTNIA | 95 | 72 | 89 | 89 | 2 | 2 |
+| UFDTLIA | 460 | 386 | 434 | 434 | 5 | 5 |
+| UFDTNIA | 95 | 73 | 89 | 89 | 2 | 2 |
 | UFBVDTLIA | 12 | 12 | 12 | 12 | 0 | 0 |
-| UFBVDTNIA | 44 | 44 | 44 | 43 | 0 | 1 |
-| Projects with more arithmetic | 89 | 65 | 82 | 82 | 2 | 2 |
-| All | 700 | 575 | 661 | 658 | 9 | 12 |
+| UFBVDTNIA | 44 | 44 | 44 | 44 | 0 | 0 |
+| Projects with more arithmetic | 89 | 66 | 83 | 83 | 1 | 1 |
+| All | 700 | 581 | 662 | 662 | 8 | 8 |
 
-The last column counts files that cvc5 or z3 refutes. For the 574 files that Eremos and cvc5 both refute,
-Eremos takes 44 seconds and cvc5 368. For the 649 that Eremos and z3 both refute, Eremos takes 121 seconds and
-z3 90. cvc5 runs in its safe mode. No refutation was rejected.
+The last column counts files that cvc5 or z3 refutes. For the 581 files that Eremos and cvc5 both refute,
+Eremos takes 53 seconds and cvc5 389. For the 654 that Eremos and z3 both refute, Eremos takes 130 seconds and
+z3 100. cvc5 runs in its safe mode. No refutation was rejected. Files near the limit make the numbers change by
+up to four between runs.
 
 **Still to do:**
 
 1. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
    nothing is carried. A carry at a position would say more.
 2. **A build that checks its own cells.** The two checks above are not part of the repository yet.
-3. **Sums of products with quantifiers.** `x div (y * 2) = (x div y) div 2` follows from such a sum. The
-   circuits find these, but only without quantifiers.
+3. **Relations with coefficients.** In `(b + b + 4 * y) mod y = (b + b) mod y`, `2 * b` has to be eliminated.
+   Elimination only knows terms with the coefficient 1 or -1.
 
 ### Models with functions, declared sorts and datatypes
 

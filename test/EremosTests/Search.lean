@@ -143,4 +143,14 @@ def free (count : Nat) : String :=
 
 #guard answer (free 12 ++ "(assert (distinct (f (I (g (I n)))) (f (I (g (I (+ n 2)))))))") 100000 == ["unsat"]
 
+/-- Whether a fact about integers follows for `0 < n`. No other engine knows the quantifier. -/
+def isFact (fact : String) (steps : Nat := 100000) : Bool :=
+  answer s!"(assert (< 0 n)) (assert (not {fact}))" steps == ["unsat"]
+
+-- This needs the product of `n` and the quotient by `2`, which nothing else has.
+#guard isFact "(= (div t (* n 2)) (div (div t n) 2))"
+-- The remainder is divided again, and `n * 2` is a multiple of `n`.
+#guard isFact "(= (div (mod t (* n 2)) n) (mod (div t n) 2))"
+#guard !isFact "(= (div (mod t (* n 2)) n) (mod (div t n) 3))"
+
 end Eremos.Cover.SearchTests

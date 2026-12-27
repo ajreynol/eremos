@@ -1376,6 +1376,41 @@ class Generator:
         goal = run(["start"], [], rng.randint(2, 5))
         return lines + [f"(assert (not {goal}))", "(check-sat)", "(pop 1)"]
 
+    def identities(self):
+        """A question about a rule for quotients, remainders and products, most often one that holds. The function
+        with a quantifier has nothing to do with it, but then only the search with covers can answer."""
+        rng = self.rng
+        k = rng.choice(["2", "3", "8", "factor", "factor"])
+        names = ["left", "right", "other"]
+
+        def term(depth):
+            if depth == 0 or rng.random() < 0.3:
+                return rng.choice(names)
+            divisor = rng.choice(["unit", k, f"(* unit {k})"])
+            inner = term(depth - 1)
+            return rng.choice([f"(+ {inner} {rng.choice(['1', 'unit', *names])})", f"(- {inner} {rng.randint(1, 5)})",
+                               f"(* {rng.choice(['unit', k])} {inner})", f"(div {inner} {divisor})",
+                               f"(mod {inner} {divisor})"])
+
+        x, y = term(1), term(1)
+        goal = rng.choice([
+            f"(= (div {x} (* unit {k})) (div (div {x} unit) {k}))",
+            f"(= (div (mod {x} (* unit {k})) unit) (mod (div {x} unit) {k}))",
+            f"(= (mod (mod {x} (* unit {k})) unit) (mod {x} unit))",
+            f"(= (div (+ (* unit {y}) {x}) unit) (+ {y} (div {x} unit)))",
+            f"(= (mod (+ {x} (* unit {k})) unit) (mod {x} unit))", f"(= (div (* {x} {k}) (* unit {k})) (div {x} unit))",
+            f"(=> (<= {x} {y}) (<= (div {x} unit) (div {y} unit)))", f"(=> (< {x} (* {y} unit)) (< (div {x} unit) {y}))",
+            f"(=> (= (mod {x} unit) 0) (= (* unit (div {x} unit)) {x}))", f"(= {term(2)} {term(2)})"])
+        if rng.random() < 0.2:
+            goal = goal.replace(k, rng.choice(["unit", "3", "right"]), 1)
+        lines = ["(push 1)", "(declare-fun grows (Int) Int)",
+                 *(f"(declare-const {n} Int)" for n in ["unit", "factor", *names]),
+                 "(assert (forall ((n Int)) (! (<= n (grows n)) :pattern ((grows n)))))", "(assert (< 0 unit))"]
+        lines += [f"(assert (<= 0 {n}))" for n in names if rng.random() < 0.7]
+        if rng.random() < 0.8:
+            lines.append("(assert (< 0 factor))")
+        return lines + [f"(assert (not {goal}))", "(check-sat)", "(pop 1)"]
+
     def choices(self):
         """A question about integers that are chosen from a few, most often from literals."""
         rng = self.rng
@@ -1585,6 +1620,8 @@ class Generator:
             self.lines += self.multipliers(most=2)
         for _ in range(8 if "Int" in self.sorts and self.quantifiers else 0):
             self.lines += self.programs()
+        for _ in range(8 if "Int" in self.sorts and self.quantifiers else 0):
+            self.lines += self.identities()
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
 

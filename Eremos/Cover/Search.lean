@@ -1569,11 +1569,17 @@ def relations (ctx : Context) (s : Search) (isProduct : Nat → Bool)
     | some c => (x.sub ((Linear.term t).scale c)).add (y.scale c)
     | none => x
   let mut found := []
-  for x in equations do
+  let isRemainder (t : Nat) : Bool := (equal t).any fun u => g.nodes[u]!.op matches .remainder | .mod _
+  -- First those that say that a product is a multiple of another one, as `(2 * b) * t` is of `b * t`.
+  let (multiples, others) := equations.partition fun x =>
+    x.const == 0 && x.terms.length == 2 && x.terms.all fun (t, _) => isProduct t
+  for x in multiples ++ others do
     let x := solved.foldl (init := x) fun x (t, y) => replace x t y
-    let pivot := x.terms.find? fun (t, c) =>
-      c.natAbs == 1 && !isProduct t &&
-        !(equal t).any fun u => g.nodes[u]!.op matches .remainder | .mod _
+    let pivot := (x.terms.find? fun (t, c) => c.natAbs == 1 && !isProduct t && !isRemainder t) <|>
+      -- A remainder that is divided again is a sum with another product.
+      if !x.terms.any fun (t, _) => isProduct t then none
+      else x.terms.find? fun (t, c) =>
+        c.natAbs == 1 && !isProduct t && (equal t).any fun u => g.linears[u]! != .term u
     match pivot with
     | some (t, c) =>
       -- `c * t + rest = 0`, so `t = -c * rest`.
@@ -1585,8 +1591,13 @@ def relations (ctx : Context) (s : Search) (isProduct : Nat → Bool)
         if c + d == 0 then
           let (t, u) := if better u t then (u, t) else (t, u)
           solved := (u, .term t) :: solved.map fun (v, z) => (v, replace z u (.term t))
+        else if isProduct t && isProduct u && (c.natAbs == 1 || d.natAbs == 1) then
+          let (t, c, u, d) := if d.natAbs == 1 then (t, c, u, d) else (u, d, t, c)
+          let y := (Linear.term t).scale (-d * c)
+          solved := (u, y) :: solved.map fun (v, z) => (v, replace z u y)
         else found := x :: found
       | _ => if x.terms.length > 1 then found := x :: found
+  found := found.map (solved.foldl (init := ·) fun x (t, y) => replace x t y)
   for i in a.comparisons do
     if (s.doms[i]!.point?).isSome then
       let x := difference i
@@ -2115,8 +2126,8 @@ is. That is so if
 
 If `new` is false, then the products of the second kind have to equal others. If it is true, they
 have to be right in the solution so far, but there can be no term for them. All factors are terms
-that are factors already. -/
-def missingProducts (ctx : Context) (s : Search) (new : Bool := false) :
+that are factors already. With `linked`, it is enough if each inequality has one that is. -/
+def missingProducts (ctx : Context) (s : Search) (new : Bool := false) (linked : Bool := false) :
     List (Nat × Nat) := Id.run do
   let a := ctx.arithmetic
   if !ctx.equations.enabled || a.products.isEmpty then return []
@@ -2145,7 +2156,9 @@ def missingProducts (ctx : Context) (s : Search) (new : Bool := false) :
   let classes := a.products.foldl (init := ({} : Std.HashMap (Nat × Nat) Nat)) fun m q =>
     (m.insert (root q.a, root q.b) q.node).insert (root q.b, root q.a) q.node
   let roots := a.factors.foldl (init := ({} : Std.HashSet Nat)) fun m t => m.insert (root t)
-  let about (x : Linear) : Bool := x.terms.all fun (t, _) => roots.contains (root t)
+  let about (x : Linear) : Bool :=
+    if linked then x.terms.any fun (t, _) => roots.contains (root t)
+    else x.terms.all fun (t, _) => roots.contains (root t)
   let factors := Bounds.factorsIn a g.linears s.doms (a.sums.filter (about g.linears[·]!)) <|
     (Array.range a.bounds.size).filter (about a.bounds[·]!.expression)
   -- What a product has too much in the solution.
@@ -2165,6 +2178,17 @@ def missingProducts (ctx : Context) (s : Search) (new : Bool := false) :
         for (u, _) in y.terms do
           if !known t u && !found.contains (t, u) then found := (t, u) :: found
   return found.eraseDups.take maxProducts
+
+/-- How often to split on a term before other products are of use. -/
+def maxValues : Nat := 8
+
+/-- Products to ask for instead of one more split on the term `t`. If there were many, then it is likely that what
+is wrong is so for all values. -/
+def linkedProducts (ctx : Context) (s : Search) (t : Nat) : Option (List Request) :=
+  if s.tried.getD t 0 < maxValues then none
+  else match missingProducts ctx s true true with
+    | [] => none
+    | products => some (products.map fun (a, b) => .product a b)
 
 /-- The number that a value stands for. -/
 def numberOf : Option Val → Int
@@ -2714,6 +2738,7 @@ def choose : SearchM Move := do
       if requests.isEmpty && instances.isEmpty then
         match wrongValue ctx s (wrongMultiple ctx s) with
         | some (.inl (t, d)) =>
+          if let some products := linkedProducts ctx s t then return .stop <| .grow products
           return .sum t d
         | some (.inr request) => return .stop <| .grow [request]
         | none => pure ()
@@ -2739,6 +2764,7 @@ def choose : SearchM Move := do
       if s.forProduct then
         match wrongValue ctx s (wrongMultiple ctx s) with
         | some (.inl (t, d)) =>
+          if let some products := linkedProducts ctx s t then return .stop <| .grow products
           return .sum t d
         | some (.inr request) => return .stop <| .grow [request]
         | none => pure ()
