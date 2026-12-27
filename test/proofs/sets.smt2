@@ -1,0 +1,10 @@
+; A subset, and what is in it.
+(set-logic ALL)
+(declare-sort U 0)
+(declare-const s (Set U))
+(declare-const t (Set U))
+(declare-const u U)
+(assert (set.subset s t))
+(assert (set.member u s))
+(assert (not (set.member u t)))
+(check-sat)

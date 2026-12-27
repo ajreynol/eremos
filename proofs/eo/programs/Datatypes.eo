@@ -1,0 +1,54 @@
+(include "../programs/Facts.eo")
+
+; program: $testers
+; args:
+; - cs eo::List: Constructors.
+; - t D: A term.
+; return: The cover that says that one of them builds t.
+(program $testers ((D Type) (t D) (C Type) (c C) (cs eo::List :list))
+  :signature (eo::List D) Bool
+  (
+  (($testers eo::List::nil t)         false)
+  (($testers (eo::List::cons c cs) t) (_ or (is c t) ($testers cs t)))
+  )
+)
+
+; program: $head
+; args:
+; - t T: A term.
+; return: The function that is applied in t, or t.
+(program $head ((T Type) (S Type) (f (-> S T)) (a S) (t T) (U Type))
+  :signature (T) U
+  (
+  (($head (f a)) ($head f))
+  (($head t)     t)
+  )
+)
+
+; program: $fields
+; args:
+; - t T: An application.
+; - rest eo::List: What to put after its arguments.
+; return: The arguments of the application, and then these.
+(program $fields ((T Type) (S Type) (f (-> S T)) (a S) (t T) (rest eo::List))
+  :signature (T eo::List) eo::List
+  (
+  (($fields (f a) rest) ($fields f (_ eo::List::cons a rest)))
+  (($fields t rest)     rest)
+  )
+)
+
+; program: $select_all
+; args:
+; - c C: A constructor, or what it is applied to so far.
+; - ss eo::List: Selectors.
+; - t D: A term.
+; return: c, applied to what each of the selectors gives for t.
+(program $select_all
+  ((D Type) (t D) (C Type) (c C) (S Type) (s S) (ss eo::List :list) (E Type))
+  :signature (C eo::List D) E
+  (
+  (($select_all c eo::List::nil t)         c)
+  (($select_all c (eo::List::cons s ss) t) ($select_all (_ c (_ s t)) ss t))
+  )
+)

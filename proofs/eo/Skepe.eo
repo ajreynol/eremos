@@ -1,0 +1,37 @@
+; Skepe, the calculus of Eremos's proofs. README.md explains it.
+
+(include "./rules/Reading.eo")
+(include "./rules/Covers.eo")
+(include "./rules/Equality.eo")
+(include "./rules/Quantifiers.eo")
+(include "./rules/Linear.eo")
+(include "./rules/Integers.eo")
+(include "./rules/Products.eo")
+(include "./rules/Datatypes.eo")
+(include "./rules/Arrays.eo")
+(include "./rules/Sets.eo")
+(include "./rules/Words.eo")
+
+; define: @var
+; note: >
+;   This is eo::var. Proofs cannot use names that start with eo::.
+(define @var ((s String) (T Type)) (eo::var s T))
+
+; define: @witness
+; args:
+; - Q Bool: A formula (forall (@list x) F).
+; return: The term for a value of x for which F is false, if there is one.
+(define @witness ((Q Bool)) (@quantifiers_skolemize Q 0))
+
+; define: @lowest
+; args:
+; - w (BitVec m): A bit-vector.
+; return: The position of its lowest bit that is one, or m if there is none.
+(define @lowest ((T Type :implicit) (w T)) ($lowest_from w 0 ($bv_bitwidth (eo::typeof w))))
+
+; define: @highest
+; args:
+; - w (BitVec m): A bit-vector.
+; return: The position of its highest bit that is one, or 0 if there is none.
+(define @highest ((T Type :implicit) (w T))
+  (eo::define ((m ($bv_bitwidth (eo::typeof w)))) ($highest_from w (eo::add m -1) m)))

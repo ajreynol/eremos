@@ -83,7 +83,8 @@ lake -d verification build       # the soundness proofs and their audit
 The solver needs no options: all engines take turns on a problem. `--steps N` limits the work, which counts
 steps and not time, and `--engine NAME` runs one engine alone. `-o strategy` prints which engines run and what their
 parts do, and `--stats` prints statistics, such as the number of instances of quantifiers.
-[Seeing what Eremos does](docs/output.md) explains both. Use the limits of the shell for time and
+[Seeing what Eremos does](docs/output.md) explains both. `--proof FILE` writes a proof of the first `unsat`, which
+[Ethos](https://github.com/cvc5/ethos) can [check](proofs/eo/README.md). Use the limits of the shell for time and
 memory. Lean reserves 1 GB of addresses for the stack of each of three threads, which is hardly used, so a
 limit on addresses such as `ulimit -v` should be about 8 GB.
 
@@ -115,14 +116,15 @@ code that the compiler would replace.
 | --- | --- |
 | [`Eremos/`](Eremos) | the solver, which depends only on Lean |
 | [`verification/`](verification) | the soundness proofs and their audit, a separate Lake project that uses Mathlib |
-| [`proofs/eo/`](proofs/eo/README.md) | the start of a signature in Eunoia, for proofs that another program can check |
-| [`test/`](test) | tests that run while they compile |
-| [`scripts/`](scripts) | [source and certificate reports](scripts/README.md), the Mathlib download, CI checks, runs on SMT-LIB files and comparison with another solver |
+| [`proofs/eo/`](proofs/eo/README.md) | Skepe, the calculus of the proofs that Eremos prints, as a signature in Eunoia |
+| [`test/`](test) | tests that run while they compile, and tests of the calculus |
+| [`scripts/`](scripts) | [source and certificate reports](scripts/README.md), checks of printed proofs, the Mathlib download, CI checks, runs on SMT-LIB files and comparison with another solver |
 
 | Document | What it is for |
 | --- | --- |
 | [`docs/plan.md`](docs/plan.md) | the design, the milestones and the decisions behind them |
-| [`docs/output.md`](docs/output.md) | what the trace and the statistics say, next to those of other solvers |
+| [`docs/output.md`](docs/output.md) | what the trace, the statistics and a proof say, next to those of other solvers |
+| [`proofs/eo/README.md`](proofs/eo/README.md) | the calculus, and how to check a proof |
 | [`docs/brainstorm.md`](docs/brainstorm.md) | ideas for engines that nobody has committed to |
 | [`docs/maintenance.md`](docs/maintenance.md) | the rules for changing this repository, and how to add an engine |
 
@@ -135,7 +137,7 @@ and its answers are meant to stand without a second tool to vouch for them.
 ## Licence
 
 Eremos is distributed under the [BSD 3-clause license](COPYING), as are Logos and Telos. The files in
-`proofs/eo/` started as a copy of files of cvc5, whose [license](licenses/cvc5-COPYING) is also BSD 3-clause.
+`proofs/eo/theories/` started as a copy of files of cvc5, whose [license](licenses/cvc5-COPYING) is also BSD 3-clause.
 
 ## How this repository is maintained
 

@@ -29,6 +29,22 @@ jobs:
           use-github-cache: false
       - run: bash scripts/run-ci.sh pins solver tools
 
+  # Ethos accepts the calculus in proofs/eo/, and the proofs that the solver prints.
+  eunoia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+      - run: sudo apt-get update && sudo apt-get install -y libgmp-dev
+      - run: bash scripts/run-ci.sh eunoia
+
   # Lean accepts the soundness proofs, and they pass the audit of their axioms,
   # imports and compiled code (verification/EremosAudit.lean).
   proofs:

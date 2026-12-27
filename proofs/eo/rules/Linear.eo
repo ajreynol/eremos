@@ -1,0 +1,34 @@
+(include "../programs/Linear.eo")
+
+; rule: linear
+; premises:
+; - Fs [:list]: Equations and inequalities.
+; args:
+; - ws @List: A number for each of them. That of an inequality is not negative.
+; conclusion: A contradiction.
+; sound: >
+;   If all premises held, then the sum of all of them, each times its number,
+;   would hold too. But it is an inequality between two numbers, and false.
+(declare-rule linear ((Fs Bool) (ws @List))
+  :premise-list Fs and
+  :args (ws)
+  :requires ((($is_false ($combine Fs ws)) true))
+  :conclusion false
+)
+
+; rule: linear_goal
+; premises:
+; - Fs [:list]: Equations and inequalities.
+; args:
+; - G Bool: An inequality.
+; - w Real: A number for its opposite, which is not negative.
+; - ws @List: A number for each of the premises, as for the rule linear.
+; conclusion: G holds.
+; sound: The premises and the opposite of G contradict each other.
+(declare-rule linear_goal
+  ((Fs Bool) (G Bool) (W Type) (w W) (ws @List))
+  :premise-list Fs and
+  :args (G w ws)
+  :requires ((($is_false ($combine (eo::cons and ($not G) Fs) (_ @list w ws))) true))
+  :conclusion G
+)

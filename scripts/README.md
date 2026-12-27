@@ -1,6 +1,6 @@
 # Auditing Eremos
 
-Both commands work from any directory. They leave the solver and its soundness
+These commands work from any directory. They leave the solver and its soundness
 proofs unchanged. The [Lean audit](../verification/EremosAudit.lean) remains
 part of `bash scripts/run-ci.sh proofs`.
 
@@ -22,7 +22,7 @@ The counts describe the source. Lean can generate further declarations.
   Standalone theorems and lemmas in solver files count as proofs. Proofs inside
   definitions stay with those definitions. The production total excludes tests
   and audit tools.
-* The script skips `.git`, `.lake` and `scratch`. It reports unclassified files
+* The script skips `.git`, `.lake`, `.ethos` and `scratch`. It reports unclassified files
   as errors. Assign new solver modules a role in [loc-summary.py](loc-summary.py).
 * If the verification project has fetched Logos, the report separately counts
   the Logos modules imported transitively by `Cpc.SmtModel`, including that
@@ -62,3 +62,31 @@ step counts can therefore differ from a normal solver run.
 * Exit status 0 means all queries were checked. Status 3 means at least one
   query returned `unknown`. Bad arguments, invalid input, no queries and
   rejected evidence are errors.
+
+## Proofs
+
+```sh
+scripts/get-ethos.sh
+scripts/check-proofs.py
+scripts/check-proofs.py --random 50 --seed 1000
+scripts/check-proofs.py problem.smt2
+```
+
+`get-ethos.sh` downloads and builds the pinned revision of Ethos in `.ethos/`. The second script lets it check
+[the calculus](../proofs/eo/README.md) and the proofs that Eremos prints:
+
+* **Without files,** it loads each file of the signature, tests the rules with the steps in
+  [`test/proofs/rules.txt`](../test/proofs/rules.txt), and checks the proofs of the scripts next to it. These have to
+  be complete, unless the first line of a script says `; incomplete:` and which steps have no rule.
+* **With `--random`,** it takes scripts of `compare.py`, and makes one file for each of their questions.
+* **With files,** it prints for each one what Ethos says, and the times. A file should have one question.
+
+| Result | What it means |
+| --- | --- |
+| `correct` | Ethos accepts the proof |
+| `incomplete` | it also does, but some steps have no rule. The last line counts the proofs that have each kind of these |
+| `unreadable` | Ethos cannot read the script itself, for example if it mixes integers and real numbers |
+| `wrong` | Ethos rejects a step, or Eremos printed no proof. The exit status is then 1 |
+
+Before Ethos reads a script, `is-C` becomes `(_ is C)` and names from `:named` become what they stand for, because it
+does not know either of them. `--keep DIR` keeps the scripts and proofs.

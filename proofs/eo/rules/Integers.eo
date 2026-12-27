@@ -1,0 +1,126 @@
+(include "../programs/Reading.eo")
+
+; rule: div_low
+; args:
+; - t Int: A term (div a k), where k is a number other than 0.
+; conclusion: k times this is at most a.
+; sound: a is k * (div a k) plus a remainder that is not negative.
+(declare-rule div_low ((a Int) (k Int))
+  :args ((div a k))
+  :requires (((eo::and (eo::is_z k) (eo::not (eo::eq k 0))) true))
+  :conclusion (<= ($join * k (div a k)) a)
+)
+
+; rule: div_high
+; args:
+; - t Int: A term (div a k), where k is a number other than 0.
+; conclusion: a is at most k times this, plus the absolute value of k minus 1.
+; sound: The remainder is less than the absolute value of k.
+(declare-rule div_high ((a Int) (k Int))
+  :args ((div a k))
+  :requires (((eo::and (eo::is_z k) (eo::not (eo::eq k 0))) true))
+  :conclusion
+    (<= a ($join + ($join * k (div a k))
+      (eo::add (eo::ite (eo::is_neg k) (eo::neg k) k) -1)))
+)
+
+; rule: mod_div
+; args:
+; - t Int: A term (mod a k), where k is a number other than 0.
+; conclusion: This is a - k * (div a k).
+; sound: This is what the remainder is.
+(declare-rule mod_div ((a Int) (k Int))
+  :args ((mod a k))
+  :requires (((eo::and (eo::is_z k) (eo::not (eo::eq k 0))) true))
+  :conclusion (= (mod a k) ($join + a ($join * (eo::neg k) (div a k))))
+)
+
+; rule: floor_low
+; args:
+; - t Int: A term (to_int a).
+; conclusion: This is at most a.
+; sound: to_int is the greatest integer that is at most a.
+(declare-rule floor_low ((a Real))
+  :args ((to_int a))
+  :conclusion (<= (to_real (to_int a)) a)
+)
+
+; rule: floor_high
+; args:
+; - t Int: A term (to_int a).
+; conclusion: a is less than this plus 1.
+; sound: to_int is the greatest integer that is at most a.
+(declare-rule floor_high ((a Real))
+  :args ((to_int a))
+  :conclusion (not (<= (+ (to_real (to_int a)) 1/1) a))
+)
+
+; program: $holds_at_zero
+; args:
+; - F Bool: A formula.
+; - b T: A term.
+; return: true if F is (<= b 0) or (<= 0 b). Both hold if b is 0. Else false.
+(program $holds_at_zero ((T Type) (F Bool) (a T) (b T))
+  :signature (Bool T) Bool
+  (
+  (($holds_at_zero (<= b a) b) (eo::and ($is_num a) (eo::is_eq (eo::to_q a) 0/1)))
+  (($holds_at_zero (<= a b) b) (eo::and ($is_num a) (eo::is_eq (eo::to_q a) 0/1)))
+  (($holds_at_zero F b)        false)
+  )
+)
+
+; rule: div_mod_any
+; args:
+; - t Int: A term (div a b).
+; - F Bool: (<= b 0) or (<= 0 b).
+; conclusion: F holds, or a is b * (div a b) + (mod a b).
+; sound: That holds if b is not 0, and F holds if it is.
+(declare-rule div_mod_any ((a Int) (b Int) (F Bool))
+  :args ((div a b) F)
+  :requires ((($holds_at_zero F b) true))
+  :conclusion (or F (= a ($join + ($join * b (div a b)) (mod a b))))
+)
+
+; rule: mod_low_any
+; args:
+; - t Int: A term (mod a b).
+; - F Bool: (<= b 0) or (<= 0 b).
+; conclusion: F holds, or the remainder is not negative.
+; sound: That holds if b is not 0, and F holds if it is.
+(declare-rule mod_low_any ((a Int) (b Int) (F Bool))
+  :args ((mod a b) F)
+  :requires ((($holds_at_zero F b) true))
+  :conclusion (or F (<= 0 (mod a b)))
+)
+
+; rule: mod_high_positive
+; args:
+; - t Int: A term (mod a b).
+; conclusion: b is not positive, or it is greater than the remainder.
+; sound: The remainder is less than the absolute value of b if that is not 0.
+(declare-rule mod_high_positive ((a Int) (b Int))
+  :args ((mod a b))
+  :conclusion (or (<= b 0) (not (<= b (mod a b))))
+)
+
+; rule: mod_high_negative
+; args:
+; - t Int: A term (mod a b).
+; conclusion: b is not negative, or -b is greater than the remainder.
+; sound: The remainder is less than the absolute value of b if that is not 0.
+(declare-rule mod_high_negative ((a Int) (b Int))
+  :args ((mod a b))
+  :conclusion (or (<= 0 b) (not (<= 0 ($join + b (mod a b)))))
+)
+
+; rule: divided_any
+; args:
+; - t Real: A term (/ a b).
+; - F Bool: (<= b 0) or (<= 0 b).
+; conclusion: F holds, or a is b * (/ a b).
+; sound: That holds if b is not 0, and F holds if it is.
+(declare-rule divided_any ((a Real) (b Real) (F Bool))
+  :args ((/ a b) F)
+  :requires ((($holds_at_zero F b) true))
+  :conclusion (or F (= a ($join * b (/ a b))))
+)

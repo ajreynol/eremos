@@ -1,0 +1,45 @@
+(include "../programs/Reading.eo")
+
+; rule: read
+; premises:
+; - F Bool: An assertion of a script.
+; conclusion: The formula that it is read as.
+; sound: >
+;   Each case of $read replaces an operator by what SMT-LIB defines it to be, and
+;   gives other names to the variables that are bound.
+(declare-rule read ((F Bool))
+  :premises (F)
+  :conclusion ($norm ($read F 0 @list.nil))
+)
+
+; rule: read_distinct
+; premises:
+; - F Bool: An assertion of a script that says that some terms are distinct.
+; conclusion: The same, where each of the terms is read.
+; sound: As for the rule read.
+; note: >
+;   The rule read says something about each pair of the terms instead. The reader
+;   does not do that at the top of an assertion if there are many.
+(declare-rule read_distinct ((T Type) (ts (@TList T)))
+  :premises ((_ distinct ts))
+  :conclusion (_ distinct ($read_list ts 0 @list.nil))
+)
+
+; rule: read_as
+; premises:
+; - F Bool: An assertion of a script.
+; args:
+; - G Bool: A formula.
+; conclusion: The formula G.
+; sound: >
+;   Reading F and reading G gives the same formula, and what is read says the same
+;   as the formula from which it comes.
+; note: >
+;   The reader numbers the variables of a quantifier in a let or in a defined
+;   constant before it knows where the name is used.
+(declare-rule read_as ((F Bool) (G Bool))
+  :premises (F)
+  :args (G)
+  :requires ((($norm ($read F 0 @list.nil)) ($norm ($read G 0 @list.nil))))
+  :conclusion G
+)

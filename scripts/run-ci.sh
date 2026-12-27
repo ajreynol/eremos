@@ -6,6 +6,8 @@
 #   pins    the Lake files agree on the revision of Logos and the version of Lean
 #   solver  the solver and its tests build
 #   tools   the reports that scripts/README.md describes work
+#   eunoia  Ethos accepts the calculus in proofs/eo/ and the proofs that the solver
+#           prints with it (needs scripts/get-ethos.sh, which it runs)
 #   proofs  the soundness proofs and their audit build (run
 #           scripts/cache-mathlib.sh once first)
 
@@ -48,18 +50,25 @@ tools() {
 EOF
 }
 
+eunoia() {
+  scripts/get-ethos.sh
+  lake build eremos
+  python3 -B scripts/check-proofs.py
+  python3 -B scripts/check-proofs.py --random 20
+}
+
 proofs() { lake -d verification build; }
 
 groups=("$@")
-[ "${#groups[@]}" -gt 0 ] || groups=(pins solver tools proofs)
+[ "${#groups[@]}" -gt 0 ] || groups=(pins solver tools eunoia proofs)
 for group in "${groups[@]}"; do
   case "${group}" in
-    pins | solver | tools | proofs)
+    pins | solver | tools | eunoia | proofs)
       echo "== ${group}"
       "${group}"
       ;;
     *)
-      echo "error: unknown group '${group}' (pins, solver, tools, proofs)" >&2
+      echo "error: unknown group '${group}' (pins, solver, tools, eunoia, proofs)" >&2
       exit 2
       ;;
   esac

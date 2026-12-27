@@ -1,0 +1,241 @@
+(include "../programs/Reading.eo")
+(include "../programs/Equality.eo")
+
+; rule: move
+; premises:
+; - E Bool: An equation.
+; - F Bool: A fact about one of its sides.
+; args:
+; - G Bool: The same fact about the other side.
+; conclusion: G holds.
+; sound: F is G with one side of the equation in the place of the other.
+(declare-rule move ((T Type) (a T) (b T) (F Bool) (G Bool))
+  :premises ((= a b) F)
+  :args (G)
+  :requires
+    (((eo::ite (eo::eq ($move G a b) F) true (eo::eq ($move G b a) F)) true))
+  :conclusion G
+)
+
+; rule: apart
+; premises:
+; - F Bool: A fact about a term a.
+; - G Bool: A fact about a term b.
+; args:
+; - E Bool: The equation (= a b).
+; conclusion: The equation is false.
+; sound: >
+;   Otherwise, both facts would hold for b, and both would hold for a. In one of
+;   these forms they conflict.
+(declare-rule apart ((T Type) (a T) (b T) (F Bool) (G Bool))
+  :premises (F G)
+  :args ((= a b))
+  :requires
+    (((eo::ite ($conflict ($move F a b) G) true ($conflict F ($move G b a)))
+      true))
+  :conclusion (not (= a b))
+)
+
+; rule: differ
+; premises:
+; - E Bool: This says that an equation of two formulas is false.
+; - F Bool: One of them, or its opposite.
+; args:
+; - G Bool: The opposite of the other one, or that one.
+; conclusion: G holds.
+; sound: A formula is true or false. So if two differ, one is the opposite of
+;   the other.
+(declare-rule differ ((A Bool) (B Bool) (F Bool) (G Bool))
+  :premises ((not (= A B)) F)
+  :args (G)
+  :requires
+    (((eo::or
+        (eo::and (eo::eq F ($norm A)) (eo::eq G ($not B)))
+        (eo::or
+          (eo::and (eo::eq F ($not A)) (eo::eq G ($norm B)))
+          (eo::or
+            (eo::and (eo::eq F ($norm B)) (eo::eq G ($not A)))
+            (eo::and (eo::eq F ($not B)) (eo::eq G ($norm A))))))
+      true))
+  :conclusion G
+)
+
+; rule: chain
+; premises:
+; - Es [:list]: Equations that lead from one term to another, in this order.
+; args:
+; - E Bool: The equation (= a b) for the first and the last term.
+; conclusion: The equation holds.
+; sound: Equality is reflexive, symmetric and transitive.
+(declare-rule chain ((T Type) (a T) (b T) (Es Bool))
+  :premise-list Es and
+  :args ((= a b))
+  :requires ((($path a b Es) true))
+  :conclusion (= a b)
+)
+
+; rule: cong
+; premises:
+; - Es [:list]: >
+;   Equations for the parts in which two terms are different, from right to left.
+; args:
+; - E Bool: The equation (= a b) for the terms.
+; conclusion: The equation holds.
+; sound: >
+;   The value of an application depends only on the values of its arguments. No
+;   part is in the scope of a variable that is bound inside a or b.
+(declare-rule cong ((T Type) (a T) (b T) (Es Bool))
+  :premise-list Es and
+  :args ((= a b))
+  :requires ((($congruent a b Es) true))
+  :conclusion (= a b)
+)
+
+; rule: flip
+; args:
+; - E Bool: The equation of (= a b) and (= b a).
+; conclusion: The equation holds.
+; sound: Equality is symmetric.
+(declare-rule flip ((T Type) (a T) (b T))
+  :args ((= (= a b) (= b a)))
+  :conclusion (= (= a b) (= b a))
+)
+
+; rule: pin_true
+; premises:
+; - F Bool: A formula.
+; args:
+; - E Bool: The equation of the formula and true.
+; conclusion: The equation holds.
+; sound: F is true.
+(declare-rule pin_true ((F Bool) (A Bool))
+  :premises (F)
+  :args ((= A true))
+  :requires ((($norm A) F))
+  :conclusion (= A true)
+)
+
+; rule: pin_false
+; premises:
+; - F Bool: The opposite of a formula.
+; args:
+; - E Bool: The equation of the formula and false.
+; conclusion: The equation holds.
+; sound: F is true, so its opposite is false.
+(declare-rule pin_false ((F Bool) (A Bool))
+  :premises (F)
+  :args ((= A false))
+  :requires ((($not A) F))
+  :conclusion (= A false)
+)
+
+; rule: pin
+; premises:
+; - F Bool: This says that a is at most b.
+; - G Bool: This says that b is at most a.
+; conclusion: They are equal.
+; sound: The order of the numbers is antisymmetric.
+(declare-rule pin ((T Type) (a T) (b T))
+  :premises ((<= a b) (<= b a))
+  :conclusion (= a b)
+)
+
+; rule: branch_true
+; premises:
+; - F Bool: A formula.
+; args:
+; - E Bool: >
+;   The equation of a term that chooses by this formula and what it chooses then.
+; conclusion: The equation holds.
+; sound: The formula is true.
+(declare-rule branch_true ((T Type) (F Bool) (A Bool) (a T) (b T))
+  :premises (F)
+  :args ((= (ite A a b) a))
+  :requires ((($norm A) F))
+  :conclusion (= (ite A a b) a)
+)
+
+; rule: branch_false
+; premises:
+; - F Bool: The opposite of a formula.
+; args:
+; - E Bool: >
+;   The equation of a term that chooses by this formula and what it chooses else.
+; conclusion: The equation holds.
+; sound: The formula is false.
+(declare-rule branch_false ((T Type) (F Bool) (A Bool) (a T) (b T))
+  :premises (F)
+  :args ((= (ite A a b) b))
+  :requires ((($not A) F))
+  :conclusion (= (ite A a b) b)
+)
+
+; rule: either
+; premises:
+; - F Bool: A fact about a.
+; - H Bool: A fact about b.
+; args:
+; - t T: A term (ite C a b).
+; - G Bool: A fact about this term. F says no less about a, and H about b.
+; conclusion: G holds.
+; sound: The term equals a or b, so G says the same as this fact about a or b.
+(declare-rule either ((T Type) (C Bool) (a T) (b T) (F Bool) (H Bool) (G Bool))
+  :premises (F H)
+  :args ((ite C a b) G)
+  :requires
+    ((($implies F ($move G (ite C a b) a)) true)
+     (($implies H ($move G (ite C a b) b)) true))
+  :conclusion G
+)
+
+; rule: not_distinct
+; premises:
+; - E Bool: An equation of two terms.
+; args:
+; - F Bool: This says that terms are distinct, and these two are among them.
+; - i N: The index of one of the sides of the equation there.
+; - j N: The index of the other side, which is another one.
+; conclusion: F is false.
+; sound: Two of the terms are equal.
+(declare-rule not_distinct
+  ((T Type) (a T) (b T) (ts (@TList T)) (N Type) (i N) (j N))
+  :premises ((= a b))
+  :args ((_ distinct ts) i j)
+  :requires
+    (((eo::eq (eo::to_z i) (eo::to_z j)) false)
+     ((eo::list_nth @tlist ts (eo::to_z i)) a)
+     ((eo::list_nth @tlist ts (eo::to_z j)) b))
+  :conclusion (not (_ distinct ts))
+)
+
+; rule: distinct_pair
+; premises:
+; - F Bool: This says that terms are distinct.
+; args:
+; - i N: The index of one of them.
+; - j N: The index of another one.
+; conclusion: These two are not equal.
+; sound: F says that for all pairs.
+(declare-rule distinct_pair ((T Type) (ts (@TList T)) (N Type) (i N) (j N))
+  :premises ((_ distinct ts))
+  :args (i j)
+  :requires (((eo::eq (eo::to_z i) (eo::to_z j)) false))
+  :conclusion
+    (not
+      (= (eo::list_nth @tlist ts (eo::to_z i))
+         (eo::list_nth @tlist ts (eo::to_z j))))
+)
+
+; rule: all_distinct
+; premises:
+; - Fs [:list]: These say for each pair of the terms that it is not equal.
+; args:
+; - F Bool: This says that the terms are distinct.
+; conclusion: They are.
+; sound: This is what distinct means.
+(declare-rule all_distinct ((T Type) (ts (@TList T)) (Fs Bool))
+  :premise-list Fs and
+  :args ((_ distinct ts))
+  :requires ((($all_pairs ts) Fs))
+  :conclusion (_ distinct ts)
+)

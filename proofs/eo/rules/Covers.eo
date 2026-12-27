@@ -1,0 +1,159 @@
+(include "../programs/Facts.eo")
+
+; =============================================
+;  Rules for covers
+;
+; Each rule says why it is sound: why its conclusion holds in every model in
+; which its premises do. All formulas have the type Bool, so each is true or
+; false in a model.
+; =============================================
+
+; rule: cover
+; assumption:
+; - A Bool: A fact that is assumed.
+; premises:
+; - C Bool: What follows from it. This is false or a cover.
+; args:
+; - F Bool: The opposite of the assumption.
+; conclusion: >
+;   F holds, or a member of C does. So a cover is learned by assuming the
+;   opposite of each of its members until there is a contradiction.
+; sound: If F is false then A is true, and so is C.
+(declare-rule cover ((A Bool) (C Bool) (F Bool))
+  :assumption A
+  :premises (C)
+  :args (F)
+  :requires ((($are_opposites A F) true))
+  :conclusion (eo::cons or F C)
+)
+
+; rule: exclude
+; premises:
+; - C Bool: A formula that says that one of some facts holds.
+; - Fs [:list]: >
+;   Facts, each of which conflicts with one of these, in the same order.
+; conclusion: One of the other facts holds. If there is only one, then it does.
+; sound: >
+;   C is true iff a member of $as_cover is, and one that conflicts with a true
+;   fact is false.
+(declare-rule exclude ((C Bool) (Fs Bool :list))
+  :premise-list (and C Fs) and
+  :conclusion (eo::list_singleton_elim or ($without ($as_cover C) Fs))
+)
+
+; rule: select
+; premises:
+; - C Bool: A formula that says that one of some facts holds.
+; - Fs [:list]: >
+;   Facts, each of which conflicts with one of these, in the same order.
+; args:
+; - F Bool: The fact with which none of them has to conflict.
+; conclusion: F holds.
+; sound: As for the rule exclude. If F is not in C, then the premises contradict each other.
+; note: The rule exclude can only be used if none of Fs conflicts with F.
+(declare-rule select ((C Bool) (Fs Bool :list) (F Bool))
+  :premise-list (and C Fs) and
+  :args (F)
+  :requires ((($without (eo::list_erase or ($as_cover C) F) Fs) false))
+  :conclusion F
+)
+
+; rule: include
+; premises:
+; - F Bool: A fact.
+; args:
+; - G Bool: A formula that says that one of some facts holds. F is one of them.
+; conclusion: G holds.
+; sound: G is true iff a member of $as_cover is.
+(declare-rule include ((F Bool) (G Bool))
+  :premises (F)
+  :args (G)
+  :requires (((eo::is_neg (eo::list_find or ($as_cover G) F)) false))
+  :conclusion G
+)
+
+; Numbers in arguments, such as an index, can be rational ones here: that is what
+; Ethos makes of numerals if a script is only about real numbers.
+
+; rule: part
+; premises:
+; - F Bool: A formula that says that all of some facts hold.
+; args:
+; - i N: The index of one of these.
+; conclusion: That fact holds.
+; sound: F is true iff all members of $as_all are.
+(declare-rule part ((F Bool) (N Type) (i N))
+  :premises (F)
+  :args (i)
+  :conclusion (eo::list_nth and ($as_all F) (eo::to_z i))
+)
+
+; rule: join
+; premises:
+; - Fs [:list]: Some facts.
+; args:
+; - G Bool: A formula that says that all of them hold, in the same order.
+; conclusion: G holds.
+; sound: G is true iff all members of $as_all are.
+(declare-rule join ((Fs Bool) (G Bool))
+  :premise-list Fs and
+  :args (G)
+  :requires ((($as_all G) Fs))
+  :conclusion G
+)
+
+; rule: clash
+; premises:
+; - F Bool: A fact.
+; - G Bool: A fact that conflicts with it.
+; conclusion: A contradiction.
+; sound: >
+;   No term is above one number and below another that is not greater, or built
+;   by two constructors, or two strings.
+(declare-rule clash ((F Bool) (G Bool))
+  :premises (F G)
+  :requires ((($conflict F G) true))
+  :conclusion false
+)
+
+; rule: weaken
+; premises:
+; - F Bool: A fact.
+; args:
+; - G Bool: A fact about the same term that says less.
+; conclusion: G holds.
+; sound: The reasons that $implies knows are about numbers that are given, and
+;   about two constructors or two strings that are different.
+(declare-rule weaken ((F Bool) (G Bool))
+  :premises (F)
+  :args (G)
+  :requires ((($implies F G) true))
+  :conclusion G
+)
+
+; rule: truth
+; args:
+; - F Bool: This is true or (not false).
+; conclusion: F holds.
+; sound: It is.
+(declare-rule truth ((F Bool))
+  :args (F)
+  :requires (((eo::or (eo::eq F true) (eo::eq F (not false))) true))
+  :conclusion F
+)
+
+; rule: todo
+; premises:
+; - Fs [:list]: What the step depends on, as far as that is known.
+; args:
+; - why String: What the step is about.
+; conclusion: Any formula.
+; note: >
+;   This marks a step that has no rule yet. It is not sound. A proof with such a
+;   step is incomplete, and Ethos says so.
+(declare-rule todo ((F Bool) (Fs Bool) (why String))
+  :premise-list Fs and
+  :args (why)
+  :conclusion-explicit F
+  :sorry
+)

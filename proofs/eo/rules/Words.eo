@@ -1,0 +1,88 @@
+(include "../programs/Facts.eo")
+(include "../programs/Words.eo")
+(include "../theories/ArithBvConv.eo")
+
+; program: $value
+; args:
+; - t T: A term.
+; return: >
+;   The bits of a literal, for a term that selects them. Else the term.
+(program $value ((T Type) (t T) (n Int) (k Int) (m Int) (w (BitVec m)))
+  :signature (T) T
+  (
+  (($value (extract n k w)) (eo::extract w k n))
+  (($value t)               t)
+  )
+)
+
+; program: $is_true
+; args:
+; - F Bool: An equation of literals or of bits of literals, or its opposite.
+; return: true if it holds. Else false.
+(program $is_true ((T Type) (a T) (b T) (F Bool))
+  :signature (Bool) Bool
+  (
+  (($is_true (= a b))
+    (eo::define ((c ($value a)))
+      (eo::ite (eo::is_eq c b) (eo::or (eo::is_bin c) (eo::is_str c)) false)))
+  (($is_true (not (= a b))) ($are_different_literals ($value a) b))
+  (($is_true F)             false)
+  )
+)
+
+; rule: evaluate
+; args:
+; - F Bool: An equation of literals or of bits of literals, or its opposite.
+; conclusion: F holds.
+; sound: It does for these literals.
+(declare-rule evaluate ((F Bool))
+  :args (F)
+  :requires ((($is_true F) true))
+  :conclusion F
+)
+
+; rule: word_low
+; args:
+; - t Int: A term (ubv_to_int w).
+; conclusion: It is not negative.
+; sound: This is the number that a bit-vector stands for.
+(declare-rule word_low ((m Int) (w (BitVec m)))
+  :args ((ubv_to_int w))
+  :conclusion (<= 0 (ubv_to_int w))
+)
+
+; rule: word_high
+; args:
+; - t Int: A term (ubv_to_int w).
+; conclusion: It is less than 2 to the power of the width, as a bound.
+; sound: This is the number that a bit-vector stands for.
+(declare-rule word_high ((m Int) (w (BitVec m)))
+  :args ((ubv_to_int w))
+  :conclusion
+    (<= (ubv_to_int w) (eo::add (eo::pow 2 ($bv_bitwidth (eo::typeof w))) -1))
+)
+
+; rule: words_differ
+; args:
+; - E Bool: An equation of two bit-vectors.
+; conclusion: It holds, or their exclusive or is not zero.
+; sound: Different bit-vectors differ in some bit, and that is one there.
+(declare-rule words_differ ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :args ((= a b))
+  :conclusion (or (= a b) (<= 1 (ubv_to_int (bvxor a b))))
+)
+
+; rule: pin_word
+; premises:
+; - F Bool: The number of a bit-vector is at most n.
+; - G Bool: It is at least n.
+; args:
+; - E Bool: The equation of this bit-vector and the literal for n.
+; conclusion: The equation holds.
+; sound: Different bit-vectors of one width stand for different numbers.
+(declare-rule pin_word ((m Int) (w (BitVec m)) (v (BitVec m)) (n Int))
+  :premises ((<= (ubv_to_int w) n) (<= n (ubv_to_int w)))
+  :args ((= w v))
+  :requires (((eo::is_eq (eo::to_z v) n) true) ((eo::is_bin v) true))
+  :conclusion (= w v)
+)

@@ -1,0 +1,11 @@
+; Equal arguments give equal results, also after several steps and in the other order.
+(set-logic QF_UF)
+(declare-sort U 0)
+(declare-fun f (U U) U)
+(declare-const a U)
+(declare-const b U)
+(declare-const c U)
+(assert (= a b))
+(assert (= c b))
+(assert (or (not (= (f a (f c b)) (f b (f a c)))) (not (= (= a (f c c)) (= (f b a) c)))))
+(check-sat)

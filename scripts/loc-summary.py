@@ -21,6 +21,7 @@ GROUPS = {
     },
     "Solver": {
         "CLI, model printing and statistics": "Main Eremos/Printer Eremos/Statistics",
+        "Proof output": "Eremos/Proof Eremos/ProofPrinter Eremos/Cover/Explain",
         "Core, evaluation and scheduling": (
             "Eremos Eremos/Engine Eremos/Solve Eremos/Model Eremos/Problem Eremos/Regex Eremos/Sort "
             "Eremos/Text Eremos/TextOp Eremos/TextSet Eremos/Traced Eremos/Word"
@@ -135,7 +136,7 @@ def measure(text, split=False):
 def inventory():
     rows = defaultdict(dict)
     for base, dirs, names in os.walk(ROOT):
-        dirs[:] = sorted(set(dirs) - {".git", ".lake", "scratch"})
+        dirs[:] = sorted(set(dirs) - {".git", ".lake", ".ethos", "scratch"})
         for name in sorted(names):
             if not name.endswith(".lean"):
                 continue

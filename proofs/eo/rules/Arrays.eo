@@ -1,0 +1,46 @@
+(include "../programs/Facts.eo")
+(include "../theories/Arrays.eo")
+
+; rule: read_written
+; args:
+; - E Bool: >
+;   The equation of what is read where an element was written and this element.
+; conclusion: The equation holds.
+; sound: This is what writing means.
+(declare-rule read_written
+  ((U Type) (T Type) (a (Array U T)) (i U) (e T))
+  :args ((= (select (store a i e) i) e))
+  :conclusion (= (select (store a i e) i) e)
+)
+
+; rule: read_kept
+; args:
+; - E Bool: >
+;   The equation of what is read at j after something was written at i, and what
+;   is read there before.
+; - F Bool: The equation of i and j, or of j and i.
+; conclusion: One of the two equations holds.
+; sound: This is what writing means.
+(declare-rule read_kept
+  ((U Type) (T Type) (a (Array U T)) (i U) (j U) (e T) (F Bool))
+  :args ((= (select (store a i e) j) (select a j)) F)
+  :requires (((eo::or (eo::eq F (= i j)) (eo::eq F (= j i))) true))
+  :conclusion (or (= (select (store a i e) j) (select a j)) F)
+)
+
+; rule: arrays_differ
+; args:
+; - E Bool: An equation of two arrays.
+; conclusion: >
+;   The equation holds, or the arrays have different elements at the index that
+;   stands for one at which they do.
+; sound: >
+;   Arrays with the same elements are equal. If they are not, then there is an
+;   index at which they differ, and that is what the term stands for.
+(declare-rule arrays_differ
+  ((U Type) (T Type) (a (Array U T)) (b (Array U T)))
+  :args ((= a b))
+  :conclusion
+    (or (= a b)
+      (not (= (select a (@array_deq_diff a b)) (select b (@array_deq_diff a b)))))
+)

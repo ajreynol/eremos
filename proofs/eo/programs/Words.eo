@@ -1,0 +1,37 @@
+(include "../theories/BitVectors.eo")
+
+; =============================================
+;  Terms about bit-vectors
+; =============================================
+
+; program: $lowest_from
+; args:
+; - w (BitVec m): A bit-vector.
+; - k Int: A position.
+; - m Int: Its width.
+; return: >
+;   The position of the lowest bit from k on that is one, or m if there is none.
+;   This is a term that looks at one bit after the other.
+(program $lowest_from ((m Int) (w (BitVec m)) (k Int))
+  :signature ((BitVec m) Int Int) (BitVec m)
+  (
+  (($lowest_from w m m) (eo::to_bin m m))
+  (($lowest_from w k m)
+    (ite (= (extract k k w) #b1) (eo::to_bin m k) ($lowest_from w (eo::add k 1) m)))
+  )
+)
+
+; program: $highest_from
+; args:
+; - w (BitVec m): A bit-vector.
+; - k Int: A position.
+; - m Int: Its width.
+; return: The position of the highest bit up to k that is one, or 0 if there is none.
+(program $highest_from ((m Int) (w (BitVec m)) (k Int))
+  :signature ((BitVec m) Int Int) (BitVec m)
+  (
+  (($highest_from w 0 m) (eo::to_bin m 0))
+  (($highest_from w k m)
+    (ite (= (extract k k w) #b1) (eo::to_bin m k) ($highest_from w (eo::add k -1) m)))
+  )
+)

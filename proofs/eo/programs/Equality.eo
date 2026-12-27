@@ -1,0 +1,96 @@
+(include "../programs/Binders.eo")
+(include "../programs/Facts.eo")
+(include "../theories/ArithBvConv.eo")
+(include "../theories/Arrays.eo")
+(include "../theories/Sets.eo")
+
+; program: $move_part
+; args:
+; - F Bool: A fact about a, but not a or its opposite.
+; - a T: A term.
+; - b T: A term.
+; return: The same fact about b, or F if it is not about a.
+(program $move_part
+  ((T Type) (F Bool) (a T) (b T) (n T) (C Type) (c C) (k Int) (m Int)
+    (w (BitVec m)) (v (BitVec m)))
+  :signature (Bool T T) Bool
+  (
+  (($move_part (not F) a b)                 ($not ($move_part F a b)))
+  (($move_part (<= n a) a b)                (<= n b))
+  (($move_part (<= a n) a b)                (<= b n))
+  (($move_part (< n a) a b)                 (< n b))
+  (($move_part (< a n) a b)                 (< b n))
+  (($move_part (is c a) a b)                (is c b))
+  (($move_part (= a n) a b)                 (= b n))
+  (($move_part (<= k (ubv_to_int w)) w v)   (<= k (ubv_to_int v)))
+  (($move_part (<= (ubv_to_int w) k) w v)   (<= (ubv_to_int v) k))
+  (($move_part (= (extract k m w) n) w v)   (= (extract k m v) n))
+  (($move_part F a b)                       F)
+  )
+)
+
+; program: $move
+; args:
+; - F Bool: A fact about a.
+; - a T: A term.
+; - b T: A term.
+; return: >
+;   The same fact about b. Where F is not about a, this is F, which also follows.
+(program $move ((T Type) (F Bool) (a T) (b T) (A Bool) (B Bool))
+  :signature (Bool T T) Bool
+  (
+  (($move F (not A) (not B)) ($move F A B))
+  (($move F (not A) B)       ($move F A (not B)))
+  (($move A A B)             ($norm B))
+  (($move (not A) A B)       ($not B))
+  (($move F a b)             ($move_part F a b))
+  )
+)
+
+; program: $path
+; args:
+; - a T: A term.
+; - b T: A term.
+; - Es Bool: Equations (and E1 ... En).
+; return: >
+;   true if the equations lead from a to b, each from one side to the other. Else
+;   false.
+(program $path ((T Type) (a T) (b T) (c T) (d T) (Es Bool :list))
+  :signature (T T Bool) Bool
+  (
+  (($path a b true)             (eo::eq a b))
+  (($path a b (and (= a c) Es)) ($path c b Es))
+  (($path a b (and (= c a) Es)) ($path c b Es))
+  (($path a b Es)               false)
+  )
+)
+
+; program: $congruent
+; args:
+; - a T: A term.
+; - b U: A term.
+; - Es Bool: Equations (and E1 ... En).
+; return: >
+;   The equations that are left after going through a and b from right to left and
+;   using one for each pair of subterms that are different. This does not
+;   evaluate if one is missing, or if a different part has a variable that is
+;   bound.
+(program $congruent
+  ((T Type) (U Type) (V Type) (W Type) (a T) (c T) (f (-> V T)) (g (-> W U))
+    (x V) (y W) (Es Bool :list) (I Type) (E Type) (p (Array I E))
+    (q (Array I E)) (r (Array I E)) (s (Array I E)) (A (Set E)) (B (Set E))
+    (C (Set E)) (D (Set E)))
+  :signature (T U Bool) Bool
+  (
+  (($congruent a a Es)                          Es)
+  (($congruent a c (and (= a c) Es))            Es)
+  (($congruent a c (and (= c a) Es))            Es)
+  (($congruent (@array_deq_diff p q) (@array_deq_diff r s) Es)
+    ($congruent p r ($congruent q s Es)))
+  (($congruent (@sets_deq_diff A B) (@sets_deq_diff C D) Es)
+    ($congruent A C ($congruent B D Es)))
+  (($congruent (f x) (g y) Es)
+    (eo::requires ($binds (f x)) false
+      ($congruent f g ($congruent x y Es))))
+  )
+)

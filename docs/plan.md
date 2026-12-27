@@ -1669,10 +1669,10 @@ What did not help:
 
 ### Milestone 7: proof output
 
-This is a plan. Only the [declarations of sorts and operators](../proofs/eo/README.md) are there.
-
-**Goal:** after `unsat`, Eremos can print a proof in [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md),
-and Ethos checks it against the SMT-LIB file, with a signature for the steps that Eremos makes.
+After `unsat`, Eremos can print a [proof](output.md#proofs) in
+[Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md), and Ethos checks it against the SMT-LIB file. The
+rules are those of [Skepe](../proofs/eo/README.md), a calculus of Eremos's own. Numbers, functions,
+quantifiers, datatypes, arrays and finite sets have rules. Most of bit-vectors, circuits and strings do not.
 
 **What that adds to the theorems.** They start from the problem that the reader produces, and rely on Lean's
 compiler. With `--reference`, Ethos reads the file itself, so an accepted proof depends on neither. It depends on
@@ -1681,43 +1681,51 @@ The signature can get a theorem later: Logos compiles CPC from Eunoia to Lean, a
 its soundness proof that is about the checker
 [does not depend on the calculus](https://github.com/cvc5/logos/blob/main/docs/modularity.md).
 
-**What there is.** The evidence is made for a checker with a state. It keeps a domain for each
+**From evidence to a proof.** The evidence is made for a checker with a state. It keeps a domain for each
 term, so a step only names a rule or a learned cover, and the checker works out what follows. Ethos has no such
-state, so each step has to say what it proves, and from what:
+state, so each step has to say what it proves, and from what.
+[`Explain`](../Eremos/Cover/Explain.lean) runs the evidence again, and finds out for each step which facts it used:
 
-| Evidence | In Eunoia |
+| Evidence | In Skepe |
 | --- | --- |
-| a fact, "the value of `t` is in the domain `D`" | a formula: `t`, `(not t)`, `(<= 5 t)`, a tester. Known bits and sets of strings need a predicate in the signature |
+| a fact, "the value of `t` is in the domain `D`" | a formula: `t`, `(not t)`, `(<= 5 t)`, a tester. Known bits and sets of strings have no form yet |
 | a cover | a disjunction of facts |
-| `shrink r` | one `step` with the facts that the rule used as premises |
+| `shrink r` | one `step` or a few, with the facts that the rule used as premises |
 | `learn c hints` | `assume-push` for the opposite of each member, a `step` for each hint, and `step-pop` |
-| `Reason.node`, `impliedByCover` | rules with a program for each operator that computes with intervals and bits |
-| `Reason.linear`, `real`, `product` | a rule that adds inequalities with weights |
-| `Reason.equal` | reflexivity, symmetry, transitivity and congruence |
+| `Reason.linear`, `real`, `product` | rules that add inequalities with weights, or multiply two of them |
+| `Reason.equal` | steps along equations, and congruence |
 | `Axiom` | instances and witnesses of quantifiers, and a rule for each axiom of a theory |
-| circuits | definitions of gates, the clauses for them, and a resolution step for each learned clause |
+| circuits | nothing yet. They need definitions of gates, the clauses for them, and a resolution step for each learned clause |
+
+**A sum is computed twice.** The checker cancels terms that Ethos prints in the same way, or does not. So `Explain`
+computes each sum as the rule will, and prints `todo` if the rule would not accept it. Wrong steps are errors of
+the program and not of the proof, and [random scripts](../scripts/README.md#proofs) find them.
 
 **The assertions need steps too.** The reader writes `=>`, `>` and others with fewer operators. Ethos compares an
-`assume` with the assertion in the file. So the reader has to keep each assertion as it was, and a proof starts with a
-step from that to the term that Eremos works with. The signature computes this translation again, which is what makes
-such a proof a check of the reader. `let` and `define-fun` need no steps, since Ethos expands both in the file, the
-second with `--reference-define-fun=macro`.
+`assume` with the assertion in the file. So the program reads the script again to print each assertion as it was, and
+a proof starts with a step from that to the term that Eremos works with. The rule `read` computes this translation
+again, which is what makes such a proof a check of the reader. `let` and `define-fun` need no steps, since Ethos
+expands both in the file, the second with `--reference-define-fun=macro`.
 
-**How large proofs would be.** On 88 verification conditions that take about a second, the evidence has 8,200 steps
-in the median and 23,400 at most. With each hint of a learned cover as a step of its own, that is 15,300 and 45,600.
-This is before leaving out what the contradiction does not need. For circuits, the median of 40 refutations has 109
-learned clauses, and the largest has 153,000.
+**Proofs cost nothing if nobody asks for one.** The search does not know of them: the last event of the cover engine
+has a function that works out the proof from the accepted evidence, and only the option `--proof` calls it.
+On 88 verification conditions of Verus, solving takes 93 s in total without the option, as it did before there
+were proofs.
+
+**On these 88 files,** Ethos accepts 84 proofs as `correct`, and 4 with bit-vectors as `incomplete`. Solving and printing
+take 1.5 s in the median, and Ethos takes 0.4 s, and 1.5 s at most. A proof has 11,000 steps in the median and 51,000 at
+most, which are 1.2 and 6.5 MB.
 
 **Steps:**
 
 | | Build | Done when |
 | --- | --- | --- |
-| **a. Explicit evidence** | a pass over accepted evidence that notes which facts each step used, and drops the steps that nothing needs | the checker accepts what is left, and `--stats` says how much that is |
-| **b. A small signature** | Booleans, equality, functions, quantifiers and the reader's translation, and an option that prints proofs | Ethos accepts proofs of files with uninterpreted functions and quantifiers, in CI, with a pinned version |
-| **c. Linear arithmetic** | intervals, sums with weights, `div` and `mod` by numbers | the 88 files above have proofs, with times of Ethos next to those of the solver |
-| **d. Theories of data** | datatypes, arrays, finite sets | the same for files with these |
-| **e. Bit-vectors and circuits** | known bits, gates, clauses | the circuit engine's refutations have proofs |
-| **f. The rest** | products, roots, strings | no step is left without a rule |
+| **a. Explicit evidence** (done) | a pass over accepted evidence that notes which facts each step used, and drops the steps that nothing needs | Ethos gets no step that the contradiction does not need |
+| **b. A small signature** (done) | Booleans, equality, functions, quantifiers and the reader's translation, and an option that prints proofs | Ethos accepts proofs of files with uninterpreted functions and quantifiers, in CI, with a pinned version |
+| **c. Linear arithmetic** (done) | intervals, sums with weights, `div` and `mod` by numbers | the files above have proofs, with times of Ethos next to those of the solver |
+| **d. Theories of data** (done) | datatypes, arrays, finite sets | random scripts about them have proofs |
+| **e. Bit-vectors and circuits** | known bits, gates, clauses, and the operators in `read` | the circuit engine's refutations have proofs |
+| **f. The rest** | products of real numbers, roots, strings | no step is left without a rule |
 | **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
 
 A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,
@@ -1725,13 +1733,14 @@ so every stage can print proofs for all files, and the share of such steps measu
 
 **Decided:**
 
-- **Eremos has a calculus of its own, named Skepe**, in [`proofs/eo/`](../proofs/eo/README.md), next to the code that will print its
+- **Eremos has a calculus of its own, named Skepe**, in [`proofs/eo/`](../proofs/eo/README.md), next to the code that prints its
   steps, so that both change together.
 - **The theory files are a copy of CPC's**, and are maintained separately. Terms start out the same as in CPC, and
   can change if a rule needs it. A change of what an operator means has to agree with Logos, or step g is lost.
 - **Rules are free to differ from CPC's.** Those about domains and covers have no counterpart there. Instantiation,
   congruence and sums of inequalities do, and a rule can be copied where it fits. The Lean code still imports
   nothing of CPC.
+- **Every rule says why it is sound in Logos's semantics.** That is what step g has to prove.
 
 **Still open:**
 
@@ -1742,11 +1751,6 @@ so every stage can print proofs for all files, and the share of such steps measu
 **Alternative:** one rule that runs the whole checker as a Eunoia program on the evidence as it is. Printing would be
 easy, and a proof small. But the program would look up domains in lists, a failure would not say which step is wrong,
 and the proof would explain nothing to a reader.
-
-**Reconsider if** Ethos takes many times as long as the search on the files of step c. Then rules have to do more at once,
-such as a rule for a whole learned cover.
-
-A by-product of step a is the set of assertions that a refutation used, which is an unsat core.
 
 ## Measuring success
 

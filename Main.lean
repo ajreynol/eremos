@@ -1,3 +1,4 @@
+import Eremos.ProofPrinter
 import Eremos.Script
 import Eremos.Statistics
 import Std.Async.Signal
@@ -15,13 +16,15 @@ Run the SMT-LIB script in FILE, or in standard input if there is no FILE.
   --steps N      give up on a problem after N steps (default {({} : Eremos.Limits).steps})
   --engine NAME  use one engine only: {", ".intercalate (Eremos.engines.map (·.name))}
   -o strategy    print a line for each step of the strategy: which engine runs, and what its parts do
-  --stats        print statistics to standard error at the end, also when the program is told to stop"
+  --stats        print statistics to standard error at the end, also when the program is told to stop
+  --proof FILE   write a proof of the answer unsat to FILE, for Ethos (see proofs/eo/README.md)"
 
 structure Options where
   limits : Eremos.Limits := {}
   file : Option String := none
   trace : Bool := false
   stats : Bool := false
+  proof : Option String := none
 
 def parse : List String → Options → Option Options
   | [], o => some o
@@ -31,6 +34,7 @@ def parse : List String → Options → Option Options
     else none
   | "-o" :: "strategy" :: rest, o | "--output" :: "strategy" :: rest, o => parse rest { o with trace := true }
   | "--stats" :: rest, o => parse rest { o with stats := true }
+  | "--proof" :: file :: rest, o => parse rest { o with proof := some file }
   | arg :: rest, o =>
     if o.file.isSome || (arg.startsWith "-" && arg != "-") then none
     else parse rest { o with file := some arg }
@@ -55,6 +59,14 @@ def whenStopped (act : IO Unit) : IO Unit := do
       act
       (IO.Process.exit code : IO Unit)
 
+/-- Write a proof to a file. If the engine that refuted the problem does not say why, then the proof has one step
+that says so. -/
+def writeProof (file : String) (input : ByteArray) (proof : Option (Unit → Eremos.Proof)) : IO Unit := do
+  let proof := (proof.map (· ())).getD (.todo {} "engine")
+  match Eremos.ProofPrinter.print input proof with
+  | .ok lines => IO.FS.withFile file .write fun h => do for line in lines do h.putStrLn line
+  | .error e => IO.eprintln s!"eremos: no proof: {e}"
+
 def main (args : List String) : IO UInt32 := do
   let start ← IO.monoNanosNow
   if args == ["--help"] then
@@ -67,14 +79,18 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"eremos: {e}"
     return 2
   let stdout ← IO.getStdout
+  let proof ← IO.mkRef (none : Option (Unit → Eremos.Proof))
   let print (line : String) : IO Unit := do
     stdout.putStrLn line
     stdout.flush
+    if line == "unsat" then
+      if let some file := options.proof then writeProof file input (← proof.get)
   let statistics ← IO.mkRef { file := options.file, start : Eremos.Statistics }
   let printStatistics (stopped : Bool) : IO Unit := do
     for line in (← statistics.get).lines (← IO.monoNanosNow) stopped do IO.eprintln line
   if options.stats then whenStopped (printStatistics true)
   let tell (e : Eremos.Event) : IO Unit := do
+    if options.proof.isSome && e.proof.isSome then proof.set e.proof
     if options.trace || options.stats then
       let now ← IO.monoNanosNow
       if options.trace then

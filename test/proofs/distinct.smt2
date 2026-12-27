@@ -1,0 +1,10 @@
+; `distinct` is one term at the top of an assertion, and says something about each pair elsewhere.
+(set-logic QF_UF)
+(declare-sort U 0)
+(declare-const a U)
+(declare-const b U)
+(declare-const c U)
+(declare-const p Bool)
+(assert (distinct a b c))
+(assert (or (= a c) (let ((d b)) (not (distinct a d c))) (and p (not p))))
+(check-sat)

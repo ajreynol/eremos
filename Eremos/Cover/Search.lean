@@ -2,6 +2,7 @@ import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
 import Eremos.Cover.Core
 import Eremos.Cover.Definitions
+import Eremos.Cover.Explain
 import Eremos.Cover.Game
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
@@ -3658,15 +3659,16 @@ def certifyWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) :
   return if verdict matches .refuted then some (m, c) else none
 
 /-- What to tell when evidence with this many steps has been checked. -/
-def tellCheck (accepted : Bool) (steps : Nat) : Traced Unit :=
-  tell { part := "check", words := [("accepted", toString accepted)], counts := [("checked", steps)] }
+def tellCheck (accepted : Bool) (steps : Nat) (proof : Option (Unit → Proof) := none) : Traced Unit :=
+  tell { part := "check", words := [("accepted", toString accepted)], counts := [("checked", steps)], proof }
 
 /-- What a search shows, after checking it. -/
 def conclude (p : Problem) : Verdict × Graph × Search → Traced Claim
   | (.refuted, g, s) => do
     let q := p.extend (g.nodes.extract p.nodes.size)
     let accepted := q.wellFormed && check q g.index s.steps
-    tellCheck accepted s.steps.size
+    let steps := s.steps
+    tellCheck accepted steps.size (if accepted then some fun _ => Explain.proof q steps else none)
     return if accepted then .unsat else .unknown "the refutation was rejected"
   | (.model m none, _) => return .candidate m
   | (.model m (some c), _) => do

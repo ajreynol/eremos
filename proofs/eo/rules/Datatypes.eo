@@ -1,0 +1,81 @@
+(include "../programs/Datatypes.eo")
+
+; rule: split
+; args:
+; - t D: A term of the type of a datatype.
+; conclusion: One of the constructors builds it.
+; sound: Each value of a datatype is built by one of its constructors.
+(declare-rule split ((D Type) (t D))
+  :args (t)
+  :conclusion ($testers (eo::dt_constructors (eo::typeof t)) t)
+)
+
+; rule: built
+; args:
+; - F Bool: This says that a constructor builds an application of itself.
+; conclusion: It does.
+; sound: This is what the formula means.
+(declare-rule built ((D Type) (C Type) (c C) (t D))
+  :args ((is c t))
+  :requires
+    (((eo::eq ($head t) c) true)
+     (($is_constructor c (eo::typeof t)) true))
+  :conclusion (is c t)
+)
+
+; rule: select_built
+; args:
+; - E Bool: >
+;   The equation of what a selector gives for an application of its constructor,
+;   and the argument there.
+; conclusion: The equation holds.
+; sound: This is what the selector means.
+(declare-rule select_built
+  ((D Type) (S Type) (T Type) (s S) (t D) (a T))
+  :args ((= (s t) a))
+  :requires
+    ((($is_constructor ($head t) (eo::typeof t)) true)
+     ((eo::list_nth eo::List::cons ($fields t eo::List::nil)
+        (eo::list_find eo::List::cons (eo::dt_selectors ($head t)) s))
+      a))
+  :conclusion (= (s t) a)
+)
+
+; rule: same_field
+; premises:
+; - E Bool: An equation of two applications of one constructor.
+; args:
+; - i N: The index of an argument.
+; conclusion: The arguments with this index are equal.
+; sound: >
+;   A constructor builds different values from different arguments.
+(declare-rule same_field ((D Type) (a D) (b D) (N Type) (i N))
+  :premises ((= a b))
+  :args (i)
+  :requires
+    ((($is_constructor ($head a) (eo::typeof a)) true)
+     ((eo::eq ($head a) ($head b)) true))
+  :conclusion
+    (= (eo::list_nth eo::List::cons ($fields a eo::List::nil) (eo::to_z i))
+       (eo::list_nth eo::List::cons ($fields b eo::List::nil) (eo::to_z i)))
+)
+
+; rule: rebuilt
+; premises:
+; - F Bool: This says that a constructor builds a term.
+; args:
+; - E Bool: >
+;   The equation of the term, and the constructor applied to what its selectors
+;   give for the term.
+; conclusion: The equation holds.
+; sound: >
+;   The term is an application of the constructor, and the selectors give the
+;   arguments.
+(declare-rule rebuilt ((D Type) (C Type) (c C) (t D) (s D))
+  :premises ((is c t))
+  :args ((= t s))
+  :requires
+    ((($is_constructor c (eo::typeof t)) true)
+     (($select_all c (eo::dt_selectors c) t) s))
+  :conclusion (= t s)
+)

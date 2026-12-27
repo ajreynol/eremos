@@ -1,0 +1,264 @@
+(include "../programs/Utils.eo")
+(include "../theories/Ints.eo")
+(include "../theories/Reals.eo")
+(include "../theories/ArithBvConv.eo")
+(include "../programs/Facts.eo")
+
+; =============================================
+;  Sums of terms
+;
+; A sum is a list of terms with their coefficients, and a number at the end:
+;   (@sum.term t1 c1 (... (@sum.term tn cn (@sum.number c))))
+; It stands for the real number c1 * t1 + ... + cn * tn + c, where a term that is
+; an integer stands for the real number with the same value. The numbers here are
+; always rational ones. The terms are different, in the order of $compare_var,
+; and no coefficient is 0.
+; =============================================
+
+(declare-const @Sum Type)
+
+(declare-const @sum.number (-> Real @Sum))
+
+(declare-parameterized-const @sum.term ((T Type :implicit))
+  (-> T Real @Sum @Sum))
+
+; program: $sum_add
+; args:
+; - x @Sum: A sum.
+; - y @Sum: A sum.
+; return: x + y.
+(program $sum_add
+  ((T Type) (U Type) (s T) (t U) (a Real) (b Real) (x @Sum) (y @Sum))
+  :signature (@Sum @Sum) @Sum
+  (
+  (($sum_add (@sum.number a) (@sum.number b)) (@sum.number (eo::add a b)))
+  (($sum_add (@sum.number a) (@sum.term t b y))
+    (@sum.term t b ($sum_add (@sum.number a) y)))
+  (($sum_add (@sum.term s a x) (@sum.number b))
+    (@sum.term s a ($sum_add x (@sum.number b))))
+  (($sum_add (@sum.term s a x) (@sum.term s b y))
+    (eo::define ((c (eo::add a b)) (z ($sum_add x y)))
+      (eo::ite (eo::eq c 0/1) z (@sum.term s c z))))
+  (($sum_add (@sum.term s a x) (@sum.term t b y))
+    (eo::ite ($compare_var s t)
+      (@sum.term s a ($sum_add x (@sum.term t b y)))
+      (@sum.term t b ($sum_add (@sum.term s a x) y))))
+  )
+)
+
+; program: $sum_scale_rec
+; args:
+; - k Real: A number other than 0.
+; - x @Sum: A sum.
+; return: k * x.
+(program $sum_scale_rec ((T Type) (t T) (k Real) (a Real) (x @Sum))
+  :signature (Real @Sum) @Sum
+  (
+  (($sum_scale_rec k (@sum.number a)) (@sum.number (eo::mul k a)))
+  (($sum_scale_rec k (@sum.term t a x))
+    (@sum.term t (eo::mul k a) ($sum_scale_rec k x)))
+  )
+)
+
+; define: $sum_scale
+; args:
+; - k Real: A number.
+; - x @Sum: A sum.
+; return: k * x.
+(define $sum_scale ((k Real) (x @Sum))
+  (eo::ite (eo::eq k 0/1) (@sum.number 0/1) ($sum_scale_rec k x)))
+
+; program: $sum_mul
+; args:
+; - x @Sum: A sum.
+; - y @Sum: A sum.
+; - t T: A term that is the product of what these are sums for.
+; return: >
+;   x * y, if one of them is a number. Else the sum that is only t.
+(program $sum_mul ((T Type) (t T) (a Real) (x @Sum) (y @Sum))
+  :signature (@Sum @Sum T) @Sum
+  (
+  (($sum_mul (@sum.number a) y t) ($sum_scale a y))
+  (($sum_mul x (@sum.number a) t) ($sum_scale a x))
+  (($sum_mul x y t)               (@sum.term t 1/1 (@sum.number 0/1)))
+  )
+)
+
+; program: $sum
+; args:
+; - t T: A term, an integer or a real number.
+; return: The sum that it is.
+(program $sum ((T Type) (t T) (a T) (b T :list) (i Int) (m Int) (w (BitVec m)))
+  :signature (T) @Sum
+  (
+  (($sum (ubv_to_int w))
+    (eo::ite (eo::is_bin w)
+      (@sum.number (eo::to_q (eo::to_z w)))
+      (@sum.term (ubv_to_int w) 1/1 (@sum.number 0/1))))
+  (($sum (to_real i)) ($sum i))
+  (($sum (+ a b)) ($sum_add ($sum a) ($sum b)))
+  (($sum (* a b)) ($sum_mul ($sum a) ($sum b) (* a b)))
+  (($sum t)
+    (eo::ite ($is_num t)
+      (@sum.number (eo::to_q t))
+      (@sum.term t 1/1 (@sum.number 0/1))))
+  )
+)
+
+; define: $sum_sub
+; args:
+; - a T: A term.
+; - b T: A term.
+; return: The sum that a - b is.
+(define $sum_sub ((T Type :implicit) (a T) (b T))
+  ($sum_add ($sum a) ($sum_scale_rec -1/1 ($sum b))))
+
+; program: $gcd
+; args:
+; - a Real: A number that is not negative.
+; - b Real: A number that is not negative.
+; return: >
+;   Their greatest common divisor: the greatest number so that both of them are
+;   multiples of it.
+(program $gcd ((a Real) (b Real))
+  :signature (Real Real) Real
+  (
+  (($gcd a 0/1) a)
+  (($gcd a b)
+    ($gcd b (eo::add a (eo::neg (eo::mul b (eo::to_q (eo::to_z (eo::qdiv a b))))))))
+  )
+)
+
+; program: $sum_divisor
+; args:
+; - x @Sum: A sum.
+; - g Real: A number that is not negative.
+; return: The greatest common divisor of g and all coefficients.
+(program $sum_divisor ((T Type) (t T) (a Real) (x @Sum) (g Real))
+  :signature (@Sum Real) Real
+  (
+  (($sum_divisor (@sum.number a) g) g)
+  (($sum_divisor (@sum.term t a x) g)
+    ($sum_divisor x ($gcd (eo::ite (eo::is_neg a) (eo::neg a) a) g)))
+  )
+)
+
+; program: $is_integer
+; args:
+; - x @Sum: A sum.
+; return: true if all of its terms are integers. Else false.
+(program $is_integer ((T Type) (t T) (a Real) (x @Sum))
+  :signature (@Sum) Bool
+  (
+  (($is_integer (@sum.number a)) true)
+  (($is_integer (@sum.term t a x))
+    (eo::ite (eo::eq (eo::typeof t) Int) ($is_integer x) false))
+  )
+)
+
+; program: $sum_round
+; args:
+; - x @Sum: A sum of integers.
+; - strict Bool: Whether it is greater than 0.
+; return: >
+;   The sum with another integer as its number, the smallest one so that x >= 0,
+;   or x > 0, implies that the result is not negative. This does not evaluate if
+;   a coefficient is not an integer.
+(program $sum_round ((T Type) (t T) (a Real) (x @Sum) (strict Bool))
+  :signature (@Sum Bool) @Sum
+  (
+  (($sum_round (@sum.number a) false) (@sum.number (eo::to_q (eo::to_z a))))
+  (($sum_round (@sum.number a) true)
+    (@sum.number
+      (eo::add (eo::neg (eo::to_q (eo::to_z (eo::neg a)))) -1/1)))
+  (($sum_round (@sum.term t a x) strict)
+    (eo::requires (eo::to_q (eo::to_z a)) a
+      (@sum.term t a ($sum_round x strict))))
+  )
+)
+
+; An inequality is a sum, and whether it is greater than 0 or can also be 0.
+(declare-const @Inequality Type)
+
+(declare-const @inequality (-> @Sum Bool @Inequality))
+
+; define: $inequality
+; args:
+; - x @Sum: A sum.
+; - strict Bool: Whether it is greater than 0.
+; return: >
+;   The inequality. If all terms are integers, then it is divided by the greatest
+;   common divisor of its coefficients, and its number is rounded.
+(define $inequality ((x @Sum) (strict Bool))
+  (eo::define ((g ($sum_divisor x 0/1)))
+    (eo::ite (eo::eq g 0/1)
+      (@inequality x strict)
+      (eo::ite ($is_integer x)
+        (@inequality ($sum_round ($sum_scale_rec (eo::qdiv 1/1 g) x) strict) false)
+        (@inequality x strict)))))
+
+; program: $as_inequality
+; args:
+; - F Bool: This compares two numbers.
+; return: The inequality that it is.
+(program $as_inequality ((T Type) (a T) (b T))
+  :signature (Bool) @Inequality
+  (
+  (($as_inequality (<= a b))       ($inequality ($sum_sub b a) false))
+  (($as_inequality (< a b))        ($inequality ($sum_sub b a) true))
+  (($as_inequality (not (<= a b))) ($inequality ($sum_sub a b) true))
+  (($as_inequality (not (< a b)))  ($inequality ($sum_sub a b) false))
+  )
+)
+
+; program: $inequality_add
+; args:
+; - k Real: A number that is not negative.
+; - p @Inequality: An inequality.
+; - q @Inequality: An inequality.
+; return: k times the first inequality plus the second one.
+(program $inequality_add ((k Real) (x @Sum) (y @Sum) (r Bool) (s Bool))
+  :signature (Real @Inequality @Inequality) @Inequality
+  (
+  (($inequality_add k (@inequality x r) (@inequality y s))
+    (eo::ite (eo::eq k 0/1)
+      (@inequality y s)
+      (@inequality ($sum_add ($sum_scale_rec k x) y) (eo::or r s))))
+  )
+)
+
+; program: $combine
+; args:
+; - Fs Bool: Equations and inequalities (and F1 ... Fn).
+; - ws @List: >
+;   A number for each of them. That of an inequality must not be negative.
+; return: The sum of all of them, each times its number.
+(program $combine
+  ((T Type) (a T) (b T) (F Bool) (Fs Bool :list) (W Type) (w W) (ws @List :list))
+  :signature (Bool @List) @Inequality
+  (
+  (($combine true @list.nil) (@inequality (@sum.number 0/1) false))
+  (($combine (and (= a b) Fs) (@list w ws))
+    (eo::requires ($is_arith_type (eo::typeof a)) true
+      ($inequality_add 1/1
+        (@inequality ($sum_scale (eo::to_q w) ($sum_sub b a)) false)
+        ($combine Fs ws))))
+  (($combine (and F Fs) (@list w ws))
+    (eo::requires (eo::is_neg w) false
+      ($inequality_add (eo::to_q w) ($as_inequality F) ($combine Fs ws))))
+  )
+)
+
+; program: $is_false
+; args:
+; - p @Inequality: An inequality.
+; return: true if it is about numbers only and is false. Else false.
+(program $is_false ((c Real) (p @Inequality))
+  :signature (@Inequality) Bool
+  (
+  (($is_false (@inequality (@sum.number c) true))
+    (eo::not (eo::gt c 0/1)))
+  (($is_false (@inequality (@sum.number c) false)) (eo::is_neg c))
+  (($is_false p)                                   false)
+  )
+)

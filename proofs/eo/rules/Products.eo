@@ -1,0 +1,231 @@
+(include "../programs/Facts.eo")
+(include "../programs/Linear.eo")
+(include "../programs/Reading.eo")
+
+; A product of several terms is a term in a sum here: the list of these terms, in
+; the order of $compare_var.
+
+; program: $merge
+; args:
+; - x @List: A list in the order of $compare_var.
+; - y @List: A list in the order of $compare_var.
+; return: The list with the elements of both, in this order.
+(program $merge
+  ((T Type) (U Type) (s T) (t U) (x @List :list) (y @List :list))
+  :signature (@List @List) @List
+  (
+  (($merge @list.nil y) y)
+  (($merge x @list.nil) x)
+  (($merge (@list s x) (@list t y))
+    (eo::ite ($compare_var t s)
+      (eo::cons @list t ($merge (@list s x) y))
+      (eo::cons @list s ($merge x (@list t y)))))
+  )
+)
+
+; program: $sum_product
+; args:
+; - p @List: The terms of a product.
+; - a Real: A number other than 0.
+; - y @Sum: A sum of products.
+; return: a times this product times y.
+(program $sum_product ((p @List) (q @List) (a Real) (b Real) (y @Sum))
+  :signature (@List Real @Sum) @Sum
+  (
+  (($sum_product p a (@sum.number b))
+    (eo::ite (eo::eq b 0/1)
+      (@sum.number 0/1)
+      (@sum.term p (eo::mul a b) (@sum.number 0/1))))
+  (($sum_product p a (@sum.term q b y))
+    ($sum_add
+      (@sum.term ($merge p q) (eo::mul a b) (@sum.number 0/1))
+      ($sum_product p a y)))
+  )
+)
+
+; program: $sum_times
+; args:
+; - x @Sum: A sum of products.
+; - y @Sum: A sum of products.
+; return: x * y.
+(program $sum_times ((p @List) (a Real) (x @Sum) (y @Sum))
+  :signature (@Sum @Sum) @Sum
+  (
+  (($sum_times (@sum.number a) y) ($sum_scale a y))
+  (($sum_times (@sum.term p a x) y)
+    ($sum_add ($sum_product p a y) ($sum_times x y)))
+  )
+)
+
+; program: $expand
+; args:
+; - t T: A term, an integer or a real number.
+; return: The sum of products that it is.
+(program $expand ((T Type) (t T) (a T) (b T :list))
+  :signature (T) @Sum
+  (
+  (($expand (+ a b)) ($sum_add ($expand a) ($expand b)))
+  (($expand (* a b)) ($sum_times ($expand a) ($expand b)))
+  (($expand t)
+    (eo::ite ($is_num t)
+      (@sum.number (eo::to_q t))
+      (@sum.term (@list t) 1/1 (@sum.number 0/1))))
+  )
+)
+
+; rule: same_polynomial
+; args:
+; - E Bool: An equation of two integers, or of two real numbers.
+; conclusion: It holds.
+; sound: Both sides are the same sum of products.
+(declare-rule same_polynomial ((T Type) (a T) (b T))
+  :args ((= a b))
+  :requires
+    ((($is_arith_type (eo::typeof a)) true)
+     (($expand a) ($expand b)))
+  :conclusion (= a b)
+)
+
+; program: $positive
+; args:
+; - F Bool: This compares two numbers.
+; return: >
+;   A sum that is not negative because of that. For integers, a > b says the same
+;   as a - b - 1 >= 0.
+(program $positive ((T Type) (a T) (b T))
+  :signature (Bool) @Sum
+  (
+  (($positive (<= a b)) ($sum_sub b a))
+  (($positive (< a b))  ($sum_sub b a))
+  (($positive (not (<= a b)))
+    (eo::ite (eo::eq (eo::typeof a) Int)
+      ($sum_add ($sum_sub a b) (@sum.number -1/1))
+      ($sum_sub a b)))
+  (($positive (not (< a b))) ($sum_sub a b))
+  )
+)
+
+; program: $expand_sum
+; args:
+; - x @Sum: A sum of terms.
+; return: The sum of products that it is.
+(program $expand_sum ((T Type) (t T) (a Real) (x @Sum))
+  :signature (@Sum) @Sum
+  (
+  (($expand_sum (@sum.number a)) (@sum.number a))
+  (($expand_sum (@sum.term t a x))
+    ($sum_add ($sum_scale a ($expand t)) ($expand_sum x)))
+  )
+)
+
+; rule: multiply
+; premises:
+; - F Bool: An inequality.
+; - G Bool: An inequality.
+; args:
+; - t T: A term.
+; conclusion: t is not negative.
+; sound: >
+;   Each premise says that a sum is not negative, and t is the product of both.
+(declare-rule multiply ((T Type) (F Bool) (G Bool) (t T) (U Type) (z U))
+  :premises (F G)
+  :args ((<= z t))
+  :requires
+    ((($is_num z) true)
+     ((eo::to_q z) 0/1)
+     (($sum_times ($expand_sum ($positive F)) ($expand_sum ($positive G)))
+      ($expand t)))
+  :conclusion (<= z t)
+)
+
+; define: $corner_sum
+; args:
+; - k T: A number.
+; - m T: A number.
+; - a T: A term.
+; - b T: A term.
+; return: m * a + k * b - k * m.
+(define $corner_sum ((T Type :implicit) (k T) (m T) (a T) (b T))
+  (eo::requires (eo::and ($is_num k) ($is_num m)) true
+    ($join + ($join + ($join * m a) ($join * k b)) (eo::neg (eo::mul k m)))))
+
+; program: $corner
+; args:
+; - F Bool: This compares a and a number k.
+; - G Bool: This compares b and a number m.
+; - a T: A term.
+; - b T: A term.
+; return: >
+;   (a - k) * (b - m) >= 0 for lower bounds k and m, or for two upper ones, and
+;   (a - k) * (b - m) <= 0 for one of each kind, as a bound of a * b. If both F
+;   and G are strict, then so is the bound.
+(program $corner ((T Type) (a T) (b T) (k T) (m T))
+  :signature (Bool Bool T T) Bool
+  (
+  (($corner (<= k a) (<= m b) a b) (<= ($corner_sum k m a b) ($join * a b)))
+  (($corner (<= a k) (<= b m) a b) (<= ($corner_sum k m a b) ($join * a b)))
+  (($corner (<= k a) (<= b m) a b) (<= ($join * a b) ($corner_sum k m a b)))
+  (($corner (<= a k) (<= m b) a b) (<= ($join * a b) ($corner_sum k m a b)))
+  (($corner (< k a) (< m b) a b) (not (<= ($join * a b) ($corner_sum k m a b))))
+  (($corner (< a k) (< b m) a b) (not (<= ($join * a b) ($corner_sum k m a b))))
+  (($corner (< k a) (< b m) a b) (not (<= ($corner_sum k m a b) ($join * a b))))
+  (($corner (< a k) (< m b) a b) (not (<= ($corner_sum k m a b) ($join * a b))))
+  )
+)
+
+; rule: corner
+; premises:
+; - F Bool: A number is a bound of a.
+; - G Bool: A number is a bound of b.
+; args:
+; - a T: A term.
+; - b T: A term.
+; conclusion: A bound of a * b.
+; sound: >
+;   The signs of a - k and b - m are known, and so is that of their product. If
+;   neither of them can be zero, then the product is not zero.
+(declare-rule corner ((T Type) (F Bool) (G Bool) (a T) (b T))
+  :premises (F G)
+  :args (a b)
+  :conclusion ($corner F G a b)
+)
+
+; rule: square
+; args:
+; - t Int: A product (* a b) of integers, where a and b are the same sum.
+; - k Int: A number.
+; conclusion: a * b is at least (2 * k + 1) * a - k * (k + 1).
+; sound: >
+;   (a - k) * (a - k - 1) is not negative for an integer a, because there is
+;   none between k and k + 1.
+(declare-rule square ((a Int) (b Int) (k Int))
+  :args ((* a b) k)
+  :requires (((eo::and (eo::is_z k) (eo::eq ($sum a) ($sum b))) true))
+  :conclusion
+    (<= ($join + ($join * (eo::add k k 1) a)
+          (eo::neg (eo::mul k (eo::add k 1))))
+      (* a b))
+)
+
+; rule: square_low
+; args:
+; - a T: A term.
+; - b T: A term that is the same sum.
+; conclusion: a * b is not negative.
+; sound: No square is negative.
+(declare-rule square_low ((T Type) (a T) (b T))
+  :args (a b)
+  :requires ((($sum a) ($sum b)))
+  :conclusion (<= ($arith_mk_zero (eo::typeof a)) ($join * a b))
+)
+
+; rule: divided
+; args:
+; - t Real: A term (/ a k), where k is a number other than 0.
+; conclusion: a is k times this.
+; sound: This is what dividing by a number other than 0 means.
+(declare-rule divided ((a Real) (k Real))
+  :args ((/ a k))
+  :requires (((eo::and (eo::is_q k) (eo::not (eo::eq k 0/1))) true))
+  :conclusion (= a ($join * k (/ a k)))
+)

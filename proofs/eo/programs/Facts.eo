@@ -1,0 +1,312 @@
+(include "../theories/Builtin.eo")
+(include "../theories/Arith.eo")
+(include "../theories/BitVectors.eo")
+(include "../theories/Datatypes.eo")
+(include "../theories/Strings.eo")
+
+; =============================================
+;  Facts and covers
+;
+; A fact is a formula about one term t. It is one of these, or the opposite of
+; the last three:
+;   t, (not t)               t is a formula that does not start with not
+;   (<= n t), (<= t n)       n is a number, and also with <
+;   (is c t)                 c is a constructor
+;   (= t s)                  s is a string or a bit-vector that is given
+; Every other formula is also a fact, about itself. A fact never starts with two
+; negations.
+;
+; A cover is a list of facts (or F1 ... Fn). One of them holds.
+; =============================================
+
+; program: $norm
+; args:
+; - t T: A term.
+; return: >
+;   The term. If it is a formula that starts with negations, then without each
+;   pair of these.
+(program $norm ((T Type) (F Bool) (t T))
+  :signature (T) T
+  (
+  (($norm (not (not F))) ($norm F))
+  (($norm t)             t)
+  )
+)
+
+; program: $not
+; args:
+; - F Bool: A formula.
+; return: The formula that says the opposite, without a double negation.
+(program $not ((F Bool))
+  :signature (Bool) Bool
+  (
+  (($not (not F)) ($norm F))
+  (($not F)       (not F))
+  )
+)
+
+; define: $is_num
+; args:
+; - t T: A term.
+; return: true iff t is a number.
+(define $is_num ((T Type :implicit) (t T)) (eo::or (eo::is_z t) (eo::is_q t)))
+
+; define: $gt
+; args:
+; - a T: A term.
+; - b U: A term.
+; return: true iff a and b are numbers and a is greater than b.
+(define $gt ((T Type :implicit) (U Type :implicit) (a T) (b U))
+  (eo::ite (eo::and ($is_num a) ($is_num b))
+    (eo::gt (eo::to_q a) (eo::to_q b))
+    false))
+
+; define: $ge
+; args:
+; - a T: A term.
+; - b U: A term.
+; return: true iff a and b are numbers and a is not less than b.
+(define $ge ((T Type :implicit) (U Type :implicit) (a T) (b U))
+  (eo::ite (eo::and ($is_num a) ($is_num b))
+    (eo::not (eo::gt (eo::to_q b) (eo::to_q a)))
+    false))
+
+; define: $is_constructor
+; args:
+; - c C: A term.
+; - D Type: The type of a datatype.
+; return: true iff c is a constructor of D.
+(define $is_constructor ((C Type :implicit) (c C) (D Type))
+  (eo::not (eo::is_neg (eo::list_find eo::List::cons (eo::dt_constructors D) c))))
+
+; define: $are_different_constructors
+; args:
+; - c C1: A term.
+; - d C2: A term.
+; - D Type: The type of a datatype.
+; return: true iff c and d are constructors of D, and not the same one.
+(define $are_different_constructors
+  ((C1 Type :implicit) (C2 Type :implicit) (c C1) (d C2) (D Type))
+  (eo::ite (eo::eq c d)
+    false
+    (eo::and ($is_constructor c D) ($is_constructor d D))))
+
+; define: $are_different_literals
+; args:
+; - a T: A term.
+; - b T: A term of the same type.
+; return: true iff both are strings or bit-vectors that are given, and different.
+(define $are_different_literals ((T Type :implicit) (a T) (b T))
+  (eo::ite
+    (eo::or (eo::and (eo::is_str a) (eo::is_str b))
+      (eo::and (eo::is_bin a) (eo::is_bin b)))
+    (eo::not (eo::eq a b))
+    false))
+
+; program: $excludes
+; args:
+; - F Bool: A fact.
+; - G Bool: A fact.
+; return: >
+;   true if F is a lower bound of a term, and G an upper bound that is below it,
+;   or if they say for one term that it has different constructors or that it is
+;   different strings or bit-vectors. Else false.
+(program $excludes
+  ((T Type) (t T) (a T) (b T) (C1 Type) (C2 Type) (c C1) (d C2))
+  :signature (Bool Bool) Bool
+  (
+  (($excludes (<= a t) (<= t b)) ($gt a b))
+  (($excludes (<= a t) (< t b))  ($ge a b))
+  (($excludes (< a t) (<= t b))  ($ge a b))
+  (($excludes (< a t) (< t b))   ($ge a b))
+  (($excludes (is c t) (is d t))
+    ($are_different_constructors c d (eo::typeof t)))
+  (($excludes (= t a) (= t b))   ($are_different_literals a b))
+  (($excludes a b)               false)
+  )
+)
+
+; program: $conflict
+; args:
+; - F Bool: A fact.
+; - G Bool: A fact.
+; return: true if F and G cannot both hold, for one of the reasons known here.
+(program $conflict ((F Bool) (G Bool))
+  :signature (Bool Bool) Bool
+  (
+  (($conflict F (not F)) true)
+  (($conflict (not F) F) true)
+  (($conflict F G)       (eo::ite ($excludes F G) true ($excludes G F)))
+  )
+)
+
+; program: $opposite
+; args:
+; - F Bool: A fact.
+; return: >
+;   The fact that holds whenever F does not. For a bound, that is a bound again,
+;   and for a bit, the other value.
+(program $opposite ((T Type) (F Bool) (a T) (b T) (t (BitVec 1)))
+  :signature (Bool) Bool
+  (
+  (($opposite (<= a b))
+    (eo::ite (eo::is_z a)
+      (<= b (eo::add a -1))
+    (eo::ite (eo::is_z b)
+      (<= (eo::add b 1) a)
+      (< b a))))
+  (($opposite (< a b))   (<= b a))
+  (($opposite (= t #b0)) (= t #b1))
+  (($opposite (= t #b1)) (= t #b0))
+  (($opposite F)         ($not F))
+  )
+)
+
+; program: $compares_numbers
+; args:
+; - F Bool: A fact.
+; return: true if F compares two numbers that are given. Else false.
+(program $compares_numbers ((T Type) (F Bool) (a T) (b T))
+  :signature (Bool) Bool
+  (
+  (($compares_numbers (<= a b)) (eo::and ($is_num a) ($is_num b)))
+  (($compares_numbers (< a b))  (eo::and ($is_num a) ($is_num b)))
+  (($compares_numbers F)        false)
+  )
+)
+
+; program: $holds
+; args:
+; - F Bool: A fact for which $compares_numbers is true.
+; return: Whether F is true.
+(program $holds ((T Type) (a T) (b T))
+  :signature (Bool) Bool
+  (
+  (($holds (<= a b)) ($ge b a))
+  (($holds (< a b))  ($gt b a))
+  )
+)
+
+; define: $are_opposites
+; args:
+; - F Bool: A fact.
+; - G Bool: A fact.
+; return: >
+;   true if F holds iff G does not, for one of the reasons known here. A fact
+;   that compares two numbers is a bound of each of them, so there it only counts
+;   which one is true.
+(define $are_opposites ((F Bool) (G Bool))
+  (eo::ite (eo::or (eo::eq F ($not G)) (eo::eq F ($opposite G)))
+    true
+    (eo::ite (eo::and ($compares_numbers F) ($compares_numbers G))
+      (eo::not (eo::eq ($holds F) ($holds G)))
+      false)))
+
+; program: $implies
+; args:
+; - F Bool: A fact.
+; - G Bool: A fact about the same term.
+; return: true if F implies G, for one of the reasons known here. Else false.
+(program $implies
+  ((T Type) (F Bool) (G Bool) (t T) (a T) (b T)
+    (C1 Type) (C2 Type) (c C1) (d C2))
+  :signature (Bool Bool) Bool
+  (
+  (($implies F F)                     true)
+  (($implies (< a t) (<= a t))        true)
+  (($implies (<= a t) (<= b t))       ($ge a b))
+  (($implies (<= t a) (<= t b))       ($ge b a))
+  (($implies (< a t) (<= b t))        ($ge a b))
+  (($implies (< t a) (<= t b))        ($ge b a))
+  (($implies (< a t) (< b t))         ($ge a b))
+  (($implies (< t a) (< t b))         ($ge b a))
+  (($implies (<= a t) (< b t))        ($gt a b))
+  (($implies (<= t a) (< t b))        ($gt b a))
+  (($implies (is c t) (not (is d t)))
+    ($are_different_constructors c d (eo::typeof t)))
+  (($implies (= t a) (not (= t b)))   ($are_different_literals a b))
+  (($implies F G)                     false)
+  )
+)
+
+; program: $all_norm
+; args:
+; - Fs Bool: Formulas (or F1 ... Fn) or (and F1 ... Fn).
+; return: The same list, with each formula as a fact.
+(program $all_norm ((F Bool) (Fs Bool :list))
+  :signature (Bool) Bool
+  (
+  (($all_norm (or F Fs))  (_ or ($norm F) ($all_norm Fs)))
+  (($all_norm (and F Fs)) (_ and ($norm F) ($all_norm Fs)))
+  (($all_norm Fs)         Fs)
+  )
+)
+
+; program: $opposites
+; args:
+; - Fs Bool: Formulas (and F1 ... Fn).
+; return: The cover (or G1 ... Gn), where each G is the opposite of an F.
+(program $opposites ((F Bool) (Fs Bool :list))
+  :signature (Bool) Bool
+  (
+  (($opposites true)       false)
+  (($opposites (and F Fs)) (_ or ($not F) ($opposites Fs)))
+  )
+)
+
+; program: $all_opposites
+; args:
+; - Fs Bool: Formulas (or F1 ... Fn).
+; return: The formulas (and G1 ... Gn), where each G is the opposite of an F.
+(program $all_opposites ((F Bool) (Fs Bool :list))
+  :signature (Bool) Bool
+  (
+  (($all_opposites false)     true)
+  (($all_opposites (or F Fs)) (_ and ($not F) ($all_opposites Fs)))
+  )
+)
+
+; program: $as_cover
+; args:
+; - F Bool: A formula.
+; return: The facts of which one has to hold for F to hold, as a cover.
+(program $as_cover ((F Bool) (Fs Bool :list))
+  :signature (Bool) Bool
+  (
+  (($as_cover false)            false)
+  (($as_cover (or F Fs))        ($all_norm (or F Fs)))
+  (($as_cover (not (and F Fs))) ($opposites (and F Fs)))
+  (($as_cover F)                (or ($norm F)))
+  )
+)
+
+; program: $as_all
+; args:
+; - F Bool: A formula.
+; return: The facts that all have to hold for F to hold, as a conjunction.
+(program $as_all ((F Bool) (Fs Bool :list))
+  :signature (Bool) Bool
+  (
+  (($as_all (and F Fs))      ($all_norm (and F Fs)))
+  (($as_all (not (or F Fs))) ($all_opposites (or F Fs)))
+  (($as_all F)               (and ($norm F)))
+  )
+)
+
+; program: $without
+; args:
+; - C Bool: A cover.
+; - Fs Bool: >
+;   Facts (and F1 ... Fn). Each conflicts with one member of C, in the same
+;   order.
+; return: The members of C with which none of the facts conflicts.
+(program $without ((G Bool) (C Bool :list) (F Bool) (Fs Bool :list))
+  :signature (Bool Bool) Bool
+  (
+  (($without C true) C)
+  (($without (or G C) (and F Fs))
+    (eo::ite ($conflict G F)
+      ($without C Fs)
+      (_ or G ($without C (and F Fs)))))
+  )
+)

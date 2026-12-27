@@ -1,6 +1,9 @@
 # Lake build outputs and fetched dependencies (both projects)
 .lake/
 
+# Ethos, which scripts/get-ethos.sh builds
+.ethos/
+
 # Untracked working space
 scratch/
 *.local.md

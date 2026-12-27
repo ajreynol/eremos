@@ -1,0 +1,95 @@
+(include "../programs/Facts.eo")
+(include "../theories/Sets.eo")
+
+; program: $member
+; args:
+; - t Bool: A formula (set.member x s), where s is an operator applied to others.
+; return: The same in terms of the arguments of the operator.
+(program $member ((T Type) (x T) (a (Set T)) (b (Set T)))
+  :signature (Bool) Bool
+  (
+  (($member (set.member x (set.union a b)))
+    (or (set.member x a) (set.member x b)))
+  (($member (set.member x (set.inter a b)))
+    (and (set.member x a) (set.member x b)))
+  (($member (set.member x (set.minus a b)))
+    (and (set.member x a) (not (set.member x b))))
+  )
+)
+
+; rule: member
+; args:
+; - t Bool: A formula (set.member x s), where s is an operator applied to others.
+; conclusion: It is equal to what $member says.
+; sound: This is what union, intersection and difference mean.
+(declare-rule member ((t Bool))
+  :args (t)
+  :conclusion (= t ($member t))
+)
+
+; rule: member_empty
+; args:
+; - t Bool: A formula (set.member x s), where s is the empty set.
+; conclusion: It is false.
+; sound: Nothing is in the empty set.
+(declare-rule member_empty ((T Type) (x T) (s (Set T)))
+  :args ((set.member x s))
+  :requires (((eo::eq s (as set.empty (eo::typeof s))) true))
+  :conclusion (not (set.member x s))
+)
+
+; rule: member_singleton
+; args:
+; - t Bool: A formula (set.member x (set.singleton y)).
+; - F Bool: The equation of x and y, or of y and x.
+; conclusion: These are equal.
+; sound: Only y is in the set.
+(declare-rule member_singleton ((T Type) (x T) (y T) (F Bool))
+  :args ((set.member x (set.singleton y)) F)
+  :requires (((eo::or (eo::eq F (= x y)) (eo::eq F (= y x))) true))
+  :conclusion (= (set.member x (set.singleton y)) F)
+)
+
+; rule: member_itself
+; args:
+; - x T: A term.
+; conclusion: It is in the set that only has this element.
+; sound: This is what set.singleton means.
+(declare-rule member_itself ((T Type) (x T))
+  :args (x)
+  :conclusion (set.member x (set.singleton x))
+)
+
+; rule: sets_differ
+; args:
+; - E Bool: An equation of two sets.
+; conclusion: >
+;   The equation holds, or the term that stands for an element that is only in
+;   one of the sets is in one and not in the other.
+; sound: >
+;   Sets with the same elements are equal. If they are not, then there is such
+;   an element, and that is what the term stands for.
+(declare-rule sets_differ ((T Type) (a (Set T)) (b (Set T)))
+  :args ((= a b))
+  :conclusion
+    (or (= a b)
+      (not (= (set.member (@sets_deq_diff a b) a)
+              (set.member (@sets_deq_diff a b) b))))
+)
+
+; rule: is_singleton
+; args:
+; - t Bool: A formula (set.is_singleton a).
+; - z T: The empty set.
+; conclusion: >
+;   It holds iff a is the set that only has the element that the term for an
+;   element that is only in a or only in the empty set stands for.
+; sound: >
+;   If a has exactly one element, then this is the only one that is in a and
+;   not in the empty set. A set with one element is one.
+(declare-rule is_singleton ((T Type) (a (Set T)) (z (Set T)))
+  :args ((set.is_singleton a) z)
+  :requires (((eo::eq z (as set.empty (eo::typeof z))) true))
+  :conclusion
+    (= (set.is_singleton a) (= a (set.singleton (@sets_deq_diff a z))))
+)

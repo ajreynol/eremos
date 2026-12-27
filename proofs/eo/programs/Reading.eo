@@ -1,0 +1,319 @@
+(include "../programs/Binders.eo")
+(include "../programs/Facts.eo")
+(include "../programs/Quantifiers.eo")
+(include "../theories/Ints.eo")
+(include "../theories/Reals.eo")
+(include "../theories/Arrays.eo")
+(include "../theories/BitVectors.eo")
+(include "../theories/Sets.eo")
+
+; =============================================
+;  Reading assertions
+;
+; The other rules know few operators. An assertion of a script is turned into a
+; formula with only those that means the same:
+;   - and, or, + and * have two arguments, and longer lists are nested to the
+;     left.
+;   - Of the comparisons, only <= is left. (< a b) is (not (<= b a)).
+;   - A quantifier binds one variable, whose name says how many are bound further
+;     out. (exists ..) is (not (forall .. (not ..))).
+;   - A number with a sign is one literal.
+; =============================================
+
+; program: $digits
+; args:
+; - n Int: A number that is not negative.
+; return: Its decimal digits.
+(program $digits ((n Int))
+  :signature (Int) String
+  (
+  (($digits n)
+    (eo::ite (eo::gt 10 n)
+      (eo::to_str (eo::add 48 n))
+      (eo::concat ($digits (eo::zdiv n 10))
+        (eo::to_str (eo::add 48 (eo::zmod n 10))))))
+  )
+)
+
+; define: $level_var
+; args:
+; - d Int: How many variables are bound further out.
+; - T Type: A type.
+; return: The variable of this type.
+(define $level_var ((d Int) (T Type))
+  (eo::var (eo::concat "@v" ($digits d)) T))
+
+; program: $join
+; args:
+; - f (-> T T T): An operator on lists, such as and.
+; - a T: A term.
+; - b T: A term.
+; return: The operator applied to these two.
+(program $join ((T Type) (f (-> T T T)) (a T) (b T))
+  :signature ((-> T T T) T T) T
+  (
+  (($join f a b) (_ f a (_ f b (eo::nil f (eo::typeof a)))))
+  )
+)
+
+; program: $negative
+; args:
+; - t T: A term, an integer or a real number.
+; return: What -t is read as.
+(program $negative ((T Type) (t T))
+  :signature (T) T
+  (
+  (($negative t)
+    (eo::ite ($is_num t)
+      (eo::neg t)
+      ($join * (eo::neg ($arith_mk_one (eo::typeof t))) t)))
+  )
+)
+
+; program: $as_real
+; args:
+; - t T: A term, an integer or a real number.
+; return: The same number as a real one.
+(program $as_real ((T Type) (t T))
+  :signature (T) Real
+  (
+  (($as_real t)
+    (eo::ite (eo::eq (eo::typeof t) Real)
+      t
+      (eo::ite (eo::is_z t) (eo::to_q t) (to_real t))))
+  )
+)
+
+; program: $ratio
+; args:
+; - a Real: A term.
+; - b Real: A term.
+; return: What a / b is read as. By a number other than 0, that is a product.
+(program $ratio ((a Real) (b Real))
+  :signature (Real Real) Real
+  (
+  (($ratio a b)
+    (eo::ite (eo::is_q b)
+      (eo::ite (eo::eq b 0/1)
+        (/ a b)
+        (eo::ite (eo::is_q a)
+          (eo::qdiv a b)
+          ($join * (eo::qdiv 1/1 b) a)))
+      (/ a b)))
+  )
+)
+
+; program: $is_free_sort
+; args:
+; - T Type: A type.
+; return: true iff a script declares it as a sort without saying what it is.
+(program $is_free_sort ((T Type) (U Type) (n Int))
+  :signature (Type) Bool
+  (
+  (($is_free_sort Bool)        false)
+  (($is_free_sort Int)         false)
+  (($is_free_sort Real)        false)
+  (($is_free_sort String)      false)
+  (($is_free_sort (BitVec n))  false)
+  (($is_free_sort (Array T U)) false)
+  (($is_free_sort (Set T))     false)
+  (($is_free_sort T)           (eo::not (eo::is_ok (eo::dt_constructors T))))
+  )
+)
+
+; program: $not_equal
+; args:
+; - t T: A term.
+; - ts (@TList T): Terms.
+; - Fs Bool: Formulas (and F1 ... Fn).
+; return: The formulas that say that t is none of the terms, and then these.
+(program $not_equal ((T Type) (t T) (s T) (ts (@TList T) :list) (Fs Bool))
+  :signature (T (@TList T) Bool) Bool
+  (
+  (($not_equal t (@tlist s ts) Fs)
+    (_ and (not (= t s)) ($not_equal t ts Fs)))
+  (($not_equal t (@tlist.nil T) Fs) Fs)
+  )
+)
+
+; program: $all_pairs
+; args:
+; - ts (@TList T): Terms.
+; return: >
+;   The formulas (and F1 ... Fn) that say for each pair of these that they are not
+;   equal.
+(program $all_pairs ((T Type) (t T) (ts (@TList T) :list))
+  :signature ((@TList T)) Bool
+  (
+  (($all_pairs (@tlist t ts))  ($not_equal t ts ($all_pairs ts)))
+  (($all_pairs (@tlist.nil T)) true)
+  )
+)
+
+; program: $nest
+; args:
+; - f (-> T T T): An operator on lists, such as and.
+; - a T: A term.
+; - ts T: A list for this operator.
+; return: >
+;   The operator applied to a and all terms of the list, nested to the left, with
+;   two arguments each time.
+(program $nest ((T Type) (f (-> T T T)) (a T) (t T) (ts T :list))
+  :signature ((-> T T T) T T) T
+  (
+  (($nest f a (f t ts)) ($nest f ($join f a t) ts))
+  (($nest f a ts)
+    (eo::requires ts (eo::nil f (eo::typeof a)) a))
+  )
+)
+
+; program: $conjunction
+; args:
+; - Fs Bool: Formulas (and F1 ... Fn).
+; return: The formula that says that all of them hold, nested to the left.
+(program $conjunction ((F Bool) (Fs Bool :list))
+  :signature (Bool) Bool
+  (
+  (($conjunction true)       true)
+  (($conjunction (and F Fs)) ($nest and F Fs))
+  )
+)
+
+; note: This is a forward declaration of $read below.
+(program $read ((T Type)) :signature (T Int @List) T)
+
+; program: $read_list
+; args:
+; - ts (@TList T): Terms.
+; - d Int: See $read.
+; - env @List: See $read.
+; return: What each of the terms is read as.
+(program $read_list
+  ((T Type) (t T) (ts (@TList T) :list) (d Int) (env @List))
+  :signature ((@TList T) Int @List) (@TList T)
+  (
+  (($read_list (@tlist t ts) d env)
+    (_ @tlist ($read t d env) ($read_list ts d env)))
+  (($read_list (@tlist.nil T) d env) (@tlist.nil T))
+  )
+)
+
+; program: $read_nary
+; args:
+; - f (-> T T T): An operator on lists, such as and.
+; - t T: A list for this operator.
+; - d Int: See $read.
+; - env @List: See $read.
+; return: The list of what each of its terms is read as.
+(program $read_nary
+  ((T Type) (f (-> T T T)) (t T) (ts T :list) (d Int) (env @List))
+  :signature ((-> T T T) T Int @List) T
+  (
+  (($read_nary f (f t ts) d env)
+    (_ f ($read t d env) ($read_nary f ts d env)))
+  (($read_nary f ts d env) (eo::requires ts (eo::nil f (eo::typeof ts)) ts))
+  )
+)
+
+; program: $nest_all
+; args:
+; - f (-> T T T): An operator on lists, such as and.
+; - t T: A list for this operator that is not empty.
+; return: >
+;   The same, nested to the left. If the list has one term, then this is there
+;   twice, or it is a sum or a product and only the term is left.
+(program $nest_all ((T Type) (f (-> T T T)) (t T) (ts T :list) (F Bool))
+  :signature ((-> T T T) T) T
+  (
+  (($nest_all and (and F))  (and F F))
+  (($nest_all or (or F))    (or F F))
+  (($nest_all f (f t ts))   ($nest f t ts))
+  )
+)
+
+; program: $read_forall
+; args:
+; - xs @List: Variables.
+; - F Bool: A formula.
+; - negated Bool: Whether to say that the formula is false.
+; - d Int: See $read.
+; - env @List: See $read.
+; return: >
+;   What the formula that F is true for all values of the variables is read as, or
+;   that it is false for all of them.
+(program $read_forall
+  ((T Type) (x T) (xs @List :list) (F Bool) (negated Bool) (d Int) (env @List))
+  :signature (@List Bool Bool Int @List) Bool
+  (
+  (($read_forall (@list x xs) F negated d env)
+    (eo::requires (eo::is_var x) true
+    (eo::define ((v ($level_var d (eo::typeof x))))
+      (forall (@list v)
+        ($read_forall xs F negated (eo::add d 1) (_ @list (@pair x v) env))))))
+  (($read_forall @list.nil F true d env)  (not ($read F d env)))
+  (($read_forall @list.nil F false d env) ($read F d env))
+  )
+)
+
+; program: $read
+; args:
+; - t T: A term.
+; - d Int: How many variables are bound further out.
+; - env @List: >
+;   Pairs of each of these and the variable that is in its place in what is read,
+;   the innermost one first.
+; return: What the term is read as.
+(program $read
+  ((T Type) (S Type) (t T) (f (-> S T)) (x S) (F Bool) (G Bool) (Fs Bool :list)
+    (a T) (b T) (as T :list) (i Int) (j Int) (xs @List) (ts (@TList S)) (s (Set S)) (r (Set S))
+    (q Real) (d Int) (env @List))
+  :signature (T Int @List) T
+  (
+  (($read (forall xs F) d env) ($read_forall xs F false d env))
+  (($read (exists xs F) d env) (not ($read_forall xs F true d env)))
+  (($read (and F Fs) d env)
+    ($nest_all and ($read_nary and (and F Fs) d env)))
+  (($read (or F Fs) d env)
+    ($nest_all or ($read_nary or (or F Fs) d env)))
+  (($read (+ a as) d env)      ($nest_all + ($read_nary + (+ a as) d env)))
+  (($read (* a as) d env)      ($nest_all * ($read_nary * (* a as) d env)))
+  (($read (=> F G) d env)      (or (not ($read F d env)) ($read G d env)))
+  (($read (xor F G) d env)     (not (= ($read F d env) ($read G d env))))
+  (($read (< a b) d env)       (not (<= ($read b d env) ($read a d env))))
+  (($read (> a b) d env)       (not (<= ($read a d env) ($read b d env))))
+  (($read (>= a b) d env)      (<= ($read b d env) ($read a d env)))
+  (($read (- a b) d env)
+    ($join + ($read a d env) ($negative ($read b d env))))
+  (($read (- a) d env)         ($negative ($read a d env)))
+  (($read (abs a) d env)
+    (eo::define ((c ($read a d env)))
+      (ite (<= ($arith_mk_zero (eo::typeof c)) c) c ($negative c))))
+  (($read (/ a b) d env)
+    ($ratio ($as_real ($read a d env)) ($as_real ($read b d env))))
+  (($read (to_real x) d env)   ($as_real ($read x d env)))
+  (($read (is_int q) d env)
+    (eo::define ((c ($read q d env))) (= (to_real (to_int c)) c)))
+  (($read (divisible i j) d env)
+    (eo::requires (eo::and (eo::is_z i) (eo::not (eo::eq i 0))) true
+      (= (mod ($read j d env) i) 0)))
+  (($read (_ distinct ts) d env)
+    (eo::define ((us ($read_list ts d env)))
+      (eo::ite
+        (eo::and (eo::eq d 0)
+          (eo::and (eo::gt (eo::list_len @tlist ts) 9)
+            (eo::or ($is_free_sort ($typed_list_element_type (eo::typeof ts)))
+              (eo::or (eo::eq ($typed_list_element_type (eo::typeof ts)) Int)
+                (eo::eq ($typed_list_element_type (eo::typeof ts)) Real)))))
+        (_ distinct us)
+        ($conjunction ($all_pairs us)))))
+  (($read (set.subset s r) d env)
+    (eo::define ((c ($read s d env))) (= (set.inter c ($read r d env)) c)))
+  (($read (set.insert x s) d env)
+    (set.union (set.singleton ($read x d env)) ($read s d env)))
+  (($read (f x) d env)         (_ ($read f d env) ($read x d env)))
+  (($read t d env)
+    (eo::ite (eo::is_var t)
+      (eo::requires ($is_put t env) true ($lookup t env))
+      t))
+  )
+)

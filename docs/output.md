@@ -1,13 +1,14 @@
 # Seeing what Eremos does
 
-Two options show how Eremos gets to an answer, and what it does when it does not get there:
+Three options show how Eremos gets to an answer, and what it does when it does not get there:
 
 - `-o strategy` prints a line for each step of the strategy as soon as it is done: which engine runs, and what its
   parts do. These lines go to standard output, among the answers.
 - `--stats` prints numbers about the whole run to standard error at the end. It also does so if the program
   is told to stop, for example by `timeout`. They then say what was running.
+- `--proof FILE` writes a proof of the first `unsat` to a file. [Another program can check it](../proofs/eo/README.md).
 
-Neither option changes the search or an answer. Names and lines can change when the solver does, so a script
+None of them changes the search or an answer. Names and lines can change when the solver does, so a script
 that reads them has to be ready for others.
 
 ## The trace
@@ -122,6 +123,18 @@ Some have a counterpart in other solvers. They do not count exactly the same, so
 
 A decision of the cover engine can split the values of a number or a bit-vector, and not only those of a Boolean.
 Its propagations are changes of what is known about a term.
+
+## Proofs
+
+A proof says why the assertions contradict each other, in steps that each follow from others by a rule. The
+[calculus](../proofs/eo/README.md) has an example, and says how to check a proof with Ethos.
+
+- **It is made after the answer.** The search does not know whether somebody wants a proof. The program prints `unsat`
+  and then works out the proof from the evidence that the checker accepted. Without the option, this never happens.
+- **It has only what the contradiction needs.** Steps on which nothing depends are left out.
+- **It can have gaps.** A step without a rule has the rule `todo`, and Ethos then answers `incomplete`. If the
+  circuit engine found the answer, the whole proof is such a step. `--engine cover` can help then.
+- **It belongs to the first question.** A script can have `push`, `pop` and more questions after it, but not before.
 
 ## How it works
 

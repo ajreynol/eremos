@@ -1,0 +1,18 @@
+(include "../theories/Quantifiers.eo")
+
+; program: $binds
+; args:
+; - t T: A term.
+; return: true iff t starts with an operator that binds variables.
+(program $binds ((T Type) (xs @List) (B Type) (b B) (F Bool) (t T))
+  :signature (T) Bool
+  (
+  (($binds (forall xs))   true)
+  (($binds (forall xs F)) true)
+  (($binds (exists xs))   true)
+  (($binds (exists xs F)) true)
+  (($binds (lambda xs))   true)
+  (($binds (lambda xs b)) true)
+  (($binds t)             false)
+  )
+)

@@ -1,0 +1,29 @@
+(include "../programs/Quantifiers.eo")
+
+; rule: instance
+; args:
+; - Q Bool: A formula that starts with quantifiers.
+; - ts @List: Terms for the variables of the first ones, without variables.
+; conclusion: The formula is false, or it holds for these terms.
+; sound: >
+;   A quantifier holds for all values of the type of its variable, and each term
+;   has one of these. The terms have no variables, so none is captured.
+(declare-rule instance ((Q Bool) (ts @List))
+  :args (Q ts)
+  :conclusion (or ($not Q) ($norm ($instance Q ts @list.nil)))
+)
+
+; rule: witness
+; args:
+; - Q Bool: A formula that starts with a quantifier.
+; conclusion: >
+;   The formula holds, or it is false for the term that stands for a value for
+;   which it is, if there is one.
+; sound: This is what the term means.
+(declare-rule witness ((T Type) (x T) (F Bool))
+  :args ((forall (@list x) F))
+  :conclusion
+    (or (forall (@list x) F)
+      ($not ($instance (forall (@list x) F)
+        (@list (@quantifiers_skolemize (forall (@list x) F) 0)) @list.nil)))
+)

@@ -1,0 +1,10 @@
+; An integer below a real number, so that the inequality is rounded.
+(set-logic ALL)
+(declare-const x Int)
+(declare-const r Real)
+(assert (< (to_real x) (+ r 0.5)))
+(assert (< r 1.5))
+(assert (> x (- 1)))
+(assert (not (= x 0)))
+(assert (not (= x 1)))
+(check-sat)

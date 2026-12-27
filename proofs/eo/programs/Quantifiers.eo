@@ -1,0 +1,103 @@
+(include "../programs/Binders.eo")
+(include "../programs/Facts.eo")
+
+; In formulas of these proofs, each quantifier binds one variable. The name of a
+; variable says how many others are bound further out in the same formula. It can
+; be bound again inside a term that stands for a variable of another formula.
+
+; program: $lookup
+; args:
+; - x T: A term.
+; - env @List: Pairs of a variable and a term.
+; return: The term of the pair for x, or x if there is none.
+(program $lookup ((T Type) (S Type) (x T) (y S) (t S) (env @List :list))
+  :signature (T @List) T
+  (
+  (($lookup x (@list (@pair x t) env)) t)
+  (($lookup x (@list (@pair y t) env)) ($lookup x env))
+  (($lookup x @list.nil)               x)
+  )
+)
+
+; program: $is_put
+; args:
+; - x T: A variable.
+; - env @List: Pairs of a variable and a term.
+; return: true iff there is a pair for x.
+(program $is_put ((T Type) (S Type) (x T) (y S) (t S) (env @List :list))
+  :signature (T @List) Bool
+  (
+  (($is_put x (@list (@pair x t) env)) true)
+  (($is_put x (@list (@pair y t) env)) ($is_put x env))
+  (($is_put x @list.nil)               false)
+  )
+)
+
+; program: $is_closed
+; args:
+; - t T: A term.
+; - xs @List: Variables.
+; return: true iff all variables that occur in t are bound there or among xs.
+(program $is_closed
+  ((T Type) (U Type) (S Type) (t T) (f (-> S T)) (a S) (x U) (F Bool) (i Int)
+    (xs @List :list))
+  :signature (T @List) Bool
+  (
+  (($is_closed (forall (@list x) F) xs) ($is_closed F (@list x xs)))
+  (($is_closed (@quantifiers_skolemize F i) xs) ($is_closed F xs))
+  (($is_closed (f a) xs)
+    (eo::ite ($is_closed f xs) ($is_closed a xs) false))
+  (($is_closed t xs)
+    (eo::ite (eo::is_var t)
+      (eo::not (eo::is_neg (eo::list_find @list xs t)))
+      true))
+  )
+)
+
+; program: $substitute
+; args:
+; - t T: A term.
+; - env @List: Pairs of a variable and a term without variables.
+; return: >
+;   t with the terms for the variables. Where t binds one of them, that is another
+;   variable, and it is kept. This does not evaluate if t binds variables in
+;   another way than one at a time with forall.
+(program $substitute
+  ((T Type) (U Type) (S Type) (t T) (f (-> S T)) (a S) (x U) (F Bool) (i Int)
+    (env @List))
+  :signature (T @List) T
+  (
+  (($substitute (forall (@list x) F) env)
+    (forall (@list x)
+      ($substitute F
+        (eo::ite ($is_put x env) (_ @list (@pair x x) env) env))))
+  (($substitute (@quantifiers_skolemize F i) env)
+    (eo::requires (eo::is_z i) true
+      (@quantifiers_skolemize ($substitute F env) i)))
+  (($substitute (f a) env)
+    (eo::requires ($binds (f a)) false
+      (_ ($substitute f env) ($substitute a env))))
+  (($substitute t env) ($lookup t env))
+  )
+)
+
+; program: $instance
+; args:
+; - F Bool: A formula that starts with quantifiers.
+; - ts @List: Terms for the variables of the first ones.
+; - env @List: Pairs of variables further out and terms for them.
+; return: >
+;   What is left of F with the terms for the variables. This does not evaluate if
+;   a term has another type than its variable, or has variables.
+(program $instance
+  ((T Type) (x T) (t T) (F Bool) (ts @List :list) (env @List))
+  :signature (Bool @List @List) Bool
+  (
+  (($instance (forall (@list x) F) (@list t ts) env)
+    (eo::requires (eo::typeof t) (eo::typeof x)
+    (eo::requires ($is_closed t @list.nil) true
+    (eo::requires ($is_put x env) false
+      ($instance F ts (_ @list (@pair x t) env))))))
+  (($instance F @list.nil env) ($substitute F env))
+  )
+)

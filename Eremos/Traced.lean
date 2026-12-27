@@ -1,3 +1,5 @@
+import Eremos.Proof
+
 /-!
 # Computations that tell what they do
 
@@ -34,6 +36,9 @@ structure Event where
   shares : List (String × Nat) := []
   /-- This is about a search inside another one. It counts, but the trace leaves it out. -/
   inner : Bool := false
+  /-- Why the problem is unsatisfiable, if that is what the engine has just found. It is only worked out for
+  whoever wants to print it. -/
+  proof : Option (Unit → Proof) := none
 
 /-- A computation that tells events on the way. -/
 inductive Traced (α : Type) where

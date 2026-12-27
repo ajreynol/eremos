@@ -21,6 +21,7 @@ import Eremos.Cover.Classes
 import Eremos.Cover.Core
 import Eremos.Cover.Differences
 import Eremos.Cover.Engine
+import Eremos.Cover.Explain
 import Eremos.Cover.Graph
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
@@ -43,6 +44,8 @@ import Eremos.Polynomial
 import Eremos.Printer
 import Eremos.Problem
 import Eremos.Products
+import Eremos.Proof
+import Eremos.ProofPrinter
 import Eremos.Quantifier
 import Eremos.Rational
 import Eremos.Reader

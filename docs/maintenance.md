@@ -164,6 +164,28 @@ The audit covers every module that `Eremos.lean` and
 To move the Logos pin, change `rev` in `verification/lakefile.toml` and run
 `lake -d verification update LogosVerification`.
 
+### Changing the calculus
+
+A new rule in [`proofs/eo/rules/`](../proofs/eo/README.md#the-rules) needs four things:
+
+1. **A note that says why it is sound** in Logos's semantics, in the comment above it (`sound:`). If this needs a
+   condition, the rule has to check it. The checker of the engine having a proof is no reason, since the rule can
+   say more than what the checker does.
+2. Steps in [`test/proofs/rules.txt`](../test/proofs/rules.txt) that it accepts, and ones that it rejects. Take one
+   for each condition of the rule.
+3. The code in [`Explain`](../Eremos/Cover/Explain.lean) that prints it. This must not guess. If it cannot tell whether
+   the rule accepts a step, it fails, and the step becomes `todo`.
+4. A check of the proofs of many random scripts, where no step may be wrong:
+
+```sh
+bash scripts/get-ethos.sh
+scripts/check-proofs.py
+scripts/check-proofs.py --random 200 --seed 1000
+```
+
+A new operator of the reader needs a case in `$read` in [`Reading.eo`](../proofs/eo/programs/Reading.eo) and in
+[`ProofPrinter`](../Eremos/ProofPrinter.lean).
+
 ### Testing the reader
 
 No theorem covers the reader or the command loop. After changing them, compare
