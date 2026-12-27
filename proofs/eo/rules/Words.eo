@@ -2,43 +2,58 @@
 (include "../programs/Words.eo")
 (include "../theories/ArithBvConv.eo")
 
-; program: $value
-; args:
-; - t T: A term.
-; return: >
-;   The bits of a literal, for a term that selects them. Else the term.
-(program $value ((T Type) (t T) (n Int) (k Int) (m Int) (w (BitVec m)))
-  :signature (T) T
-  (
-  (($value (extract n k w)) (eo::extract w k n))
-  (($value t)               t)
-  )
-)
-
 ; program: $is_true
 ; args:
-; - F Bool: An equation of literals or of bits of literals, or its opposite.
-; return: true if it holds. Else false.
-(program $is_true ((T Type) (a T) (b T) (F Bool))
+; - F Bool: A formula about literals, with at most one operator on each of them.
+; return: true if it holds. Else this is false, or does not evaluate.
+(program $is_true ((T Type) (a T) (b T) (m Int) (v (BitVec m)) (w (BitVec m)) (F Bool))
   :signature (Bool) Bool
   (
+  (($is_true (bvult v w))       (eo::gt w v))
+  (($is_true (not (bvult v w))) (eo::not (eo::gt w v)))
   (($is_true (= a b))
-    (eo::define ((c ($value a)))
-      (eo::ite (eo::is_eq c b) (eo::or (eo::is_bin c) (eo::is_str c)) false)))
-  (($is_true (not (= a b))) ($are_different_literals ($value a) b))
-  (($is_true F)             false)
+    (eo::define ((c ($result a))) (eo::and ($is_literal c) (eo::is_eq c b))))
+  (($is_true (not (= a b)))     ($are_different_literals ($result a) b))
+  (($is_true F)                 false)
   )
 )
 
 ; rule: evaluate
 ; args:
-; - F Bool: An equation of literals or of bits of literals, or its opposite.
+; - F Bool: >
+;   An equation or its opposite, where the left side is an operator whose
+;   arguments are literals and the right side a literal. Or a comparison of two
+;   literals, or its opposite.
 ; conclusion: F holds.
-; sound: It does for these literals.
+; sound: Eunoia's operators on literals do what SMT-LIB says for these. See $result.
 (declare-rule evaluate ((F Bool))
   :args (F)
   :requires ((($is_true F) true))
   :conclusion F
+)
+
+; rule: same_word
+; args:
+; - E Bool: An equation of two bit-vectors.
+; conclusion: It holds.
+; sound: Both sides are the same sum modulo 2 to the power of the width.
+(declare-rule same_word ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :args ((= a b))
+  :requires ((($word_difference a b) (@sum.number 0/1)))
+  :conclusion (= a b)
+)
+
+; rule: different_words
+; args:
+; - E Bool: The opposite of an equation of two bit-vectors.
+; conclusion: It holds.
+; sound: >
+;   The difference of both sides modulo 2 to the power of the width is a number
+;   other than 0.
+(declare-rule different_words ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :args ((not (= a b)))
+  :requires ((($is_other_number ($word_difference a b)) true))
+  :conclusion (not (= a b))
 )
 
 ; rule: word_low

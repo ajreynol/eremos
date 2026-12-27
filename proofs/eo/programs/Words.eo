@@ -1,4 +1,6 @@
 (include "../theories/BitVectors.eo")
+(include "../theories/ArithBvConv.eo")
+(include "../programs/Linear.eo")
 
 ; =============================================
 ;  Terms about bit-vectors
@@ -33,5 +35,121 @@
   (($highest_from w 0 m) (eo::to_bin m 0))
   (($highest_from w k m)
     (ite (= (extract k k w) #b1) (eo::to_bin m k) ($highest_from w (eo::add k -1) m)))
+  )
+)
+
+; define: $is_literal
+; args:
+; - t T: A term.
+; return: true iff it is a number, a bit-vector or a string that is given.
+(define $is_literal ((T Type :implicit) (t T))
+  (eo::or (eo::is_bin t) (eo::or (eo::is_str t) ($is_num t))))
+
+; program: $result
+; args:
+; - t T: A term.
+; return: >
+;   The literal that it is, if it is an operator on bit-vectors and all of its
+;   arguments are literals. Else this is the term, or does not evaluate. A division by zero
+;   is what SMT-LIB says: all bits of the quotient are one, and the remainder is
+;   the first argument.
+(program $result
+  ((T Type) (t T) (m Int) (n Int) (a (BitVec m)) (b (BitVec m)) (as (BitVec m) :list)
+    (cs (BitVec n) :list) (h Int) (l Int))
+  :signature (T) T
+  (
+  (($result (bvnot a))     (eo::not a))
+  (($result (bvneg a))     (eo::neg a))
+  (($result (bvand a as)) (eo::and a ($result as)))
+  (($result (bvor a as))  (eo::or a ($result as)))
+  (($result (bvxor a as)) (eo::xor a ($result as)))
+  (($result (bvadd a as)) (eo::add a ($result as)))
+  (($result (bvmul a as)) (eo::mul a ($result as)))
+  (($result (bvudiv a b))  (eo::zdiv a b))
+  (($result (bvurem a b))  (eo::zmod a b))
+  (($result (bvshl a b))
+    (eo::ite (eo::gt (eo::len a) (eo::to_z b))
+      (eo::to_bin (eo::len a) (eo::mul (eo::to_z a) (eo::pow 2 (eo::to_z b))))
+      (eo::to_bin (eo::len a) 0)))
+  (($result (bvlshr a b))
+    (eo::ite (eo::gt (eo::len a) (eo::to_z b))
+      (eo::to_bin (eo::len a) (eo::zdiv (eo::to_z a) (eo::pow 2 (eo::to_z b))))
+      (eo::to_bin (eo::len a) 0)))
+  (($result (concat a cs))      (eo::concat a ($result cs)))
+  (($result (extract h l a))    (eo::extract a l h))
+  (($result (zero_extend h a))  (eo::concat (eo::to_bin h 0) a))
+  (($result (sign_extend h a))
+    (eo::concat
+      (eo::ite (eo::eq (eo::extract a (eo::add (eo::len a) -1) (eo::add (eo::len a) -1)) #b1)
+        (eo::not (eo::to_bin h 0))
+        (eo::to_bin h 0))
+      a))
+  (($result (ubv_to_int a))     (eo::to_z a))
+  (($result (int_to_bv h l))    (eo::to_bin h (eo::zmod l (eo::pow 2 h))))
+  (($result t)                  t)
+  )
+)
+
+; program: $word_sum
+; args:
+; - t (BitVec m): A bit-vector.
+; return: A sum that is the number of the bit-vector modulo 2 to the power of m.
+(program $word_sum
+  ((m Int) (t (BitVec m)) (a (BitVec m)) (b (BitVec m)) (c (BitVec m) :list))
+  :signature ((BitVec m)) @Sum
+  (
+  (($word_sum (bvnot a))   ($sum_add ($sum_scale_rec -1/1 ($word_sum a)) (@sum.number -1/1)))
+  (($word_sum (bvneg a))   ($sum_scale_rec -1/1 ($word_sum a)))
+  (($word_sum (bvadd a c)) ($sum_add ($word_sum a) ($word_sum c)))
+  (($word_sum (bvmul a c)) ($sum_mul ($word_sum a) ($word_sum c) (bvmul a c)))
+  (($word_sum (bvshl a b))
+    (eo::ite (eo::is_bin b)
+      (eo::ite (eo::gt (eo::len b) (eo::to_z b))
+        ($sum_scale_rec (eo::to_q (eo::pow 2 (eo::to_z b))) ($word_sum a))
+        (@sum.number 0/1))
+      (@sum.term (bvshl a b) 1/1 (@sum.number 0/1))))
+  (($word_sum t)
+    (eo::ite (eo::is_bin t)
+      (@sum.number (eo::to_q (eo::to_z t)))
+      (@sum.term t 1/1 (@sum.number 0/1))))
+  )
+)
+
+; program: $sum_modulo
+; args:
+; - x @Sum: A sum whose numbers are integers.
+; - n Int: A positive number.
+; return: The sum with each number modulo n.
+(program $sum_modulo ((T Type) (t T) (a Real) (x @Sum) (n Int))
+  :signature (@Sum Int) @Sum
+  (
+  (($sum_modulo (@sum.number a) n) (@sum.number (eo::to_q (eo::zmod (eo::to_z a) n))))
+  (($sum_modulo (@sum.term t a x) n)
+    (eo::define ((b (eo::to_q (eo::zmod (eo::to_z a) n))))
+      (eo::ite (eo::eq b 0/1)
+        ($sum_modulo x n)
+        (@sum.term t b ($sum_modulo x n)))))
+  )
+)
+
+; define: $word_difference
+; args:
+; - a (BitVec m): A bit-vector.
+; - b (BitVec m): A bit-vector.
+; return: A sum that is a - b modulo 2 to the power of m.
+(define $word_difference ((T Type :implicit) (a T) (b T))
+  ($sum_modulo ($sum_add ($word_sum a) ($sum_scale_rec -1/1 ($word_sum b)))
+    (eo::pow 2 ($bv_bitwidth (eo::typeof a)))))
+
+; program: $is_other_number
+; args:
+; - x @Sum: A sum.
+; return: true if it is a number other than 0. Else false.
+(program $is_other_number ((a Real) (x @Sum))
+  :signature (@Sum) Bool
+  (
+  (($is_other_number (@sum.number 0/1)) false)
+  (($is_other_number (@sum.number a))   true)
+  (($is_other_number x)                 false)
   )
 )

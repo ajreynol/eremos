@@ -1,4 +1,3 @@
-; incomplete: Op.eq
 ; Bit-vectors as numbers, and an operator whose arguments are known.
 (set-logic QF_BV)
 (declare-const x (_ BitVec 8))
