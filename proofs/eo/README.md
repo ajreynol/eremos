@@ -85,16 +85,20 @@ $ cat example.proof
 | [`Integers`](rules/Integers.eo) | `div`, `mod` and `to_int` |
 | [`Products`](rules/Products.eo) | products from bounds of their factors, squares, and polynomials that are the same |
 | [`Datatypes`](rules/Datatypes.eo), [`Arrays`](rules/Arrays.eo), [`Sets`](rules/Sets.eo) | the axioms of these theories |
-| [`Words`](rules/Words.eo) | bit-vectors as numbers, as sums modulo a power of two, and operators whose arguments are given |
+| [`Words`](rules/Words.eo) | bit-vectors as numbers, as sums modulo a power of two, and as bits, and operators whose arguments are given |
 
-There are no rules yet for bit-vectors of which only some bits are known, for the circuit engine, for bounds of real
-numbers that come from their products with others, and for strings. Only `read` knows the operators on strings, and
-computes them if their arguments are given. The
+There are no rules yet for a bit whose position is a term, for the circuit engine, for bounds of real numbers that
+come from their products with others, and for strings. Only `read` knows the operators on strings, and computes them
+if their arguments are given. The
 [plan](../../docs/plan.md#milestone-7-proof-output) says what comes next.
 
 **Each rule has to be sound in the semantics of [Logos](https://github.com/cvc5/logos),** and has a note that says why
 (`sound:`). Nobody has proven that yet. So a rule must not rely on more than what Logos says. For example, nothing is
 known about a remainder by zero.
+
+**A pattern does not check types.** A parameter `(a Int)` of a rule or a program also matches a real number, and
+`(w (BitVec m))` a bit-vector of any width. Ethos only checks that the conclusion has a type. So a rule that is wrong
+for another type has to compare `(eo::typeof a)`, and so does a program for bit-vectors of one width.
 
 A step must not be printed with a rule that does not accept it. If the program cannot find out why something holds, it
 prints `todo`, and lists what was assumed at that point.

@@ -1672,7 +1672,7 @@ What did not help:
 After `unsat`, Eremos can print a [proof](output.md#proofs) in
 [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md), and Ethos checks it against the SMT-LIB file. The
 rules are those of [Skepe](../proofs/eo/README.md), a calculus of Eremos's own. Numbers, functions,
-quantifiers, datatypes, arrays and finite sets have rules. Most of bit-vectors, circuits and strings do not.
+quantifiers, datatypes, arrays, finite sets and most operators on bit-vectors have rules. Circuits and strings do not.
 
 **What that adds to the theorems.** They start from the problem that the reader produces, and rely on Lean's
 compiler. With `--reference`, Ethos reads the file itself, so an accepted proof depends on neither. It depends on
@@ -1688,7 +1688,7 @@ state, so each step has to say what it proves, and from what.
 
 | Evidence | In Skepe |
 | --- | --- |
-| a fact, "the value of `t` is in the domain `D`" | a formula: `t`, `(not t)`, `(<= 5 t)`, a tester. Known bits and sets of strings have no form yet |
+| a fact, "the value of `t` is in the domain `D`" | a formula: `t`, `(not t)`, `(<= 5 t)`, a tester, `(= (extract 3 3 t) #b1)`. Sets of strings have no form yet |
 | a cover | a disjunction of facts |
 | `shrink r` | one `step` or a few, with the facts that the rule used as premises |
 | `learn c hints` | `assume-push` for the opposite of each member, a `step` for each hint, and `step-pop` |
@@ -1700,6 +1700,13 @@ state, so each step has to say what it proves, and from what.
 **A sum is computed twice.** The checker cancels terms that Ethos prints in the same way, or does not. So `Explain`
 computes each sum as the rule will, and prints `todo` if the rule would not accept it. Wrong steps are errors of
 the program and not of the proof, and [random scripts](../scripts/README.md#proofs) find them.
+
+**A bit-vector is a number, a sum and some bits.** Three small rules say most of what operators do. If `e` is the
+same sum as `t` modulo `2 ^ w` and `0 <= e < 2 ^ w`, then `e` is the number of `t`, which covers `+`, `-`, `not`,
+multiples and shifts in all directions. Concatenation, extraction and division by a number are quotients and
+remainders of integers. And a bit of an operator follows from known bits of its arguments, which the signature
+computes with a third value for a bit that is not known. What follows for an argument is shown by contradiction, so
+no operator needs a rule for each direction.
 
 **The assertions need steps too.** The reader writes `=>`, `>` and others with fewer operators. Ethos compares an
 `assume` with the assertion in the file. So the program reads the script again to print each assertion as it was, and
@@ -1724,7 +1731,7 @@ most, which are 1.2 and 6.5 MB.
 | **b. A small signature** (done) | Booleans, equality, functions, quantifiers and the reader's translation, and an option that prints proofs | Ethos accepts proofs of files with uninterpreted functions and quantifiers, in CI, with a pinned version |
 | **c. Linear arithmetic** (done) | intervals, sums with weights, `div` and `mod` by numbers | the files above have proofs, with times of Ethos next to those of the solver |
 | **d. Theories of data** (done) | datatypes, arrays, finite sets | random scripts about them have proofs |
-| **e. Bit-vectors and circuits** | known bits, gates, clauses (operators on given bit-vectors and equal sums have rules) | the circuit engine's refutations have proofs |
+| **e. Bit-vectors and circuits** | bounds, sums and known bits of bit-vectors (done), bits at a position that is a term, gates, clauses | the circuit engine's refutations have proofs |
 | **f. The rest** | products of real numbers, roots, and strings (`read` knows their operators already) | no step is left without a rule |
 | **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
 

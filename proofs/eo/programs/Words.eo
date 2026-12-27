@@ -90,28 +90,86 @@
   )
 )
 
+; program: $second
+; args:
+; - t (BitVec m): The part after the first argument of an operator with two.
+; return: The second argument. If there are more, then this does not evaluate.
+(program $second ((m Int) (a (BitVec m)) (as (BitVec m) :list))
+  :signature ((BitVec m)) (BitVec m)
+  (
+  (($second (bvadd a as)) (eo::requires as (eo::nil bvadd (eo::typeof a)) a))
+  (($second (bvor a as))  (eo::requires as (eo::nil bvor (eo::typeof a)) a))
+  (($second (bvxor a as)) (eo::requires as (eo::nil bvxor (eo::typeof a)) a))
+  (($second (bvand a as)) (eo::requires as (eo::nil bvand (eo::typeof a)) a))
+  )
+)
+
+; program: $exact_sum
+; args:
+; - t (BitVec m): A bit-vector.
+; return: >
+;   A sum that is the number of the bit-vector. A bit-vector in a sum stands for
+;   its number.
+(program $exact_sum
+  ((T Type) (t T) (m Int) (a (BitVec m)) (n Int) (cs (BitVec n) :list) (h Int))
+  :signature (T) @Sum
+  (
+  (($exact_sum (zero_extend h a)) ($exact_sum a))
+  (($exact_sum (concat a cs))
+    (eo::define ((n1 ($bv_bitwidth (eo::typeof cs))))
+      (eo::ite (eo::eq n1 0)
+        ($exact_sum a)
+        ($sum_add
+          ($sum_scale_rec (eo::to_q (eo::pow 2 n1)) ($exact_sum a))
+          ($exact_sum cs)))))
+  (($exact_sum t)
+    (eo::ite (eo::is_bin t)
+      (@sum.number (eo::to_q (eo::to_z t)))
+      (@sum.term t 1/1 (@sum.number 0/1))))
+  )
+)
+
 ; program: $word_sum
 ; args:
 ; - t (BitVec m): A bit-vector.
-; return: A sum that is the number of the bit-vector modulo 2 to the power of m.
+; return: >
+;   A sum that is the number of the bit-vector modulo 2 to the power of m. A
+;   disjunction is a + b without the bits that both have, and an exclusive one is
+;   that without them twice.
 (program $word_sum
-  ((m Int) (t (BitVec m)) (a (BitVec m)) (b (BitVec m)) (c (BitVec m) :list))
-  :signature ((BitVec m)) @Sum
+  ((T Type) (t T) (m Int) (a (BitVec m)) (b (BitVec m)) (as (BitVec m) :list) (n Int)
+    (cs (BitVec n) :list) (h Int))
+  :signature (T) @Sum
   (
-  (($word_sum (bvnot a))   ($sum_add ($sum_scale_rec -1/1 ($word_sum a)) (@sum.number -1/1)))
-  (($word_sum (bvneg a))   ($sum_scale_rec -1/1 ($word_sum a)))
-  (($word_sum (bvadd a c)) ($sum_add ($word_sum a) ($word_sum c)))
-  (($word_sum (bvmul a c)) ($sum_mul ($word_sum a) ($word_sum c) (bvmul a c)))
+  (($word_sum (bvnot a))    ($sum_add ($sum_scale_rec -1/1 ($word_sum a)) (@sum.number -1/1)))
+  (($word_sum (bvneg a))    ($sum_scale_rec -1/1 ($word_sum a)))
+  (($word_sum (bvadd a as)) ($sum_add ($word_sum a) ($word_sum as)))
+  (($word_sum (bvmul a as)) ($sum_mul ($word_sum a) ($word_sum as) (bvmul a as)))
+  (($word_sum (bvand a as))
+    (eo::ite (eo::is_eq as (_ bvand a (eo::nil bvand (eo::typeof a))))
+      ($word_sum a)
+      (@sum.term (bvand a as) 1/1 (@sum.number 0/1))))
+  (($word_sum (bvor a as))
+    (eo::define ((c ($second as)))
+      ($sum_add ($sum_add ($word_sum a) ($word_sum c))
+        ($sum_scale_rec -1/1 ($word_sum (bvand a c))))))
+  (($word_sum (bvxor a as))
+    (eo::define ((c ($second as)))
+      ($sum_add ($sum_add ($word_sum a) ($word_sum c))
+        ($sum_scale_rec -2/1 ($word_sum (bvand a c))))))
   (($word_sum (bvshl a b))
     (eo::ite (eo::is_bin b)
       (eo::ite (eo::gt (eo::len b) (eo::to_z b))
         ($sum_scale_rec (eo::to_q (eo::pow 2 (eo::to_z b))) ($word_sum a))
         (@sum.number 0/1))
       (@sum.term (bvshl a b) 1/1 (@sum.number 0/1))))
-  (($word_sum t)
-    (eo::ite (eo::is_bin t)
-      (@sum.number (eo::to_q (eo::to_z t)))
-      (@sum.term t 1/1 (@sum.number 0/1))))
+  (($word_sum (concat a cs))
+    (eo::define ((n1 ($bv_bitwidth (eo::typeof cs))))
+      ($sum_add
+        ($sum_scale_rec (eo::to_q (eo::pow 2 n1)) ($word_sum a))
+        ($exact_sum cs))))
+  (($word_sum (extract h 0 a)) ($word_sum a))
+  (($word_sum t)               ($exact_sum t))
   )
 )
 
@@ -159,17 +217,22 @@
 ; - x @Sum: A sum of integers.
 ; - m Int: A width.
 ; return: >
-;   The sum with $word_sum for each number of a bit-vector. Modulo 2 to the power
-;   of m, it is the same. This does not evaluate if a coefficient is not an
-;   integer, or if a term is not the number of a bit-vector with this width.
-(program $number_as_word_sum ((m Int) (w (BitVec m)) (a Real) (x @Sum))
+;   The sum with $word_sum for the number of each bit-vector with this width, and
+;   $exact_sum for the others. Modulo 2 to the power of m, it is the same. This
+;   does not evaluate if a coefficient is not an integer, or if a term is not the
+;   number of a bit-vector.
+; note: Ethos does not compare the width of a pattern with m, so this does.
+(program $number_as_word_sum ((m Int) (n Int) (w (BitVec n)) (a Real) (x @Sum))
   :signature (@Sum Int) @Sum
   (
   (($number_as_word_sum (@sum.number a) m)
     (eo::requires (eo::to_q (eo::to_z a)) a (@sum.number a)))
   (($number_as_word_sum (@sum.term (ubv_to_int w) a x) m)
     (eo::requires (eo::to_q (eo::to_z a)) a
-      ($sum_add ($sum_scale_rec a ($word_sum w)) ($number_as_word_sum x m))))
+      ($sum_add
+        ($sum_scale_rec a
+          (eo::ite (eo::eq ($bv_bitwidth (eo::typeof w)) m) ($word_sum w) ($exact_sum w)))
+        ($number_as_word_sum x m))))
   )
 )
 
@@ -221,8 +284,9 @@
   (($number_sum (zero_extend h a)) ($sum (ubv_to_int a)))
   (($number_sum (bvlshr a b))
     (eo::requires (eo::is_bin b) true
-      (eo::requires (eo::gt (eo::len b) (eo::to_z b)) true
-        ($sum ($divided (ubv_to_int a) (eo::to_z b))))))
+      (eo::ite (eo::gt (eo::len b) (eo::to_z b))
+        ($sum ($divided (ubv_to_int a) (eo::to_z b)))
+        (@sum.number 0/1))))
   (($number_sum (bvudiv a b))
     (eo::requires (eo::is_bin b) true
       (eo::requires (eo::gt (eo::to_z b) 0) true
@@ -252,5 +316,195 @@
   (($is_at_most (bvand b bs) t)  ($is_at_most bs t))
   (($is_at_most s (bvor b bs))   ($is_at_most s bs))
   (($is_at_most s t)             false)
+  )
+)
+
+; =============================================
+;  Bits that are known
+;
+; What is known of a bit is a number: 0 and 1 are its values, and 2 stands for
+; one that is not known.
+; =============================================
+
+; program: $find_bit
+; args:
+; - a (BitVec m): A bit-vector.
+; - k Int: The number of a bit.
+; - Fs Bool: A conjunction, where some members say what a bit is.
+; return: What it says of bit k of a.
+(program $find_bit
+  ((m Int) (a (BitVec m)) (k Int) (v (BitVec 1)) (F Bool) (Fs Bool :list))
+  :signature ((BitVec m) Int Bool) Int
+  (
+  (($find_bit a k (and (= (extract k k a) v) Fs)) (eo::to_z v))
+  (($find_bit a k (and F Fs))                     ($find_bit a k Fs))
+  (($find_bit a k true)                           2)
+  )
+)
+
+; define: $known_bit
+; args:
+; - a T: A bit-vector.
+; - k Int: The number of one of its bits.
+; - Fs Bool: See $find_bit.
+; return: What is known of the bit.
+(define $known_bit ((T Type :implicit) (a T) (k Int) (Fs Bool))
+  (eo::ite (eo::is_bin a) (eo::to_z (eo::extract a k k)) ($find_bit a k Fs)))
+
+; define: $not_bit
+; args:
+; - x Int: What is known of a bit.
+; return: What is known of the opposite.
+(define $not_bit ((x Int)) (eo::ite (eo::eq x 2) 2 (eo::add 1 (eo::neg x))))
+
+; define: $and_bits
+; args:
+; - x Int: What is known of a bit.
+; - y Int: What is known of a bit.
+; return: What is known of their conjunction.
+(define $and_bits ((x Int) (y Int))
+  (eo::ite (eo::or (eo::eq x 0) (eo::eq y 0))
+    0
+    (eo::ite (eo::and (eo::eq x 1) (eo::eq y 1)) 1 2)))
+
+; define: $xor_bits
+; args:
+; - x Int: What is known of a bit.
+; - y Int: What is known of a bit.
+; return: What is known of whether they are different.
+(define $xor_bits ((x Int) (y Int))
+  (eo::ite (eo::or (eo::eq x 2) (eo::eq y 2)) 2 (eo::ite (eo::eq x y) 0 1)))
+
+; define: $most_bits
+; args:
+; - x Int: What is known of a bit.
+; - y Int: What is known of a bit.
+; - z Int: What is known of a bit.
+; return: What is known of the value that at least two of them have.
+(define $most_bits ((x Int) (y Int) (z Int))
+  (eo::ite (eo::or (eo::eq x y) (eo::eq x z)) x (eo::ite (eo::eq y z) y 2)))
+
+; program: $carry
+; args:
+; - a (BitVec m): A bit-vector.
+; - b (BitVec m): A bit-vector.
+; - k Int: The number of a bit.
+; - Fs Bool: See $find_bit.
+; return: What is known of the carry into bit k of a + b.
+(program $carry ((m Int) (a (BitVec m)) (b (BitVec m)) (k Int) (Fs Bool))
+  :signature ((BitVec m) (BitVec m) Int Bool) Int
+  (
+  (($carry a b 0 Fs) 0)
+  (($carry a b k Fs)
+    (eo::define ((j (eo::add k -1)))
+      ($most_bits ($known_bit a j Fs) ($known_bit b j Fs) ($carry a b j Fs))))
+  )
+)
+
+; program: $negative_carry
+; args:
+; - a (BitVec m): A bit-vector.
+; - k Int: The number of a bit.
+; - Fs Bool: See $find_bit.
+; return: What is known of whether all bits of a below bit k are 0.
+(program $negative_carry ((m Int) (a (BitVec m)) (k Int) (Fs Bool))
+  :signature ((BitVec m) Int Bool) Int
+  (
+  (($negative_carry a 0 Fs) 1)
+  (($negative_carry a k Fs)
+    (eo::define ((j (eo::add k -1)))
+      ($and_bits ($not_bit ($known_bit a j Fs)) ($negative_carry a j Fs))))
+  )
+)
+
+; program: $operator_bit
+; args:
+; - t (BitVec m): An operator on bit-vectors.
+; - k Int: The number of one of its bits.
+; - Fs Bool: See $find_bit. This is about its arguments.
+; return: What is known of the bit. This does not evaluate for other operators.
+(program $operator_bit
+  ((m Int) (n Int) (a (BitVec m)) (b (BitVec m)) (as (BitVec m) :list)
+    (cs (BitVec n) :list) (h Int) (l Int) (k Int) (Fs Bool) (T Type) (t T))
+  :signature (T Int Bool) Int
+  (
+  (($operator_bit (bvnot a) k Fs)    ($not_bit ($known_bit a k Fs)))
+  (($operator_bit (bvneg a) k Fs)
+    ($xor_bits ($not_bit ($known_bit a k Fs)) ($negative_carry a k Fs)))
+  (($operator_bit (bvand a as) k Fs)
+    ($and_bits ($known_bit a k Fs) ($operator_bit as k Fs)))
+  (($operator_bit (bvor a as) k Fs)
+    ($not_bit
+      ($and_bits ($not_bit ($known_bit a k Fs)) ($not_bit ($operator_bit as k Fs)))))
+  (($operator_bit (bvxor a as) k Fs)
+    ($xor_bits ($known_bit a k Fs) ($operator_bit as k Fs)))
+  (($operator_bit (bvadd a as) k Fs)
+    (eo::define ((c ($second as)))
+      ($xor_bits ($xor_bits ($known_bit a k Fs) ($known_bit c k Fs)) ($carry a c k Fs))))
+  (($operator_bit (concat a cs) k Fs)
+    (eo::define ((j (eo::add k (eo::neg ($bv_bitwidth (eo::typeof cs))))))
+      (eo::ite (eo::is_neg j) ($operator_bit cs k Fs) ($known_bit a j Fs))))
+  (($operator_bit (extract h l a) k Fs) ($known_bit a (eo::add k l) Fs))
+  (($operator_bit (zero_extend h a) k Fs)
+    (eo::ite (eo::gt ($bv_bitwidth (eo::typeof a)) k) ($known_bit a k Fs) 0))
+  (($operator_bit (sign_extend h a) k Fs)
+    (eo::define ((n1 ($bv_bitwidth (eo::typeof a))))
+      ($known_bit a (eo::ite (eo::gt n1 k) k (eo::add n1 -1)) Fs)))
+  (($operator_bit (bvshl a b) k Fs)
+    (eo::requires (eo::is_bin b) true
+      (eo::define ((j (eo::add k (eo::neg (eo::to_z b)))))
+        (eo::ite (eo::is_neg j) 0 ($known_bit a j Fs)))))
+  (($operator_bit (bvlshr a b) k Fs)
+    (eo::requires (eo::is_bin b) true
+      (eo::define ((j (eo::add k (eo::to_z b))))
+        (eo::ite (eo::gt (eo::len b) j) ($known_bit a j Fs) 0))))
+  (($operator_bit t k Fs)
+    (eo::requires (eo::is_bin t) true (eo::to_z (eo::extract t k k))))
+  )
+)
+
+; define: $is_bit_number
+; args:
+; - k Int: A number.
+; - a T: A bit-vector.
+; return: true iff it is the number of one of the bits.
+(define $is_bit_number ((T Type :implicit) (k Int) (a T))
+  (eo::and (eo::not (eo::is_neg k)) (eo::gt ($bv_bitwidth (eo::typeof a)) k)))
+
+; program: $sum_of_bits
+; args:
+; - a (BitVec m): A bit-vector.
+; - v (BitVec 1): The value of a bit.
+; - n Int: A number that is greater than those of all bits in the conjunction.
+; - Fs Bool: >
+;   A conjunction, where each member says that a bit of a has this value. Those
+;   with greater numbers come first.
+; return: >
+;   The sum of the powers of two of these bits. This does not evaluate if there is
+;   another member.
+(program $sum_of_bits
+  ((m Int) (a (BitVec m)) (v (BitVec 1)) (k Int) (n Int) (Fs Bool :list))
+  :signature ((BitVec m) (BitVec 1) Int Bool) Int
+  (
+  (($sum_of_bits a v n true) 0)
+  (($sum_of_bits a v n (and (= (extract k k a) v) Fs))
+    (eo::requires (eo::and (eo::gt n k) (eo::not (eo::is_neg k))) true
+      (eo::add (eo::pow 2 k) ($sum_of_bits a v k Fs))))
+  )
+)
+
+; program: $is_bound_of_bits
+; args:
+; - F Bool: A bound of the number of a bit-vector.
+; - Fs Bool: What is known of some of its bits. See $sum_of_bits.
+; return: true if these bits imply it. Else this is false, or does not evaluate.
+(program $is_bound_of_bits ((m Int) (a (BitVec m)) (n Int) (Fs Bool))
+  :signature (Bool Bool) Bool
+  (
+  (($is_bound_of_bits (<= n (ubv_to_int a)) Fs)
+    (eo::not (eo::gt n ($sum_of_bits a #b1 ($bv_bitwidth (eo::typeof a)) Fs))))
+  (($is_bound_of_bits (<= (ubv_to_int a) n) Fs)
+    (eo::define ((n1 ($bv_bitwidth (eo::typeof a))))
+      (eo::gt (eo::add n 1 ($sum_of_bits a #b0 n1 Fs)) (eo::add (eo::pow 2 n1) -1))))
   )
 )

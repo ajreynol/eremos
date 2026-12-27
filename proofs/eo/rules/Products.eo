@@ -200,7 +200,8 @@
 ;   none between k and k + 1.
 (declare-rule square ((a Int) (b Int) (k Int))
   :args ((* a b) k)
-  :requires (((eo::and (eo::is_z k) (eo::eq ($sum a) ($sum b))) true))
+  :requires (((eo::and (eo::is_z k) (eo::eq ($sum a) ($sum b))) true)
+    ((eo::typeof a) Int))
   :conclusion
     (<= ($join + ($join * (eo::add k k 1) a)
           (eo::neg (eo::mul k (eo::add k 1))))

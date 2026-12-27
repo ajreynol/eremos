@@ -146,3 +146,69 @@
   :requires ((($is_at_most s t) true))
   :conclusion (<= (ubv_to_int s) (ubv_to_int t))
 )
+
+; rule: bit
+; premises:
+; - Fs [:list]: What some bits of the arguments of an operator are.
+; args:
+; - E Bool: What a bit of the operator is, (= (extract k k t) v).
+; conclusion: E holds.
+; sound: >
+;   This is what SMT-LIB says that the operator does with bits, where a bit counts
+;   as known only if a premise says what it is, or its bit-vector is given.
+(declare-rule bit ((Fs Bool) (m Int) (t (BitVec m)) (k Int) (v (BitVec 1)))
+  :premise-list Fs and
+  :args ((= (extract k k t) v))
+  :requires ((($is_bit_number k t) true) (($operator_bit t k Fs) (eo::to_z v)))
+  :conclusion (= (extract k k t) v)
+)
+
+; rule: bit_of_number
+; premises:
+; - F Bool: The number of a bit-vector is at least i.
+; - G Bool: It is at most j.
+; args:
+; - E Bool: What one of its bits is, (= (extract k k w) v).
+; conclusion: E holds.
+; sound: >
+;   All numbers between i and j have the same quotient by 2 to the power of k, and
+;   the bit is the remainder of that by 2.
+(declare-rule bit_of_number
+  ((m Int) (w (BitVec m)) (i Int) (j Int) (k Int) (v (BitVec 1)))
+  :premises ((<= i (ubv_to_int w)) (<= (ubv_to_int w) j))
+  :args ((= (extract k k w) v))
+  :requires ((($is_bit_number k w) true)
+    ((eo::zdiv i (eo::pow 2 k)) (eo::zdiv j (eo::pow 2 k)))
+    ((eo::zmod (eo::zdiv i (eo::pow 2 k)) 2) (eo::to_z v)))
+  :conclusion (= (extract k k w) v)
+)
+
+; rule: number_of_bits
+; premises:
+; - Fs [:list]: >
+;   Some bits of a bit-vector are 1, or some are 0. Those with greater numbers
+;   come first.
+; args:
+; - F Bool: A bound of its number, a lower one in the first case.
+; conclusion: F holds.
+; sound: >
+;   The number is the sum of the powers of two of all bits that are 1. So it is at
+;   least the sum for some of them, and at most what is left without those that
+;   are 0.
+(declare-rule number_of_bits ((Fs Bool) (F Bool))
+  :premise-list Fs and
+  :args (F)
+  :requires ((($is_bound_of_bits F Fs) true))
+  :conclusion F
+)
+
+; rule: pin_order
+; premises:
+; - F Bool: A bit-vector a is not less than b.
+; - G Bool: b is not less than a.
+; conclusion: They are equal.
+; sound: Their numbers are equal, and each number has one bit-vector of a width.
+(declare-rule pin_order ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :premises ((not (bvult a b)) (not (bvult b a)))
+  :conclusion (= a b)
+)
