@@ -583,9 +583,14 @@ def linear (f : Fact) (premises : Weights) : M Nat := do
   let (x, isEquation) ← inequalityOf f.opposite
   if isEquation then failure
   let x ← x.round
+  if x.sum.sum.terms.isEmpty then
+    -- The fact is true or false whatever the terms are. The checker does not round it.
+    if sum.isFalse then return (← say "linear_goal" f (premises.map (·.1)) [.fact f, .number 0, .numbers (premises.map (·.2))])
+    unless x.isFalse do failure
+    return (← say "linear_goal" f [] [.fact f, .number 1, .numbers []])
   -- The weight for which the terms cancel.
   let weight : Rat ← match x.sum.sum.terms with
-    | [] => pure 1
+    | [] => failure
     | (i, a) :: _ => match sum.sum.sum.terms.find? (·.1 == i) with
       | some (_, b) => pure (-(mkRat b sum.sum.den) / mkRat a x.sum.den)
       | none => failure
@@ -1182,10 +1187,11 @@ where
   /-- No integer is between the bounds of a number that is one. -/
   notInteger (n : Node) (i : Nat) : M Nat := do
     let ⟨.toReal, [a]⟩ := n | failure
-    let (low, high) := (← endOf i false, ← endOf i true)
-    let least ← linear (.least a low.1.ceil) (← bound i false)
-    let most ← linear (.most a high.1.floor) (← bound i true)
-    sayFalse "clash" [least, most]
+    let ((low, isAbove), (high, isBelow)) := (← endOf i false, ← endOf i true)
+    let first := if isAbove then low.floor + 1 else low.ceil
+    let last := if isBelow then high.ceil - 1 else high.floor
+    unless last < first do failure
+    sayFalse "clash" [← linear (.least a first) (← bound i false), ← linear (.most a (first - 1)) (← bound i true)]
 
 /-- Whether there is a contradiction in what is known now. -/
 def isRefuted : M Bool := return (← get).refuted.isSome

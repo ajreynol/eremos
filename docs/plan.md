@@ -1724,8 +1724,8 @@ most, which are 1.2 and 6.5 MB.
 | **b. A small signature** (done) | Booleans, equality, functions, quantifiers and the reader's translation, and an option that prints proofs | Ethos accepts proofs of files with uninterpreted functions and quantifiers, in CI, with a pinned version |
 | **c. Linear arithmetic** (done) | intervals, sums with weights, `div` and `mod` by numbers | the files above have proofs, with times of Ethos next to those of the solver |
 | **d. Theories of data** (done) | datatypes, arrays, finite sets | random scripts about them have proofs |
-| **e. Bit-vectors and circuits** | known bits, gates, clauses | the circuit engine's refutations have proofs |
-| **f. The rest** | products of real numbers, roots, strings, and reading operators on strings | no step is left without a rule |
+| **e. Bit-vectors and circuits** | known bits, gates, clauses (operators on given bit-vectors and equal sums have rules) | the circuit engine's refutations have proofs |
+| **f. The rest** | products of real numbers, roots, and strings (`read` knows their operators already) | no step is left without a rule |
 | **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
 
 A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,

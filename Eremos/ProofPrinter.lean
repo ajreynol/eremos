@@ -162,15 +162,32 @@ def readOperators : List String :=
     "to_int", "is_int", "<=", "<", ">=", ">", "select", "store", "set.singleton", "set.member", "set.subset",
     "set.insert", "concat", "bvnot", "bvneg", "bvand", "bvor", "bvxor", "bvadd", "bvmul", "bvnand", "bvnor", "bvxnor",
     "bvcomp", "bvsub", "bvudiv", "bvurem", "bvsdiv", "bvsrem", "bvsmod", "bvshl", "bvlshr", "bvashr", "bvult", "bvule",
-    "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge", "ubv_to_int", "sbv_to_int"]
+    "bvugt", "bvuge", "bvslt", "bvsle", "bvsgt", "bvsge", "ubv_to_int", "sbv_to_int", "set.is_empty",
+    "set.is_singleton", "str.++", "str.len", "str.at", "str.substr", "str.prefixof", "str.suffixof", "str.contains",
+    "str.indexof", "str.replace", "str.replace_all", "str.is_digit", "str.to_code", "str.from_code", "str.to_int",
+    "str.from_int", "str.<", "str.<=", "str.in_re", "str.to_re", "re.++", "re.union", "re.inter", "re.diff", "re.*",
+    "re.+", "re.opt", "re.comp", "re.range"]
 
 /-- The same for operators with indices. -/
 def readIndexed : List String :=
   ["is", "divisible", "extract", "zero_extend", "sign_extend", "repeat", "rotate_left", "rotate_right", "int_to_bv",
-    "int2bv"]
+    "int2bv", "re.^", "re.loop"]
 
 /-- Operators that the reader does not change if they have two arguments, or one. -/
 def keptOperators : List String := ["set.union", "set.inter", "set.minus"]
+
+/-- The names of values that the reader does not change. -/
+def keptConstants : List String := ["true", "false", "re.none", "re.all", "re.allchar"]
+
+/-- Whether a term is a regular expression, by how it starts. -/
+def isRegex (lines : Array String) (text : String) : Bool :=
+  let starts (text : String) : Bool :=
+    ["re.", "(re.", "(str.to_re "].any fun (start : String) => text.startsWith start
+  let line : Option String := (text.dropPrefix? "@r").bind fun k => k.toNat?.bind (lines[·]?)
+  -- The definition of the name `@r5` is the line `(define @r5 () …)`.
+  match line with
+  | some line => starts (line.drop (s!"(define {text} () ".length)).toString
+  | none => starts text
 
 /-- Give a term a name, unless it is short. -/
 def nameTerm (text : String) : RawM String := do
@@ -214,7 +231,7 @@ partial def raw (source : Source) (names : Names) (locals : Std.HashMap String S
     match source.builder.globals[s]? with
     | some (.term _) | some (.regex _) => call s []
     | none =>
-      unless s == "true" || s == "false" do strange
+      unless keptConstants.contains s do strange
       return s
     | _ => return Sexp.quote s
   | .list [.reserved "let", .list bindings, body] =>
@@ -257,6 +274,8 @@ partial def raw (source : Source) (names : Names) (locals : Std.HashMap String S
       if f.startsWith "is-" && source.builder.globals.contains (f.drop 3).toString then
         return app "is" (Sexp.quote (f.drop 3).toString :: args)
       unless readOperators.contains f || (keptOperators.contains f && args.length ≤ 2) do strange
+      -- The reader can find out whether two regular expressions match the same strings.
+      if (f == "=" || f == "distinct") && args.any (isRegex (← get).lines) then strange
       return app f args
   | _ => throw "a term that cannot be read"
 

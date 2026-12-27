@@ -1,6 +1,7 @@
 (include "../programs/Binders.eo")
 (include "../programs/Facts.eo")
 (include "../programs/Quantifiers.eo")
+(include "../programs/Strings.eo")
 (include "../theories/Ints.eo")
 (include "../theories/Reals.eo")
 (include "../theories/Arrays.eo")
@@ -20,21 +21,6 @@
 ;     out. (exists ..) is (not (forall .. (not ..))).
 ;   - A number with a sign is one literal.
 ; =============================================
-
-; program: $digits
-; args:
-; - n Int: A number that is not negative.
-; return: Its decimal digits.
-(program $digits ((n Int))
-  :signature (Int) String
-  (
-  (($digits n)
-    (eo::ite (eo::gt 10 n)
-      (eo::to_str (eo::add 48 n))
-      (eo::concat ($digits (eo::zdiv n 10))
-        (eo::to_str (eo::add 48 (eo::zmod n 10))))))
-  )
-)
 
 ; define: $level_var
 ; args:
@@ -359,6 +345,42 @@
     (concat (extract (eo::add k -1) 0 v)
       (extract (eo::add ($bv_bitwidth (eo::typeof v)) -1) k v))))
 
+; program: $append_all
+; args:
+; - a String: What the strings before it are read as.
+; - ts String: The other strings (str.++ t1 ... tn).
+; - d Int: See $read.
+; - env @List: See $read.
+; return: All of them after another, nested to the left. Those in ts are read.
+(program $append_all ((a String) (t String) (ts String :list) (d Int) (env @List))
+  :signature (String String Int @List) String
+  (
+  (($append_all a "" d env)            a)
+  (($append_all a (str.++ t ts) d env)
+    ($append_all ($string_append a ($read t d env)) ts d env))
+  )
+)
+
+; define: $equals_empty_set
+; args:
+; - c T: A set.
+; return: The equation of it and the empty set of its type.
+(define $equals_empty_set ((T Type :implicit) (c T))
+  (= c (as set.empty (eo::typeof c))))
+
+; define: $character_range
+; args:
+; - a String: A term.
+; - b String: A term.
+; return: What (re.range a b) is read as.
+(define $character_range ((a String) (b String))
+  (eo::requires ($are_strings a b) true
+    (eo::ite (eo::and (eo::eq (eo::len a) 1) (eo::eq (eo::len b) 1))
+      (eo::ite (eo::and (eo::eq (eo::to_z a) 0) (eo::eq (eo::to_z b) eo::max_code_point))
+        re.allchar
+        (re.range a b))
+      re.none)))
+
 ; program: $read
 ; args:
 ; - t T: A term.
@@ -371,7 +393,8 @@
   ((T Type) (S Type) (t T) (f (-> S T)) (x S) (F Bool) (G Bool) (Fs Bool :list)
     (a T) (b T) (as T :list) (i Int) (j Int) (xs @List) (ts (@TList S)) (s (Set S)) (r (Set S))
     (q Real) (d Int) (env @List) (m Int) (n Int) (v (BitVec m)) (u (BitVec m))
-    (ws (BitVec m) :list) (w (BitVec m)) (vs (BitVec n) :list))
+    (ws (BitVec m) :list) (w (BitVec m)) (vs (BitVec n) :list) (x1 String) (x2 String) (x3 String)
+    (xs1 String :list) (r1 RegLan) (r2 RegLan) (rs1 RegLan :list))
   :signature (T Int @List) T
   (
   (($read (forall xs F) d env) ($read_forall xs F false d env))
@@ -450,6 +473,48 @@
   (($read (rotate_right i v) d env)
     (eo::define ((w ($read v d env)))
       ($rotate (eo::zmod i ($bv_bitwidth (eo::typeof w))) w)))
+  (($read (set.is_empty s) d env)     ($equals_empty_set ($read s d env)))
+  (($read (str.++ x1 xs1) d env)      ($append_all ($read x1 d env) xs1 d env))
+  (($read (str.len x1) d env)         ($string_length ($read x1 d env)))
+  (($read (str.at x1 i) d env)        ($string_part ($read x1 d env) ($read i d env) 1))
+  (($read (str.substr x1 i j) d env)
+    ($string_part ($read x1 d env) ($read i d env) ($read j d env)))
+  (($read (str.prefixof x1 x2) d env)
+    (eo::define ((y ($read x1 d env)))
+      (= y ($string_part ($read x2 d env) 0 ($string_length y)))))
+  (($read (str.suffixof x1 x2) d env)
+    (eo::define ((y ($read x1 d env)) (z ($read x2 d env)))
+      (eo::define ((n1 ($string_length y)))
+        (= y ($string_part z ($join + ($string_length z) ($negative n1)) n1)))))
+  (($read (str.contains x1 x2) d env) ($string_contains ($read x1 d env) ($read x2 d env)))
+  (($read (str.indexof x1 x2 i) d env)
+    ($string_index ($read x1 d env) ($read x2 d env) ($read i d env)))
+  (($read (str.replace x1 x2 x3) d env)
+    ($string_replace ($read x1 d env) ($read x2 d env) ($read x3 d env)))
+  (($read (str.replace_all x1 x2 x3) d env)
+    ($string_replace_all ($read x1 d env) ($read x2 d env) ($read x3 d env)))
+  (($read (str.is_digit x1) d env)
+    (eo::define ((n1 ($string_code ($read x1 d env)))) (and (<= 48 n1) (<= n1 57))))
+  (($read (str.to_code x1) d env)     ($string_code ($read x1 d env)))
+  (($read (str.from_code i) d env)    ($string_of_code ($read i d env)))
+  (($read (str.to_int x1) d env)      ($string_number ($read x1 d env)))
+  (($read (str.from_int i) d env)     ($string_of_number ($read i d env)))
+  (($read (str.< x1 x2) d env)        ($string_less ($read x1 d env) ($read x2 d env)))
+  (($read (str.<= x1 x2) d env)
+    (eo::define ((y ($read x1 d env)) (z ($read x2 d env))) (or (= y z) ($string_less y z))))
+  (($read (str.in_re x1 r1) d env)    ($string_matches ($read x1 d env) ($read r1 d env)))
+  (($read (re.++ r1 rs1) d env)       ($nest_all re.++ ($read_nary re.++ (re.++ r1 rs1) d env)))
+  (($read (re.union r1 rs1) d env)
+    ($nest_all re.union ($read_nary re.union (re.union r1 rs1) d env)))
+  (($read (re.inter r1 rs1) d env)
+    ($nest_all re.inter ($read_nary re.inter (re.inter r1 rs1) d env)))
+  (($read (re.diff r1 r2) d env)      (re.inter ($read r1 d env) (re.comp ($read r2 d env))))
+  (($read (re.+ r1) d env)
+    (eo::define ((r2 ($read r1 d env))) (re.++ r2 (re.* r2))))
+  (($read (re.opt r1) d env)          (re.union ($read r1 d env) (str.to_re "")))
+  (($read (re.range x1 x2) d env)     ($character_range ($read x1 d env) ($read x2 d env)))
+  (($read (re.^ i r1) d env)          (re.loop i i ($read r1 d env)))
+  (($read re.all d env)               (re.* re.allchar))
   (($read (f x) d env)         (_ ($read f d env) ($read x d env)))
   (($read t d env)
     (eo::ite (eo::is_var t)
