@@ -1,4 +1,5 @@
 import Eremos.Cover.Search
+import Eremos.Reader
 import Eremos.Script
 
 /-! Tests for how the search with covers chooses instances, values and splits. None of this can make an answer
@@ -152,5 +153,81 @@ def isFact (fact : String) (steps : Nat := 100000) : Bool :=
 -- The remainder is divided again, and `n * 2` is a multiple of `n`.
 #guard isFact "(= (div (mod t (* n 2)) n) (mod (div t n) 2))"
 #guard !isFact "(= (div (mod t (* n 2)) n) (mod (div t n) 3))"
+
+/-! ## What is kept from one round of matching to the next -/
+
+/-- `6` is `f b`, `7` is `g c`, `8` is `b = g c`, `9` is `h m` and `10` is `k c`. -/
+def applied : Problem :=
+  let P := Srt.declared 0
+  { nodes := #[⟨.const "b" P, []⟩, ⟨.const "c" P, []⟩, ⟨.const "m" .int, []⟩, ⟨.const "d" P, []⟩, ⟨.int 7, []⟩,
+      ⟨.const "p" .bool, []⟩, ⟨.apply "f" [P] P, [0]⟩, ⟨.apply "g" [P] P, [1]⟩, ⟨.eq, [0, 7]⟩,
+      ⟨.apply "h" [.int] .int, [2]⟩, ⟨.apply "k" [P] P, [1]⟩]
+    asserts := #[] }
+
+/-- The classes of the applications in a relation. -/
+def codesOf (r : Relation) : List (Array Nat) :=
+  r.tuples.toList.map (·.codes)
+
+/-- Start a round, and tell whether the relations that are kept say the same as new ones. -/
+def isTracked : SearchM Bool := do
+  modify fun s => { s with matching := { s.matching with round := s.matching.round + 1 } }
+  noteChanges
+  let s ← get
+  let v := View.ofCell (← read).graph s.doms s.classes s.marks s.byHead
+  let heads := [6, 7, 9, 10]
+  let (kept, matching) := (heads.mapM (relationOf v)).run s.matching
+  set { s with matching }
+  let new := ((heads.mapM (relationOf v)).run { round := 1 }).1
+  return kept.map codesOf == new.map codesOf
+
+/-- What `isTracked` returns after each of these changes. -/
+def tracked : List Bool :=
+  let start : Context := { problem := { applied with nodes := #[] }, added := applied.nodes.size, rich := true }
+  let (ctx, s) := ({} : Search).extend start (Graph.ofProblem applied) 0 #[] #[] #[]
+  let look : SearchM (List Bool) := do
+    saturate
+    for t in [6, 7, 9] do let _ ← justify t
+    let new ← isTracked
+    -- The argument of `f` gets another class.
+    guess 8 (.bool true)
+    saturate
+    let merged ← isTracked
+    backtrack 0
+    let split ← isTracked
+    -- That of `h` gets a value.
+    guess 2 (.num (.point 3))
+    saturate
+    let valued ← isTracked
+    backtrack 0
+    let open_ ← isTracked
+    -- `k c` becomes relevant.
+    guess 5 (.bool true)
+    let _ ← justify 10
+    let marked ← isTracked
+    backtrack 0
+    return [new, merged, split, valued, open_, marked, ← isTracked]
+  ((look.run ctx).run s).1
+
+#guard tracked == List.replicate 7 true
+
+/-- The answer of this engine for a whole script. -/
+def answerTo (script : String) (steps : Nat) : List String :=
+  Script.output (script ++ "(check-sat)") { steps, engine := some "cover" }
+
+/-- Lists, where `x` is in `y`. -/
+def lists : String := "(declare-datatype L ((nil) (cons (head Int) (tail L)))) (declare-const x L) (declare-const y L)
+  (declare-const z L) (assert (= y (cons 1 x)))"
+
+-- Whichever is true, a list would contain itself, but only after a split.
+#guard answerTo (lists ++ "(assert (or (= x (cons 2 y)) (= z (cons 3 y)))) (assert (= x z))") 20000 == ["unsat"]
+#guard answerTo (lists ++ "(assert (or (= x (cons 2 y)) (= z (cons 3 y)))) (assert (distinct x z))") 20000 == ["sat"]
+
+/-- The value of `Q` goes from each term to the next, and each of these instances waits for the one before. -/
+def chain (length : Nat) : String :=
+  let last := (List.range length).foldl (fun t _ => s!"(f {t})") "a"
+  "(declare-sort P 0) (declare-fun f (P) P) (declare-fun Q (P) Bool) (declare-const a P) (assert (Q a))
+    (assert (forall ((x P)) (! (=> (Q x) (Q (f x))) :pattern ((Q x))))) (assert (not (Q " ++ last ++ ")))"
+
+#guard answerTo (chain 12) 100000 == ["unsat"]
 
 end Eremos.Cover.SearchTests

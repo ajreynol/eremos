@@ -148,6 +148,12 @@ structure Classes where
   places : Array Nat := #[]
   /-- The part of the search's trail that has been looked at. -/
   seen : Nat := 0
+  /-- How much of `trail` there was when no term contained itself. -/
+  uncircled : Nat := 0
+  /-- How much of `trail` is as it was when patterns were matched last. -/
+  kept : Nat := 0
+  /-- The roots of classes that were part of others then, but may not be now. -/
+  undone : Array Nat := #[]
   /-- Other terms to look at, although nothing about them has changed: they are new. -/
   pending : Array Nat := #[]
   /-- What follows from the classes, and the term that it restricts. -/
@@ -217,12 +223,15 @@ where
 
 /-- Undo everything that was done after the search's trail had this length. -/
 partial def backtrack (c : Classes) (size : Nat) : Classes :=
-  if c.places.back?.all (· ≤ size) then { c with seen := min c.seen size, found := #[] }
+  if c.places.back?.all (· ≤ size) then
+    let left := c.trail.size
+    { c with seen := min c.seen size, uncircled := min c.uncircled left, kept := min c.kept left, found := #[] }
   else
     let undo := c.trail.back!
     let c := { c with trail := c.trail.pop, places := c.places.pop }
     match undo with
     | .merge small a b =>
+      let c := if c.trail.size < c.kept then { c with undone := c.undone.push small } else c
       let big := c.root[small]!
       let moved := c.terms[small]!
       let few := c.distinct[small]!.length

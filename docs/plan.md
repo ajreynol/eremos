@@ -1068,21 +1068,52 @@ products, each in 2 seconds, Eremos refutes the negation of 470 instead of 435, 
 more before a split. What one implied about an integer could be left waiting there, and was applied after the search
 had gone back, where it did not hold. The checker rejected the refutation, for 1 of 700 files.
 
+**Instances before splits (done).** When every Boolean that matters has a value, the search looks for instances
+first, and only then splits on constructors, on numbers that could be equal, and on the order of integers. Before, a
+slow file typically needed 1,000 to 6,000 of these splits, and now 10 to 800. The instances often decide what the split was
+about. Three things around it:
+
+- **The inequalities for equal terms still come first.** Without them, files take a fifth longer than with them.
+- **Other needs must have their turn.** After 8 rounds in a row that only add instances, the search looks at
+  everything, such as products and elements of arrays. Without this limit, 105 of 148 slow files are solved in 10
+  seconds, and with it 113.
+- **Adding all useful instances instead of those that refute the cell** does not help here either. Up to 100 of them
+  make files 6% slower, and up to 30 change nothing.
+
+**What did not change is not looked at again (done).** With that, matching took 38% of the time in slow files, most
+of it to find that nothing was new:
+
+- **Most matches have to wait** because they are of a later generation. In 30 slow files, a round evaluated up to
+  770 matches in the mean, of which at most 97 could be used. The others are now left alone until there is nothing
+  else to do.
+- **A relation is only compared with its terms if something about them changed:** their classes, their values, or
+  whether they matter. The search takes note of that when it goes back, and reads the rest from its trails. This was
+  compared with the full test for all relations in 88 files, and no change was missed.
+- **A term can only contain itself if its class was merged** since the last time that this was tested.
+- **A reference to an old state is expensive.** One of them made each round copy the tables of all matches.
+
+Together, 88 files that took 0.5 to 7 seconds need 16% less time, and of the 148 slow ones 113 instead of 98 are solved in 10
+seconds. The other logics solve as many files as before. To see such differences, each file has to run on the same
+core with both builds. Otherwise the time for one file varies by up to 50%, and with it by 1% in the mean.
+
+**What did not help:** making several of these splits from one look at the cell saves 3% of the time, and
+moving numbers apart in the simplex before assuming that they are equal makes files a third slower.
+
 **The samples of the target.** Of 700 random files that have not guided the work, each in 5 seconds and with 20 at a
 time:
 
 | | Files | cvc5 | z3 | Eremos | Only Eremos | Not Eremos |
 | --- | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 460 | 386 | 434 | 434 | 5 | 5 |
-| UFDTNIA | 95 | 73 | 89 | 89 | 2 | 2 |
+| UFDTLIA | 460 | 389 | 434 | 435 | 6 | 5 |
+| UFDTNIA | 95 | 72 | 88 | 90 | 2 | 0 |
 | UFBVDTLIA | 12 | 12 | 12 | 12 | 0 | 0 |
 | UFBVDTNIA | 44 | 44 | 44 | 44 | 0 | 0 |
-| Projects with more arithmetic | 89 | 66 | 83 | 83 | 1 | 1 |
-| All | 700 | 581 | 662 | 662 | 8 | 8 |
+| Projects with more arithmetic | 89 | 66 | 84 | 85 | 1 | 0 |
+| All | 700 | 583 | 662 | 666 | 9 | 5 |
 
-The last column counts files that cvc5 or z3 refutes. For the 581 files that Eremos and cvc5 both refute,
-Eremos takes 53 seconds and cvc5 389. For the 654 that Eremos and z3 both refute, Eremos takes 130 seconds and
-z3 100. cvc5 runs in its safe mode. No refutation was rejected. Files near the limit make the numbers change by
+The last column counts files that cvc5 or z3 refutes. For the 583 files that Eremos and cvc5 both refute,
+Eremos takes 50 seconds and cvc5 404. For the 657 that Eremos and z3 both refute, Eremos takes 133 seconds and
+z3 112. cvc5 runs in its safe mode. No refutation was rejected. Files near the limit make the numbers change by
 up to four between runs.
 
 **Still to do:**

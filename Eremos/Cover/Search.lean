@@ -223,6 +223,13 @@ structure Search extends Core where
   relevant : Array Bool := #[]
   /-- The relevant terms, with the length of the trail when they were found. -/
   marks : Array (Nat × Nat) := #[]
+  /-- Those of them that are quantifiers. -/
+  quantified : Array Nat := #[]
+  /-- How much of `trail` and `marks` is as it was when patterns were matched last. -/
+  kept : Nat := 0
+  keptMarks : Nat := 0
+  /-- The terms that had a smaller domain then, or were relevant. -/
+  undone : Array Nat := #[]
   /-- Those that are not constants, by the first node with the same operator. -/
   byHead : Array (Array Nat) := #[]
   /-- The nodes that were added, with others. They matter if these do. For an instance, that is
@@ -237,6 +244,8 @@ structure Search extends Core where
   matching : Matching := {}
   /-- Instances of a higher generation wait. -/
   generation : Nat := 1
+  /-- How many times in a row instances were added before anything else was looked at (`maxHasty`). -/
+  hasty : Nat := 0
   /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
   compared : Nat := 0
   /-- The place in `Context.numberSides` or `Context.wordSides` of the last one that was split on because its
@@ -667,14 +676,16 @@ def checkClasses : SearchM Bool := do
   return restricted
 
 /-- Terms that would contain themselves: each is built by a constructor, and its argument with the
-index that is given is in the class of the next one. -/
+index that is given is in the class of the next one. Terms do not contain themselves, so one of these classes has
+been merged. This only looks at those that were merged after the last time when there was nothing. -/
 def circle (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
   let g := ctx.graph
   let c := s.classes
   -- The classes that are done, and those that contain the one that is looked at.
   let mut done : Std.HashSet Nat := {}
   let mut above : Std.HashSet Nat := {}
-  for (start, _) in g.uses.datatypes do
+  for i in [c.uncircled:c.trail.size] do
+    let .merge _ start _ := c.trail[i]! | continue
     let r := c.root[start]!
     if done.contains r then continue
     let some k := c.built[r]! | continue
@@ -702,13 +713,14 @@ def circle (ctx : Context) (s : Search) : List (Nat × Nat) := Id.run do
 /-- Look for terms that would contain themselves. -/
 def checkCircles : SearchM Unit := do
   let ctx ← read
-  let terms := ctx.graph.uses.datatypes
-  if terms.isEmpty then return
+  if ctx.graph.uses.datatypes.isEmpty then return
   let found := circle ctx (← get)
-  modify fun s => { s with work := s.work + terms.size }
   if let (k, _) :: _ := found then
     let reason ← reasonFor (.cycle found)
     if ← assign k .empty (some reason) then record reason
+  else modify fun s => { s with
+    work := s.work + (s.classes.trail.size - s.classes.uncircled)
+    classes := { s.classes with uncircled := s.classes.trail.size } }
 
 /-- Apply every rule and cover, and look for equal terms, until nothing changes or there is a
 conflict. What is known of terms that are new comes first, so that no rule has to guess it. -/
@@ -741,20 +753,25 @@ def backtrack (target : Nat) : SearchM Unit := do
     let start := s.levels[target]!
     -- Take these out of the state, so that they are updated in place.
     let (c, phase, heap) := (s.toCore, s.phase, s.heap)
-    let mut s := { s with toCore := {}, phase := #[], heap := .ofSize 0, followed := false }
+    let mut undone := s.undone
+    let mut s := { s with toCore := {}, phase := #[], heap := .ofSize 0, undone := #[], followed := false }
+    for k in [start:s.kept] do undone := undone.push c.trail[k]!.term
     let split (t : Nat) (heap : Heap) : Heap :=
       if !ctx.justify && t < ctx.added then heap.insert t else heap
     let (c, phase, heap) := c.unwind split start phase heap
     -- What a cover implies above the level need not hold below it.
     let c := { c with levels := c.levels.take target, implied := #[], clash := .none }
-    s := { s with toCore := c, phase, heap }
+    s := { s with toCore := c, phase, heap, kept := min s.kept start }
     while s.unsettled.back?.any (·.1 > start) do
       s := { s with settled := s.unsettled.back!.2, unsettled := s.unsettled.pop }
     while s.marks.back?.any (·.1 > start) do
       let t := s.marks.back!.2
+      if s.marks.size ≤ s.keptMarks then undone := undone.push t
       s := { s with
         relevant := s.relevant.set! t false, marks := s.marks.pop
+        quantified := if s.quantified.back? == some t then s.quantified.pop else s.quantified
         byHead := s.byHead.modify ctx.graph.head[t]! (·.pop) }
+    s := { s with undone, keptMarks := min s.keptMarks s.marks.size }
     let (bounds, classes) := (s.bounds, s.classes)
     s := { s with bounds := {}, classes := {} }
     s := { s with
@@ -1160,6 +1177,7 @@ partial def justify (i : Nat) : SearchM (Option (Nat × Bool)) := do
       if let some split ← justify t then return some split
     modify fun s => { s with
       relevant := s.relevant.set! i true, marks := s.marks.push (s.trail.size, i)
+      quantified := if n.op matches .forall .. then s.quantified.push i else s.quantified
       byHead := s.byHead.modify ctx.graph.head[i]! (·.push i) }
     return none
 
@@ -1870,12 +1888,12 @@ def spread (pairs : List (Nat × Nat)) : SearchM Bool := do
 
 /-- The pairs of terms that have to be different because of the node `i`. -/
 def differing (ctx : Context) (s : Search) (i : Nat) : List (Nat × Nat) :=
-  let d := s.doms[i]!.itv
-  if !matters ctx s i then []
+  let value := s.truth.get! i
+  if value == isOpen || !matters ctx s i then []
   else match ctx.graph.nodes[i]! with
-    | ⟨.eq, [a, b]⟩ => if d.isFalse then [(a, b)] else []
+    | ⟨.eq, [a, b]⟩ => if value == isFalse then [(a, b)] else []
     | ⟨.distinct, args⟩ =>
-      if d.isTrue then args.zipIdx.flatMap fun (a, k) => (args.drop (k + 1)).map (a, ·) else []
+      if value == isTrue then args.zipIdx.flatMap fun (a, k) => (args.drop (k + 1)).map (a, ·) else []
     | _ => []
 
 /-- What terms of a datatype need, because they have to be different or have few values: a
@@ -2566,36 +2584,72 @@ inductive Scope where
   | sorts
 deriving BEq
 
-/-- Instances that say something new in the cell. Returns whether some have to wait. -/
-def findInstances (scope : Scope) : SearchM (List Request × Bool) := do
+/-- Take note of the functions for which something has changed since patterns were matched last: terms that became
+relevant or no longer are, and classes and values of terms and arguments. -/
+def noteChanges : SearchM Unit := do
   let ctx ← read
-  let s ← get
+  modify fun s => Id.run do
+    let g := ctx.graph
+    let mut m := s.matching
+    let mut (undone, classes) := (s.undone, s.classes)
+    let mut s := { s with matching := {}, undone := #[], classes := {} }
+    let round := m.round
+    let isFunction (i : Nat) : Bool := g.nodes[i]!.op.isFunction
+    let mut changed := m.changed
+    m := { m with changed := #[] }
+    for i in [changed.size:g.nodes.size] do changed := changed.push (if isFunction i then 0 else unknownRound)
+    let mark (changed : Array Nat) (i : Nat) : Array Nat :=
+      let head := g.head[i]!
+      if changed[head]! < round then changed.set! head round else changed
+    let note (changed : Array Nat) (t : Nat) : Array Nat :=
+      if !ctx.equations.member.getD t false then mark changed t
+      else ctx.equations.users[t]!.foldl mark (mark changed t)
+    for t in undone do changed := note changed t
+    for k in [s.kept:s.trail.size] do changed := note changed s.trail[k]!.term
+    for k in [s.keptMarks:s.marks.size] do
+      changed := mark changed s.marks[k]!.2
+    for r in classes.undone do changed := classes.terms[r]!.foldl note changed
+    for k in [classes.kept:classes.trail.size] do
+      if let .merge r _ _ := classes.trail[k]! then changed := classes.terms[r]!.foldl note changed
+    classes := { classes with undone := #[], kept := classes.trail.size }
+    return { s with classes, matching := { m with changed }, kept := s.trail.size, keptMarks := s.marks.size }
+
+/-- Instances that say something new in the cell. If there are none, also returns whether some have to wait, unless
+`quick` is true. -/
+def findInstances (scope : Scope) (quick : Bool := false) : SearchM (List Request × Bool) := do
+  let ctx ← read
   let g := ctx.graph
-  let marked := s.marks.map (·.2)
-  let quantifiers := marked.filter (g.nodes[·]!.op matches .forall ..)
+  -- Keep no reference to the whole state, so that what was matched is updated in place.
+  let { doms, classes, quantified := quantifiers, marks, byHead, generation, .. } ← get
   let requests := quantifiers.foldl (init := []) fun requests q =>
-    if s.doms[q]!.itv.isFalse && (g.instances.getD q #[]).all (!·.witness) then
+    if doms[q]!.itv.isFalse && (g.instances.getD q #[]).all (!·.witness) then
       .refute q :: requests
     else requests
   if !requests.isEmpty then return (requests, false)
-  let byHead := if scope != .ground then s.byHead else
+  if scope == .relevant then
+    modify fun s => { s with matching := { s.matching with steps := 0, round := s.matching.round + 1 } }
+    noteChanges
+  let byHead := if scope != .ground then byHead else
     g.ground.foldl (init := Array.replicate g.nodes.size #[]) fun byHead i =>
       byHead.modify g.head[i]! (·.push i)
-  let v := View.ofCell g s.doms s.classes marked byHead
+  let v := View.ofCell g doms classes marks byHead
   let mut found : Array Match := #[]
   -- Other scopes have other relations.
   let mut matching ← if scope != .relevant then pure { round := 1 } else modifyGet fun s =>
-    ({ s.matching with steps := 0, round := s.matching.round + 1 }, { s with matching := {} })
-  for q in quantifiers do
-    if scope == .sorts && found.size ≥ maxFound then break
-    if s.doms[q]!.itv.isFalse then continue
-    let (new, m) := (matches_ v (scope != .sorts) q).run matching
-    matching := m
-    found := found ++ new
+    (s.matching, { s with matching := {} })
+  -- Most matches have to wait, so these are only looked at if there are no others.
+  for limit in if quick then [some generation] else [some generation, none] do
+    if !found.isEmpty then break
+    for q in quantifiers do
+      if scope == .sorts && found.size ≥ maxFound then break
+      if doms[q]!.itv.isFalse then continue
+      let (new, m) := (matches_ v (scope != .sorts) limit q).run matching
+      matching := m
+      found := found ++ new
   let work := g.nodes.size + matching.steps
   modify fun s => { s with work := s.work + work }
   if scope == .relevant then modify fun s => { s with matching }
-  let early := found.filter (·.generation < s.generation)
+  let early := found.filter (·.generation < generation)
   let refuting := early.filter (·.refutes)
   let chosen := if refuting.isEmpty then early else refuting
   let chosen := chosen.toList.mergeSort fun a b => a.generation ≤ b.generation
@@ -2618,6 +2672,9 @@ def tooLong (ctx : Context) (s : Search) : Option Int :=
   let isLong (l : Nat) : Bool := bound < ((solutionOf ctx s (.term l)).getD 0).floor
   if lengths.any isLong then some bound else none
 
+/-- How many times in a row to add instances before anything else that the cell needs, such as products. -/
+def maxHasty : Nat := 8
+
 /-- What to do in a cell in which every Boolean that matters has a value. The search does that when this has
 returned, because a reference to an old state would let every change copy what is in it. -/
 def choose : SearchM Move := do
@@ -2631,6 +2688,11 @@ def choose : SearchM Move := do
   checkCuts
   if (← get).conflict.isNone then checkCircles
   if (← get).conflict.isSome then return .again
+  if ctx.justify && (← get).hasty < maxHasty then
+    let (instances, _) ← findInstances .relevant true
+    unless instances.isEmpty do
+      modify fun s => { s with hasty := s.hasty + 1 }
+      return .stop <| .grow instances
   let s ← get
   if let some (c, a) := combine ctx s then
     modify fun s => Id.run do
@@ -2730,6 +2792,9 @@ def choose : SearchM Move := do
       if missing a b then some (.equation a b) else none
     requests := unfolds ++ knownDivisions ctx s ++ (missingProducts ctx s).map (fun (a, b) => .product a b) ++ requests
     let mut (instances, waiting) := ([], false)
+    -- Keep no reference to what was matched, so that it is updated in place.
+    let s := { s with matching := {} }
+    modify fun s => { s with hasty := 0 }
     if ctx.justify then (instances, waiting) ← findInstances .relevant
     if requests.isEmpty && instances.isEmpty then
       requests := (missingProducts ctx s true).map fun (a, b) => .product a b

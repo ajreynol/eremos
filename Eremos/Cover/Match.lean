@@ -30,14 +30,14 @@ namespace View
 
 def root (v : View) (t : Nat) : Nat := v.classes.root.getD t t
 
-/-- `marked` are the relevant terms, and `byHead` those that are not constants for each operator,
+/-- `marks` has the relevant terms, and `byHead` those that are not constants for each operator,
 by its first node. -/
-def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (marked : Array Nat)
+def ofCell (graph : Graph) (doms : Array Dom) (classes : Classes) (marks : Array (Nat × Nat))
     (byHead : Array (Array Nat)) : View :=
   let ofSort := Thunk.mk fun _ => Id.run do
     let mut ofSort := {}
     let mut seen : Std.HashSet Nat := {}
-    let early := marked.toList.mergeSort fun a b =>
+    let early := (marks.toList.map (·.2)).mergeSort fun a b =>
       graph.generation[a]! < graph.generation[b]! ||
         graph.generation[a]! == graph.generation[b]! && a ≤ b
     for t in early do
@@ -143,8 +143,8 @@ deriving Inhabited
 structure Progress where
   /-- When it was matched last. -/
   round : Nat := 0
-  /-- The classes that its terms without variables had then. -/
-  grounds : List Nat := []
+  /-- Its terms without variables, and the classes that they had then. -/
+  grounds : List (Nat × Nat) := []
   /-- All matches that were found. -/
   known : Std.HashSet Found := {}
   /-- Those without an instance. -/
@@ -155,6 +155,9 @@ structure Progress where
   parts : Option (Array Part × Arg) := none
 deriving Inhabited
 
+/-- Later than all rounds. -/
+def unknownRound : Nat := 1000000000
+
 /-- What is kept from one round to the next. -/
 structure Matching where
   steps : Nat := 0
@@ -163,6 +166,9 @@ structure Matching where
   relations : Std.HashMap Nat Relation := {}
   /-- For each term, the place of the tuple with its classes in the relation, plus one. -/
   places : Array Nat := #[]
+  /-- The round before which something about the applications of a function changed for the last time, by the first
+  node with the operator. For other operators, this is `unknownRound`. -/
+  changed : Array Nat := #[]
   /-- By quantifiers and the numbers of their patterns. -/
   progress : Std.HashMap (Nat × Nat) Progress := {}
 deriving Inhabited
@@ -197,11 +203,12 @@ def hasCodes (v : View) (t : Nat) (codes : Array Nat) : Bool :=
 
 end View
 
-/-- The relation of an operator in this round. -/
+/-- The relation of an operator in this round. That of a function is as it was if nothing about its applications has
+changed. -/
 def relationOf (v : View) (head : Nat) : MatchM Relation := do
   let s ← get
   let old := s.relations.getD head {}
-  if old.round == s.round then return old
+  if old.round == s.round || (old.round != 0 && s.changed.getD head unknownRound ≤ old.round) then return old
   let terms := v.byHead[head]!
   modify fun s => { s with steps := s.steps + terms.size }
   let places ← modifyGet fun s =>
@@ -521,10 +528,22 @@ def stillMatches (v : View) (plan : Plan) (found : Found) : MatchM Bool := do
     | t + 1 => v.code t + 1
   return !(← join v plan.vars (plan.atoms.toList.map (·, .any)) { slots, found } #[]).isEmpty
 
+/-- Whether matching a pattern again finds nothing (`matches_`): all that it looks at is as it was, and all matches in
+the pool are still true. -/
+def isIdle (v : View) (plan : Plan) (q number made : Nat) (isEarly : Nat → Bool) : MatchM Bool := do
+  let some p := (← get).progress[(q, number)]? | return false
+  if p.made != made || !p.grounds.all (fun (t, code) => v.code t == code) then return false
+  for a in plan.atoms do
+    if (← relationOf v a.head).newest > p.round then return false
+  if p.pool.any fun x => isEarly x.generation && (x.why.isEmpty || !x.why.all (·.holds v)) then return false
+  modify fun s => { s with steps := s.steps + p.pool.size }
+  return true
+
 /-- The instances of a quantifier that say something new in the cell. Without `patterns`,
-these are for all terms of the right sorts. -/
-def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) := do
+these are for all terms of the right sorts. If there is a `limit`, then only for generations below it. -/
+def matches_ (v : View) (usePatterns : Bool) (limit : Option Nat) (q : Nat) : MatchM (Array Match) := do
   let g := v.graph
+  let isEarly (generation : Nat) : Bool := limit.all (generation < ·)
   -- If there is no pattern, then it is better to look for a counterexample first.
   let plans := if usePatterns then (g.plans.getD q []).filter (!·.pattern.isEmpty) else [g.plan q []]
   let instances := g.instances.getD q #[]
@@ -538,11 +557,12 @@ def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) :=
     let mut p : Progress := {}
     let mut pool := #[]
     if plan.complete && usePatterns then
+      if ← isIdle v plan q number instances.size isEarly then continue
       p ← modifyGet fun s => (s.progress.getD (q, number) {},
         { s with progress := s.progress.insert (q, number) {} })
       let grounds := plan.atoms.foldl (init := []) fun codes a => a.places.foldl (init := codes)
         fun codes place => match place with
-          | .ground t => v.code t :: codes
+          | .ground t => (t, v.code t) :: codes
           | .slot _ => codes
       let new ← newMatches v plan (if grounds == p.grounds then p.round else 0)
       pool := p.pool
@@ -575,6 +595,7 @@ def matches_ (v : View) (usePatterns : Bool) (q : Nat) : MatchM (Array Match) :=
     for k in [0:pool.size] do
       let k := pool.size - 1 - k
       let x := pool[k]!
+      if !isEarly x.generation then continue
       if !x.why.isEmpty && x.why.all (·.holds v) then continue
       if p.parts.isNone then p := { p with parts := some (g.parts plan) }
       let (parts, whole) := p.parts.getD default
