@@ -139,13 +139,13 @@ Eremos is distributed under the [BSD 3-clause license](COPYING), as are Logos an
 
 ## How this repository is maintained
 
+This repository is part of the **Eunoia ecosystem** and follows its shared
+repository policy, kept by [kanon](https://github.com/ajreynol/kanon) in
+[`docs/policy.md`](https://github.com/ajreynol/kanon/blob/main/docs/policy.md).
+CI checks it against policy contract 1. Eremos sets its own goals.
+
 **AI agents write the code, the proofs and the documentation, and a person
 directs the work.** That direction covers goals, scope and design decisions. It
 does not include checking each algorithm or proof by hand. Lean checks the
 proofs. Nothing checks the claims in the documentation about other projects, or
 that an algorithm is a good one.
-
-Eremos is preparing to join the **Eunoia ecosystem**, and is not a member yet. It
-follows that ecosystem's
-[repository conventions](https://github.com/ajreynol/kanon/blob/main/docs/policy.md#main-repository-conventions)
-and sets its own goals.

@@ -76,15 +76,12 @@ and [a model exists](../verification/EremosProofs/Interpretation.lean) in which 
 that has values of the right sort, which says more than that some model exists. The general results may save
 work when sorts are added.
 
-### Prepare to join the Eunoia ecosystem
+### A member of the Eunoia ecosystem
 
-Eremos is meant to become a member, and is not one yet. Members follow a
-[shared policy](https://github.com/ajreynol/kanon/blob/main/docs/policy.md) about how a repository is laid out
-and documented, and Eremos already does. Each member sets its own goals. What joins it to the others is
-Logos's semantics today, and later a [proof calculus](#milestone-7-proof-output) in Eunoia.
-
-A person decides when to join. That takes two changes: the declaration that opens the last section of the
-README, and the job `anoieu / policy` in CI, with contract 1.
+Members follow a [shared policy](https://github.com/ajreynol/kanon/blob/main/docs/policy.md) about how a
+repository is laid out and documented, and the job `anoieu / policy` checks it. Each member sets its own goals.
+What joins Eremos to the others is Logos's semantics, and [Skepe](#milestone-7-proof-output), its proof calculus
+in Eunoia.
 
 ## The contract
 
@@ -1728,7 +1725,7 @@ so every stage can print proofs for all files, and the share of such steps measu
 
 **Decided:**
 
-- **Eremos has a calculus of its own**, in [`proofs/eo/`](../proofs/eo/README.md), next to the code that will print its
+- **Eremos has a calculus of its own, named Skepe**, in [`proofs/eo/`](../proofs/eo/README.md), next to the code that will print its
   steps, so that both change together.
 - **The theory files are a copy of CPC's**, and are maintained separately. Terms start out the same as in CPC, and
   can change if a rule needs it. A change of what an operator means has to agree with Logos, or step g is lost.
@@ -1738,9 +1735,6 @@ so every stage can print proofs for all files, and the share of such steps measu
 
 **Still open:**
 
-- **The name of the calculus.** It names the main file, which includes all others, and the format in options. The
-  [policy](https://github.com/ajreynol/kanon/blob/main/docs/policy.md#child-projects) prefers a Greek word that
-  describes the work.
 - **What `sat` gets.** A model can be evaluated, but Ethos only checks that formulas follow. With quantifiers, the
   evidence is a refutation in the model, so it could be printed as a proof that the assertions follow from the
   definitions in the model. That can wait.

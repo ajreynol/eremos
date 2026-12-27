@@ -1,4 +1,7 @@
-# The signature for proofs
+# Skepe, the calculus of Eremos's proofs
+
+*Skepe* (σκέπη) is Greek for a cover, and for shelter. A proof in this calculus is made of covers: lists of
+facts, one of which must hold. A refutation is a cover with nothing in it.
 
 These files declare the sorts and operators of SMT-LIB in
 [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md), for the proofs that Eremos will print. There
