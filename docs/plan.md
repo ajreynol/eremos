@@ -1666,6 +1666,82 @@ What did not help:
 - **Potentials in problems with functions.** Terms have other values than in the simplex, so the search
   splits on other equations. That was no better on balance, so these problems use the simplex.
 
+### Milestone 7: proof output
+
+This is a plan, and nothing of it is built.
+
+**Goal:** after `unsat`, Eremos can print a proof in [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md),
+and Ethos checks it against the SMT-LIB file, with a signature for the steps that Eremos makes.
+
+**What that adds to the theorems.** They start from the problem that the reader produces, and rely on Lean's
+compiler. With `--reference`, Ethos reads the file itself, so an accepted proof depends on neither. It depends on
+Ethos and on the signature instead. So this is a second check of an answer, and does not replace the first one.
+The signature can get a theorem later: Logos compiles CPC from Eunoia to Lean, and the part of
+its soundness proof that is about the checker
+[does not depend on the calculus](https://github.com/cvc5/logos/blob/main/docs/modularity.md).
+
+**What there is.** The evidence is made for a checker with a state. It keeps a domain for each
+term, so a step only names a rule or a learned cover, and the checker works out what follows. Ethos has no such
+state, so each step has to say what it proves, and from what:
+
+| Evidence | In Eunoia |
+| --- | --- |
+| a fact, "the value of `t` is in the domain `D`" | a formula: `t`, `(not t)`, `(<= 5 t)`, a tester. Known bits and sets of strings need a predicate in the signature |
+| a cover | a disjunction of facts |
+| `shrink r` | one `step` with the facts that the rule used as premises |
+| `learn c hints` | `assume-push` for the opposite of each member, a `step` for each hint, and `step-pop` |
+| `Reason.node`, `impliedByCover` | rules with a program for each operator that computes with intervals and bits |
+| `Reason.linear`, `real`, `product` | a rule that adds inequalities with weights |
+| `Reason.equal` | reflexivity, symmetry, transitivity and congruence |
+| `Axiom` | instances and witnesses of quantifiers, and a rule for each axiom of a theory |
+| circuits | definitions of gates, the clauses for them, and a resolution step for each learned clause |
+
+**The assertions need steps too.** The reader expands `let` and definitions, and writes `=>`, `>` and others with fewer
+operators. Ethos compares an `assume` with the assertion in the file. So the reader has to keep each assertion as it
+was, and a proof starts with a step from that to the term that Eremos works with. The signature computes this
+translation again, which is what makes such a proof a check of the reader.
+
+**How large proofs would be.** On 88 verification conditions that take about a second, the evidence has 8,200 steps
+in the median and 23,400 at most. With each hint of a learned cover as a step of its own, that is 15,300 and 45,600.
+This is before leaving out what the contradiction does not need. For circuits, the median of 40 refutations has 109
+learned clauses, and the largest has 153,000.
+
+**Steps:**
+
+| | Build | Done when |
+| --- | --- | --- |
+| **a. Explicit evidence** | a pass over accepted evidence that notes which facts each step used, and drops the steps that nothing needs | the checker accepts what is left, and `--stats` says how much that is |
+| **b. A small signature** | Booleans, equality, functions, quantifiers and the reader's translation, and an option that prints proofs | Ethos accepts proofs of files with uninterpreted functions and quantifiers, in CI, with a pinned version |
+| **c. Linear arithmetic** | intervals, sums with weights, `div` and `mod` by numbers | the 88 files above have proofs, with times of Ethos next to those of the solver |
+| **d. Theories of data** | datatypes, arrays, finite sets | the same for files with these |
+| **e. Bit-vectors and circuits** | known bits, gates, clauses | the circuit engine's refutations have proofs |
+| **f. The rest** | products, roots, strings | no step is left without a rule |
+| **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
+
+A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,
+so every stage can print proofs for all files, and the share of such steps measures what is missing.
+
+**Decisions to make first:**
+
+- **Which rules are new.** The rules about domains and covers have no counterpart in CPC. Instantiation,
+  congruence and sums of inequalities do. Proposal: a signature of its own that includes CPC's theory files, so
+  that terms are the same, and takes a rule from CPC where it is exactly the same. The Lean code still imports
+  nothing of CPC.
+- **Where the signature is.** Proposal: in this repository, next to the code that prints its steps, so that both change
+  together.
+- **What `sat` gets.** A model can be evaluated, but Ethos only checks that formulas follow. With quantifiers, the
+  evidence is a refutation in the model, so it could be printed as a proof that the assertions follow from the
+  definitions in the model. That can wait.
+
+**Alternative:** one rule that runs the whole checker as a Eunoia program on the evidence as it is. Printing would be
+easy, and a proof small. But the program would look up domains in lists, a failure would not say which step is wrong,
+and the proof would explain nothing to a reader.
+
+**Reconsider if** Ethos takes many times as long as the search on the files of step c. Then rules have to do more at once,
+such as a rule for a whole learned cover.
+
+A by-product of step a is the set of assertions that a refutation used, which is an unsat core.
+
 ## Measuring success
 
 - **Correctness:** the theorems, plus differential testing for the reader.
