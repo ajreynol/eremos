@@ -250,6 +250,9 @@ structure Search extends Core where
   matching : Matching := {}
   /-- Instances of a higher generation wait. -/
   generation : Nat := 1
+  /-- The equations between bit-vectors that said nothing together when they were last looked at
+  (`combine`), and which of them held. -/
+  combined : Std.HashMap Nat Bool := {}
   /-- How many times in a row instances were added before anything else was looked at (`maxHasty`). -/
   hasty : Nat := 0
   /-- The place in `Graph.numeric` of the function whose arguments were compared last. -/
@@ -2459,21 +2462,29 @@ def repair (ctx : Context) (s : Search) (b : Build) : Option ((Nat × Dom) ⊕ R
 /-- The most equations between bit-vectors to look at together. -/
 def maxLines : Nat := 500
 
+/-- The equations between bit-vectors that have a value in the cell. -/
+def wordEquations (ctx : Context) (s : Search) : Array (Nat × Bool) := ctx.words.filterMap fun i =>
+  match ctx.graph.nodes[i]! with
+  | ⟨.eq, [a, _]⟩ =>
+    if ctx.graph.sorts[a]! matches some (.word _) then
+      let d := s.doms[i]!.itv
+      if d.isTrue then some (i, true) else if d.isFalse then some (i, false) else none
+    else none
+  | _ => none
+
 /-- A cover that fails in the cell, because the equations between bit-vectors that hold there
 imply one that does not, or are contradictory. Each one is solved modulo `2 ^ w` for a term with
 an odd coefficient, which is replaced in those that follow. -/
-def combine (ctx : Context) (s : Search) : Option (Cover × Axiom) := Id.run do
+def combine (ctx : Context) (equations : Array (Nat × Bool)) : Option (Cover × Axiom) := Id.run do
   let g := ctx.graph
   let mut lines : Array (Nat × Nat × Linear) := #[]
   let mut goals : Array (Nat × Nat × Linear) := #[]
-  for i in ctx.words do
+  for (i, holds) in equations do
     let ⟨.eq, [a, b]⟩ := g.nodes[i]! | continue
     let some (.word w) := g.sorts[a]! | continue
     let x := (g.sums[a]!.sub g.sums[b]!).wrap w
-    let d := s.doms[i]!.itv
     if x.terms.isEmpty then continue
-    if d.isTrue then lines := lines.push (i, w, x)
-    else if d.isFalse then goals := goals.push (i, w, x)
+    if holds then lines := lines.push (i, w, x) else goals := goals.push (i, w, x)
   if lines.isEmpty || lines.size > maxLines then return none
   -- For each term that was solved for, when that was, its equation, and what it is a sum of.
   let mut solved : Std.HashMap (Nat × Nat) (Nat × Linear × Linear) := {}
@@ -2793,12 +2804,17 @@ def choose : SearchM Move := do
       modify fun s => { s with hasty := s.hasty + 1 }
       return .stop <| .grow instances
   let s ← get
-  if let some (c, a) := combine ctx s then
-    modify fun s => Id.run do
-      let batch := { level := s.levels.size, covers := #[s.starts.size] }
-      let s := (s.addAxiom c a).look ctx batch
-      return if s.levels.isEmpty then s else { s with batches := s.batches.push batch }
-    return .again
+  -- Fewer equations than those that said nothing together do not say anything either.
+  let equations := wordEquations ctx s
+  if equations.any fun (i, holds) => s.combined[i]? != some holds then
+    if let some (c, a) := combine ctx equations then
+      modify fun s => Id.run do
+        let batch := { level := s.levels.size, covers := #[s.starts.size] }
+        let s := (s.addAxiom c a).look ctx batch
+        return if s.levels.isEmpty then s else { s with batches := s.batches.push batch }
+      return .again
+    if equations.size ≤ maxLines then
+      modify fun s => { s with combined := .ofList equations.toList }
   if let some (t, d) := undecidedDivisor ctx s then
     return .guess t d
   -- The values of the nodes in the candidate that the simplex suggests, if the problem does not grow.
