@@ -6,5 +6,6 @@ import EremosTests.Game
 import EremosTests.Reader
 import EremosTests.Roots
 import EremosTests.Script
+import EremosTests.Search
 import EremosTests.Solve
 import EremosTests.Text

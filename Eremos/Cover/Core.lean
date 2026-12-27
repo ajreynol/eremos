@@ -97,8 +97,10 @@ def codeOf? (truth : ByteArray) (l : Nat × Dom) : Option Nat :=
 def maxGates : Nat := 2 ^ 20
 
 /-- The node `i` with Booleans alone, as a number: the operator is in the lowest three
-bits, and the arguments follow. For other nodes that a rule is about it is `7`, and else `0`. -/
-def gateOf (isBool : Nat → Bool) (quiet : Bool) (i : Nat) (n : Node) : Nat :=
+bits, and the arguments follow. For comparisons of integers it is `6`, for other nodes that a rule is about
+`7`, and else `0`. -/
+def gateOf (isBool : Nat → Bool) (quiet : Bool) (i : Nat) (n : Node) (isInt : Nat → Bool := fun _ => false) :
+    Nat :=
   let pack (kind a b c : Nat) : Nat :=
     if i < maxGates && a < maxGates && b < maxGates && c < maxGates then
       kind + 8 * (a + maxGates * (b + maxGates * c))
@@ -107,7 +109,8 @@ def gateOf (isBool : Nat → Bool) (quiet : Bool) (i : Nat) (n : Node) : Nat :=
   | .not, [a] => pack 1 a 0 0
   | .and, [a, b] => pack 2 a b 0
   | .or, [a, b] => pack 3 a b 0
-  | .eq, [a, b] => if isBool a then pack 4 a b 0 else 7
+  | .eq, [a, b] => if isBool a then pack 4 a b 0 else if isInt a then pack 6 a b 1 else 7
+  | .le, [a, b] => pack 6 a b 0
   | .ite, [c, a, b] => if isBool a then pack 5 a b c else 7
   | _, _ => if quiet then 0 else 7
 
@@ -119,7 +122,10 @@ namespace Gate
 @[inline] def third (g : Nat) : Nat := g >>> 43
 
 /-- Whether it only has Booleans. -/
-@[inline] def isPlain (g : Nat) : Bool := let k := kind g; k != 0 && k != 7
+@[inline] def isPlain (g : Nat) : Bool := let k := kind g; k != 0 && k < 6
+
+/-- Whether a rule is about it that is also about other terms. -/
+@[inline] def isGeneral (g : Nat) : Bool := 6 ≤ kind g
 
 /-- No literals, or up to two of them, as one number. -/
 @[inline] def one (t : Nat) (b : Bool) : Nat := 2 * t + (if b then 2 else 1)
@@ -166,6 +172,53 @@ returned. For `and`, `unit` is `1`, and for `or` it is `0`. -/
       else if x == 1 - r then one c false
       else if y == 1 - r then one c true
       else 0
+
+/-- Whether `I ≤ J` implies nothing that is new. -/
+@[inline] def below (I J : Itv) : Bool :=
+  (match J.hi, I.hi with
+    | none, _ => true
+    | some _, none => false
+    | some h, some k => k ≤ h) &&
+  match I.lo, J.lo with
+    | none, _ => true
+    | some _, none => false
+    | some l, some k => l ≤ k
+
+/-- Whether `I < J` implies nothing that is new. -/
+@[inline] def strictlyBelow (I J : Itv) : Bool :=
+  (match J.hi, I.hi with
+    | none, _ => true
+    | some _, none => false
+    | some h, some k => k < h) &&
+  match I.lo, J.lo with
+    | none, _ => true
+    | some _, none => false
+    | some l, some k => l < k
+
+/-- Whether every number in `I` is less than those in `J`. -/
+@[inline] def precedes (I J : Itv) : Bool := match I.hi, J.lo with
+  | some h, some l => h < l
+  | _, _ => false
+
+/-- Whether an interval has an end at the only number in the other one. -/
+@[inline] def touches (I J : Itv) : Bool := match I.lo, I.hi with
+  | some l, some h => l == h && (J.lo == some l || J.hi == some l)
+  | _, _ => false
+
+/-- Whether the rule for `x = y` or `x ≤ y` says nothing that is new, if it has the value `r`. The rule itself is
+`impliedByOp`. It takes much longer, and most often there is nothing. -/
+def isSettled (r : UInt8) (isEq : Bool) (x y : Dom) : Bool := match x, y with
+  | .num I _, .num J _ =>
+    if isEq then
+      if r == 2 then !precedes I J && !precedes J I && !(touches I J && touches J I)
+      else if r == 1 then I.lo == J.lo && I.hi == J.hi
+      else !touches I J && !touches J I
+    else if r == 2 then !precedes J I && !(match I.hi, J.lo with
+      | some h, some l => h ≤ l
+      | _, _ => false)
+    else if r == 1 then below I J
+    else strictlyBelow J I
+  | _, _ => false
 
 end Gate
 
@@ -338,7 +391,7 @@ def set (c : Core) (t : Nat) (b : Bool) (code : Nat) (why : Why) (basis : Nat) :
     else
       let u := users[k]
       let g := gs.gates[u]!
-      visitUsers gs users (k + 1) (if Gate.kind g == 7 then c.wait u else c.visitGate u g)
+      visitUsers gs users (k + 1) (if Gate.isGeneral g then c.wait u else c.visitGate u g)
   else c
 
 /-- The place of a member from `k` on that is not ruled out, or `stop` if there is none. -/
@@ -437,6 +490,16 @@ def visitTerm (c : Core) (t : Nat) : Core :=
   let (ws, others) := c.others.swapAt! t #[]
   visitOthers t ws 0 0 { c with others, work := c.work + ws.size / 2 + 1 }
 
+/-- Take the comparisons from the end of `nodes` that say nothing new. -/
+partial def skim (gs : Gates) (c : Core) : Core := match c.nodes.back? with
+  | none => c
+  | some i =>
+    let g := gs.gates[i]!
+    if Gate.kind g == 6 &&
+        Gate.isSettled (c.truth.get! i) (Gate.third g == 1) c.doms[Gate.first g]! c.doms[Gate.second g]! then
+      skim gs { c with nodes := c.nodes.pop, waiting := c.waiting.set! i false, work := c.work + 1 }
+    else c
+
 /-- Apply the gates and the covers to what is new on the trail, until nothing follows for Booleans. -/
 partial def run (gs : Gates) (c : Core) : Core :=
   if c.isStopped then c
@@ -450,10 +513,10 @@ partial def run (gs : Gates) (c : Core) : Core :=
     if x == isOther then run gs c
     else
       let g := gs.gates[t]!
-      let c := if Gate.isPlain g then c.visitGate t g else if Gate.kind g == 7 then c.wait t else c
+      let c := if Gate.isPlain g then c.visitGate t g else if Gate.isGeneral g then c.wait t else c
       let c := visitUsers gs gs.users[t]! 0 c
       run gs (if c.isStopped then c else c.visitCode (2 * t + (if x == 1 then 0 else 1)))
-  else c
+  else skim gs c
 
 /-- Add a cover. It has to be looked at. -/
 def add (c : Core) (cover : List (Nat × Dom)) : Core := Id.run do

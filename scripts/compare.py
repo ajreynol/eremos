@@ -1322,6 +1322,60 @@ class Generator:
             lines.append(f"(assert (or {' '.join(block(next(names)) for _ in range(rng.randint(1, 2)))} false))")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def programs(self):
+        """A question like that of a program verifier: whether a small program has some property. Each value has a
+        name, defined in the branch that uses it, and quantifiers with patterns say what the functions are."""
+        rng = self.rng
+        lines = ["(push 1)", "(declare-sort Box 0)", "(declare-fun wrap (Int) Box)", "(declare-fun unwrap (Box) Int)",
+                 "(declare-fun price (Box) Int)", "(declare-fun total (Box Box) Int)", "(declare-const start Int)",
+                 "(assert (forall ((x Int)) (! (= (unwrap (wrap x)) x) :pattern ((wrap x)))))"]
+        small = rng.randint(0, 3)
+        kind = rng.randrange(3)
+        price = [f"(+ {{}} {small})", f"(ite (< {{}} {small}) 0 {{}})", "(* 2 {})"][kind]
+        lines.append(f"(assert (forall ((x Box)) (! (= (price x) {price.replace('{}', '(unwrap x)')})"
+                     " :pattern ((price x)))))")
+        exact = rng.random() < 0.5
+        fact = "(= (total x y) (+ (price x) (price y)))" if exact else "(< (price x) (total x y))"
+        lines.append(f"(assert (forall ((x Box) (y Box)) (! {fact} :pattern ((total x y)))))")
+        count = 0
+
+        def value(known):
+            """An expression, and what holds for a name with its value."""
+            x, y, k = rng.choice(known), rng.choice(known), rng.randint(1, 3)
+            return rng.choice([
+                (f"(+ {x} {k})", f"(< {x} {{}})"), (f"(- {x} {k})", f"(<= (+ {{}} {k}) {x})"),
+                (f"(price (wrap {x}))", f"(= {{}} {price.replace('{}', x)})"),
+                (f"(price (wrap (- {x} 1)))", f"(<= {price.replace('{}', f'(- {x} 1)')} {{}})"),
+                (f"(total (wrap {x}) (wrap {y}))",
+                 f"(= {{}} (+ {price.replace('{}', x)} (price (wrap {y}))))" if exact
+                 else f"(< {price.replace('{}', x)} {{}})")])
+
+        def test(known, facts):
+            if facts and rng.random() < 0.85:
+                return rng.choice(facts[-2:])
+            return f"({rng.choice(['<', '<=', '='])} {rng.choice(known)} {rng.choice([value(known)[0], str(small)])})"
+
+        def run(known, facts, depth):
+            """What has to hold for the rest of the program."""
+            nonlocal count
+            if depth == 0:
+                return test(known, facts)
+            if depth > 2 or rng.random() < 0.5:
+                count += 1
+                name = f"value{count}"
+                lines.append(f"(declare-const {name} Int)")
+                expression, fact = value(known)
+                rest = run(known + [name], facts + [fact.replace("{}", name)], depth - 1)
+                return f"(=> (= {name} {expression}) {rest})"
+            c = test(known, [])
+            if rng.random() < 0.7:
+                return (f"(and (=> {c} {run(known, facts + [c], depth - 1)})"
+                        f" (=> (not {c}) {run(known, facts + [f'(not {c})'], depth - 1)}))")
+            return f"(and {test(known, facts)} (=> {c} {run(known, facts + [c], depth - 1)}))"
+
+        goal = run(["start"], [], rng.randint(2, 5))
+        return lines + [f"(assert (not {goal}))", "(check-sat)", "(pop 1)"]
+
     def choices(self):
         """A question about integers that are chosen from a few, most often from literals."""
         rng = self.rng
@@ -1529,6 +1583,8 @@ class Generator:
             self.lines += self.products("Int")
         for _ in range(4 if "Int" in self.sorts else 0):
             self.lines += self.multipliers(most=2)
+        for _ in range(8 if "Int" in self.sorts and self.quantifiers else 0):
+            self.lines += self.programs()
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
 

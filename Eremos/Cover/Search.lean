@@ -1,6 +1,7 @@
 import Eremos.Cover.Arithmetic
 import Eremos.Cover.Classes
 import Eremos.Cover.Core
+import Eremos.Cover.Definitions
 import Eremos.Cover.Game
 import Eremos.Cover.Heap
 import Eremos.Cover.Match
@@ -410,7 +411,7 @@ def notify (ctx : Context) (s : Search) (t : Nat) : Search :=
     let c := s.toCore
     let s := { s with toCore := {} }
     let c := { c with terms := c.terms.push t }
-    let c := if Gate.kind ctx.gates.gates[t]! == 7 then c.wait t else c
+    let c := if Gate.isGeneral ctx.gates.gates[t]! then c.wait t else c
     { s with toCore := ctx.gates.users[t]!.foldl (·.wait ·) c }
 
 /-- The reason for what follows from equal terms. -/
@@ -562,7 +563,7 @@ def visitNode (i : Nat) : SearchM Unit := do
     let s := { s with toCore := {} }
     let c := { c with waiting := c.waiting.set! i false, work := c.work + cost }
     { s with toCore := if Gate.isPlain g then c.visitGate i g else c }
-  unless Gate.kind g == 7 do return
+  unless Gate.isGeneral g do return
   let facts : List (Nat × Dom) :=
     let doms := (← get).doms
     implied (doms.getD · .any) i ctx.graph.nodes[i]!
@@ -744,7 +745,9 @@ def backtrack (target : Nat) : SearchM Unit := do
     let split (t : Nat) (heap : Heap) : Heap :=
       if !ctx.justify && t < ctx.added then heap.insert t else heap
     let (c, phase, heap) := c.unwind split start phase heap
-    s := { s with toCore := { c with levels := c.levels.take target }, phase, heap }
+    -- What a cover implies above the level need not hold below it.
+    let c := { c with levels := c.levels.take target, implied := #[], clash := .none }
+    s := { s with toCore := c, phase, heap }
     while s.unsettled.back?.any (·.1 > start) do
       s := { s with settled := s.unsettled.back!.2, unsettled := s.unsettled.pop }
     while s.marks.back?.any (·.1 > start) do
@@ -1040,7 +1043,9 @@ def follow : SearchM Bool := do
     return (found, { s with changed := #[], followed := true })
 
 /-- Look at the covers of the terms that are still not followed. Rules can change a bound without end, but
-covers cannot, since there are only so many. Returns whether something follows. -/
+covers cannot, since there are only so many. Returns whether something follows, which can also be what
+`propagate` has yet to look at: a cover that is refuted, or that implies something about a term that is
+not a Boolean. -/
 def followCovers : SearchM Bool := do
   let ctx ← read
   let s ← get
@@ -1048,7 +1053,7 @@ def followCovers : SearchM Bool := do
   for u in s.changed do
     if s.changes[u]! > maxChanges (ctx.sorts.getD u none) then visitCovers u
   let s ← get
-  return s.conflict.isSome || s.trail.size != size
+  return s.conflict.isSome || s.trail.size != size || !s.implied.isEmpty || !(s.clash matches .none)
 
 /-- How often to look at fractions before something else is tried. -/
 def maxFractions : Nat := 20
@@ -1071,9 +1076,35 @@ def guessOrder (found : Nat × Nat) : SearchM Move := do
   modify fun s => { s with separated := place }
   return .guess t (.bool (← get).phase[t]!)
 
+/-- How often to split on a sum exactly where the solution of the simplex suggests it. -/
+def maxNear : Nat := 32
+
+/-- A bound for a term with the domain `I` that says more than `d`, if the search has often split on the term. The
+solution of the simplex can stay at each new bound, and then the next one is only one less. So the steps get longer,
+but do not go further than to the middle of what is left. -/
+def farther (I : Itv) (d : Dom) (tries greatest : Nat) : Dom :=
+  if tries < maxNear then d
+  else
+    let step : Int := 2 ^ ((tries - maxNear) % 32)
+    match d with
+    | .num ⟨none, some k⟩ _ =>
+      let far := match I.lo with
+        | some l => max (k - step) ((l + k) / 2)
+        | none => k - step
+      if far.natAbs ≤ greatest then .num (.atMost far) else d
+    | .num ⟨some k, none⟩ _ =>
+      let far := match I.hi with
+        | some h => min (k + step) ((h + k + 1) / 2)
+        | none => k + step
+      if far.natAbs ≤ greatest then .num (.atLeast far) else d
+    | _ => d
+
 /-- Split on a sum, or on another term, and count that. -/
 def trySum (t : Nat) (d : Dom) : SearchM Unit := do
-  modify fun s => { s with tried := s.tried.alter t fun n => some (n.getD 0 + 1) }
+  let s ← get
+  let tries := s.tried.getD t 0
+  let d := farther s.doms[t]!.itv d tries (← read).greatest
+  modify fun s => { s with tried := s.tried.insert t (tries + 1) }
   guess t d
 
 /-- The Boolean term with the highest score that has no value yet. -/
@@ -1733,6 +1764,98 @@ where
   /-- The first result for a number from `n` until `stop`. -/
   first (look : Nat → Option (Nat × Nat)) (n stop : Nat) : Option (Nat × Nat) :=
     if n < stop then look n <|> first look (n + 1) stop else none
+
+/-- The most variables to try to move for one term. -/
+def maxMoved : Nat := 8
+
+/-- How often to do so before asking for equations, as a term that moves takes others with it. -/
+def maxSpreads : Nat := 3
+
+/-- Move an integer in the solution of the simplex to a value that is not in `used`, if some variable that it
+depends on has room for that. -/
+def moveAway (a : Arithmetic) (s : Simplex) (fixed : Nat → Bool) (x : Linear) (value : Rat)
+    (used : Std.HashSet Int) (least greatest : Int) : Option (Rat × Simplex) := Id.run do
+  -- How much the term changes with each variable that is not basic.
+  let mut slopes : List (Nat × Rat) := []
+  let add (slopes : List (Nat × Rat)) (v : Nat) (c : Rat) : List (Nat × Rat) :=
+    match slopes.lookup v with
+    | some d => (v, c + d) :: slopes.filter (·.1 != v)
+    | none => (v, c) :: slopes
+  for (t, k) in x.terms do
+    let some v := a.varOf[t]? | return none
+    match s.rowOf[v]! with
+    | none => slopes := add slopes v k
+    | some r =>
+      let row := s.rows[r]!
+      if row.vars.size > maxMoved then continue
+      for i in [0:row.vars.size] do
+        slopes := add slopes row.vars[i]! (Rational.ratio (k * row.coeffs[i]!) row.den)
+  for (v, c) in slopes.take maxMoved do
+    if c == 0 || s.isReal[v]! then continue
+    let (down, up, step) := s.room v fixed
+    let each := c * step
+    if each.den != 1 || down == some 0 && up == some 0 then continue
+    -- To behind all values that are used, or else to one that is close.
+    let behind := ((greatest - value) / each.abs).floor + 1
+    let before := ((value - least) / each.abs).floor + 1
+    let sign : Int := if 0 < each then 1 else -1
+    for n in [sign * behind, -sign * before, 1, -1, 2, -2, 3, -3] do
+      let delta : Rat := n * step
+      let fits := if 0 ≤ delta then up.all (delta ≤ ·) else down.all (-delta ≤ ·)
+      let moved := value + c * delta
+      if n != 0 && fits && !used.contains moved.num then
+        return some (moved, s.moveTo v { value := s.value[v]! + delta } true)
+  return none
+
+/-- Give the terms in these pairs different values in the solution of the simplex where that is possible, and
+return whether any has moved. Many integers can have almost any value, and then all are at the same bound. The
+search would ask for each two of them whether they are equal. -/
+def spread (pairs : List (Nat × Nat)) : SearchM Bool := do
+  let ctx ← read
+  let s ← get
+  let a := ctx.arithmetic
+  if s.bounds.simplex.strict then return false
+  let pairs := pairs.filter fun (t, _) => ctx.sorts[t]! == some .int
+  if pairs.isEmpty then return false
+  let isFixed : Nat → Bool :=
+    if ctx.linear then fun _ => false
+    else
+      let terms := a.products.foldl (init := a.factors) fun terms p => terms.push p.node
+      let vars := terms.foldl (init := (∅ : Std.HashSet Nat)) fun vars t => match a.varOf[t]? with
+        | some v => vars.insert v
+        | none => vars
+      vars.contains
+  let mut used : Std.HashSet Int := {}
+  let mut least : Int := 0
+  let mut greatest : Int := 0
+  for t in ctx.equations.numbers do
+    if ctx.sorts[t]! == some .int && matters ctx s t then
+      if let some x := solutionOf ctx s ctx.linears[t]! then
+        used := used.insert x.num
+        least := min least x.num
+        greatest := max greatest x.num
+  let mut simplex := s.bounds.simplex
+  let before := simplex.work
+  let mut changed := false
+  for (t, u) in pairs do
+    let value (t : Nat) : Option Rat :=
+      let x := ctx.linears[t]!
+      x.terms.foldlM (init := (x.const : Rat)) fun sum (u, k) => do
+        return sum + k * simplex.value[← a.varOf[u]?]!
+    let some x := value t | continue
+    if value u != some x then continue
+    let new := moveAway a simplex isFixed ctx.linears[t]! x used least greatest <|>
+      moveAway a simplex isFixed ctx.linears[u]! x used least greatest
+    if let some (moved, new) := new then
+      simplex := new
+      changed := true
+      used := used.insert moved.num
+      least := min least moved.num
+      greatest := max greatest moved.num
+  modify fun s => { s with
+    work := s.work + (simplex.work - before) + ctx.equations.numbers.size
+    bounds := { s.bounds with simplex } }
+  return changed
 
 /-- The pairs of terms that have to be different because of the node `i`. -/
 def differing (ctx : Context) (s : Search) (i : Nat) : List (Nat × Nat) :=
@@ -2555,8 +2678,17 @@ def choose : SearchM Move := do
         return .stop <| .grow (needs.map .text)
       | .words all => words := all
       | .unknown why => return .stop <| .done (.unknown why)
-    let (undecided, pairs) := shared ctx s
+    let mut (undecided, pairs) := shared ctx s
     modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+    for _ in [0:maxSpreads] do
+      if undecided.isSome || pairs.isEmpty then break
+      unless ← spread pairs do break
+      let s ← get
+      if let some found := separate ctx s then
+        return ← guessOrder found
+      (undecided, pairs) := shared ctx s
+      modify fun s => { s with work := s.work + ctx.graph.nodes.size }
+    let s ← get
     -- Assume that the numbers are equal. If that is refuted, the simplex has to move.
     if let some (e, place) := undecided then
       modify fun s => { s with compared := place }
@@ -2763,11 +2895,12 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   let justify := ctx.justify || (!g.defined.isEmpty && !u.words.isEmpty) ||
     (Array.range' start (n - start)).any (g.nodes[·]!.op matches .forall ..)
   let isBool (i : Nat) : Bool := g.sorts.getD i none == some .bool
+  let isInt (i : Nat) : Bool := g.sorts.getD i none == some .int
   let gates : Gates := {
     users := u.ruled
     gates := (Array.range' start (n - start)).foldl (init := ctx.gates.gates) fun gates i =>
       let node := g.nodes[i]!
-      gates.push (gateOf isBool (quiet node.op g.sorts[i]!) i node) }
+      gates.push (gateOf isBool (quiet node.op g.sorts[i]!) i node isInt) }
   let mut ctx := { ctx with
     graph := g, problem, sorts := g.sorts, linears := g.linears, equations
     comparisons := ctx.comparisons ++ comparisons
@@ -2859,7 +2992,7 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
       let terms ← (m.terms.zip sorts).mapM fun (t, s) => match t with
         | some t => pure t
         | none => Graph.anyOf s
-      let i ← Graph.instantiate m.quantifier terms
+      let i ← Graph.instantiate m.quantifier (← expandTerms m.quantifier terms)
       let c ← add i false
       covers := covers.push (c, .instance i)
     | .counter c q vars exact chosen =>
@@ -3223,7 +3356,10 @@ def attempt (p : Problem) (rich : Bool) (limit : Nat) (completes : Bool := false
   if (initial p).empty then .unknown "an assertion that is not Boolean"
   else
     let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich, seeksModels }
-    conclude p (rounds p limit { Graph.ofProblem p with completes } 0 #[] ctx {} rich)
+    let g := Graph.ofProblem p
+    let hasQuantifiers := p.nodes.any (·.op matches .forall ..)
+    let definitions := if rich && hasQuantifiers then definitionsOf p g.sorts else {}
+    conclude p (rounds p limit { g with completes, definitions } 0 #[] ctx {} rich)
 
 /-- Use the strategy of whoever has won the game for a problem. -/
 def attemptWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Claim :=

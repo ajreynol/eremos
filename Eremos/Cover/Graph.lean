@@ -234,6 +234,9 @@ structure Graph where
   current : Nat := 0
   /-- The instances of each quantifier. -/
   instances : Std.HashMap Nat (Array Made) := {}
+  /-- What constants are equal to in a part of the problem (`definitionsOf`), and terms with that put in. -/
+  definitions : Std.HashMap Nat Nat := {}
+  expanded : Std.HashMap Nat Nat := {}
   /-- Equations to split on, although the problem does not have them. -/
   shared : Std.HashSet Nat := {}
   /-- What the search knows of each node that stands for a bit at a position. -/

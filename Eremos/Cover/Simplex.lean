@@ -311,6 +311,33 @@ def setBound (s : Simplex) (v : Nat) (lower : Bool) (b : Limit) : Simplex :=
   else if Span.isEmpty ⟨s.lo[v]!, s.hi[v]!⟩ then s
   else s.moveTo v b lower
 
+/-- How far a variable that is not basic can go down and up if all bounds have to hold, and the least step
+such that integers stay integers. There is no room if that would move a variable that is `fixed`. -/
+def room (s : Simplex) (v : Nat) (fixed : Nat → Bool) : Option Rat × Option Rat × Nat := Id.run do
+  let least (x y : Option Rat) : Option Rat := match x, y with
+    | some x, some y => some (min x y)
+    | some x, none | none, some x => some x
+    | none, none => none
+  let x := s.value[v]!
+  if fixed v then return (some 0, some 0, 1)
+  let mut down := s.lo[v]!.map fun l => x - l.value
+  let mut up := s.hi[v]!.map fun h => h.value - x
+  let mut step := 1
+  for r in s.cols[v]! do
+    let row := s.rows[r]!
+    if let some k := row.find v then
+      let u := row.basic
+      if fixed u then return (some 0, some 0, 1)
+      let c := Rational.ratio row.coeffs[k]! row.den
+      let y := s.value[u]!
+      let below := s.lo[u]!.map fun l => (y - l.value) / c.abs
+      let above := s.hi[u]!.map fun h => (h.value - y) / c.abs
+      down := least down (if 0 < c then below else above)
+      up := least up (if 0 < c then above else below)
+      unless s.isReal[u]! do step := step.lcm c.den
+      if down == some 0 && up == some 0 then return (down, up, step)
+  return (down, up, step)
+
 /-- Set a bound of a variable without looking at its value. -/
 @[inline] def putBound (s : Simplex) (v : Nat) (lower : Bool) (b : Option Limit) : Simplex :=
   if lower then { s with lo := s.lo.set! v b } else { s with hi := s.hi.set! v b }

@@ -1034,30 +1034,55 @@ expressions, so the ways to put a word together are equal without looking at a b
 files from `dwp_formulas`, a family of SMT-LIB with many such words, 91 are solved in 5 seconds
 instead of 81, and 88 by cvc5.
 
-**The samples of the target.** Of 1,000 random files that have not guided the work, each in 3
-seconds and with 14 at a time:
+**Comparisons that say nothing new (done).** Most integers in a cell change often, and each change looks at
+all comparisons with them. In the target these were 75 to 90% of what the general rules were applied to, and more
+than 90% of that said nothing new. The [core](../Eremos/Cover/Core.lean) knows comparisons of integers now, and
+drops those that are settled by comparing a few numbers. The unit tests compare this with the rule for all
+small intervals. Files that take long are up to 2.8 times faster.
 
-| | Files | cvc5 | Eremos | Only Eremos | Only cvc5 |
-| --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 802 | 646 | 737 | 91 | 0 |
-| UFDTNIA | 115 | 90 | 109 | 19 | 0 |
-| UFBVDTLIA | 11 | 11 | 11 | 0 | 0 |
-| UFBVDTNIA | 72 | 72 | 70 | 0 | 2 |
-| All | 1000 | 819 | 927 | 110 | 2 |
+**Splits that get longer.** If a sum is split on where the simplex has its solution, the solution can stay
+at each new bound, and then a million values are a million splits. After 32 splits on one sum the steps
+double, up to the middle of what is left. Starting after 8 lost a file that needs the exact values.
 
-For the 817 files that both refute, Eremos takes 51 seconds and cvc5 365. cvc5 runs with its
-default options. No refutation was rejected.
+**Values that are equal by accident.** Many integers of a program can be anything, and in the solution of
+the simplex all of them are at the same bound. Each two that are arguments of the same function then ask for an
+equation. Before that, the search moves one of the two to a value that no other term has, if the bounds leave room.
+Doing so for all terms in each cell took two thirds of the time and lost files, so it is only for the pairs that
+would need an equation.
 
-The target has a second family of 779 files, from projects that use more arithmetic. Half of them
-guided the work on products and masks. Of the 379 others, each in 5 seconds and with 11 at a time,
-Eremos refutes 328 and cvc5 287. Only Eremos refutes 43, and only cvc5 2. For the 285 that both
-refute, Eremos takes 26 seconds and cvc5 107.
+**Definitions in branches (done).** The verifier gives each value of a program a name, and defines it where
+it is used: `x = e → …`. The median file has 36 of these. Where that branch does not matter, `x` can be
+anything, so an instance for `f x` says nothing about `f e`. [Instances](../Eremos/Cover/Definitions.lean)
+have `e` for `x`, if there is no other equation about `x`. One lemma about counting takes 0.02
+seconds, and is not solved in 60 without this.
+
+**What a cover implies holds in its cell only.** The covers of terms that are no longer followed are looked at once
+more before a split. What one implied about an integer could be left waiting there, and was applied after the search
+had gone back, where it did not hold. The checker rejected the refutation, for 1 of 700 files.
+
+**The samples of the target.** Of 700 random files that have not guided the work, each in 5 seconds and with 20 at a
+time:
+
+| | Files | cvc5 | z3 | Eremos | Only Eremos | Not Eremos |
+| --- | --- | --- | --- | --- | --- | --- |
+| UFDTLIA | 460 | 382 | 434 | 432 | 5 | 7 |
+| UFDTNIA | 95 | 72 | 89 | 89 | 2 | 2 |
+| UFBVDTLIA | 12 | 12 | 12 | 12 | 0 | 0 |
+| UFBVDTNIA | 44 | 44 | 44 | 43 | 0 | 1 |
+| Projects with more arithmetic | 89 | 65 | 82 | 82 | 2 | 2 |
+| All | 700 | 575 | 661 | 658 | 9 | 12 |
+
+The last column counts files that cvc5 or z3 refutes. For the 574 files that Eremos and cvc5 both refute,
+Eremos takes 44 seconds and cvc5 368. For the 649 that Eremos and z3 both refute, Eremos takes 121 seconds and
+z3 90. cvc5 runs in its safe mode. No refutation was rejected.
 
 **Still to do:**
 
 1. **Sums with carries.** The bits of `a + b` are only known if one of the two is a constant, or if
    nothing is carried. A carry at a position would say more.
 2. **A build that checks its own cells.** The two checks above are not part of the repository yet.
+3. **Sums of products with quantifiers.** `x div (y * 2) = (x div y) div 2` follows from such a sum. The
+   circuits find these, but only without quantifiers.
 
 ### Models with functions, declared sorts and datatypes
 
