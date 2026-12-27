@@ -75,6 +75,9 @@ private def sizeOf (n : Numbers) (t : Nat) : Option Nat :=
   | ⟨some lo, some hi⟩ => if hi - lo < 16 then some (hi - lo).toNat else none
   | _ => none
 
+/-- Whether it is known that a term has few values. -/
+def hasFewValues (n : Numbers) (t : Nat) : Bool := (sizeOf n t).isSome
+
 /-- The products that the solution gets wrong, those that are most wrong first. -/
 private def wrongProducts (n : Numbers) (products : Array Nat) : Array Wrong := Id.run do
   let value (t : Nat) : Rat := n.valueOf n.graph.linears[t]!

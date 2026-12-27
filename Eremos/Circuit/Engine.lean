@@ -1,4 +1,5 @@
 import Eremos.Circuit.Products
+import Eremos.Circuit.Relax
 import Eremos.Circuit.Ranges
 import Eremos.Circuit.Refine
 import Eremos.Circuit.Sat
@@ -133,15 +134,21 @@ structure Work where
   reach : Reach := {}
   /-- How often an integer had a fraction as its value. -/
   splits : Std.HashMap Nat Nat := {}
+  /-- The clauses for the problem itself, without facts. -/
+  roots : Array Clause := #[]
+  relaxation : Relaxation := {}
 
 /-- After how many fractions the search looks for the value of an integer close to `0`. Otherwise it could
 try one larger value after the other. -/
 def manySplits : Nat := 3
 
+/-- How many steps of the search take as long as one product, or one pivot, for a sum of products. -/
+def stepsForProduct : Nat := 30
+
 /-- Search. If there is a model that violates facts, add these. `size` is how many nodes the problem
 has. -/
 def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
-  let { planner, build, session, first, used, facts, known, sums, reach, splits } := w
+  let { planner, build, session, first, used, facts, known, sums, reach, splits, roots, relaxation } := w
   match session.search limit with
   | (_, .unknown) => .inl (.unknown "step limit reached")
   | (session, .refuted) =>
@@ -156,13 +163,21 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
   | (session, .model value) =>
     let gates := evaluate build.gates fun v => value.get! (2 * v) == 1
     let (numbers, session) := session.takeNumbers
+    let holds (c : Nat) (v : Bool) : Bool := match literalOf build c v with
+      | some l => (gates.get! (l / 2) == 1) != (l % 2 == 1)
+      | none => false
+    let before := relaxation.work
+    let (sums', isGeneral, planner, relaxation) := if planner.products.isEmpty then (#[], false, planner, relaxation) else
+      let marks := implicant build.gates gates roots
+      relaxation.facts numbers planner (fun c v => match literalOf build c v with
+        | some l => if holds c v then marks.get! (l / 2) else 0
+        | none => 0) holds (hasFewValues numbers)
+    let sums' := sums'.filter (!known.contains ·)
     let (verdict, leads, reach, splits) : Verdict × Array Nat × Reach × Std.HashMap Nat Nat :=
+      if isGeneral && !sums'.isEmpty then (.facts sums' planner, #[], reach, splits) else
       match numbers.fractional with
       | none =>
-        let (facts, leads, reach, planner) := productFacts numbers planner known reach
-          (fun c v => match literalOf build c v with
-            | some l => (gates.get! (l / 2) == 1) != (l % 2 == 1)
-            | none => false)
+        let (facts, leads, reach, planner) := productFacts numbers planner known reach holds
         (if facts.isEmpty then judge planner build.done gates numbers known else .facts facts planner,
           leads, reach, splits)
       | some (t, x) =>
@@ -176,6 +191,7 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
     match verdict with
     | .model m => .inl (.candidate m)
     | .facts new planner =>
+      let new := if isGeneral then new else new ++ sums'
       let (oldSteps, oldGates) := (planner.steps.size, build.gates.decls.size)
       let planner := planner.visitAll
       let t := planner.context
@@ -197,11 +213,13 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
         let session := ((session.extend more).add clauses).putNumbers numbers bounds
           (leads.filterMap (literalOf build · true))
         -- A round takes time, even if the search finds a model at once.
+        let work := oldGates / 4 + 1000 + stepsForProduct * (relaxation.work - before)
         let session := { session with
-          solver := { session.solver with visits := session.solver.visits + oldGates / 4 + 1000 } }
+          solver := { session.solver with visits := session.solver.visits + work } }
         let known := new.foldl (init := known) (·.insert ·)
         let facts := facts ++ new
-        .inr { planner, build, session, first, used, facts, known, sums := planner.sums.size, reach, splits }
+        .inr { planner, build, session, first, used, facts, known, sums := planner.sums.size, reach, splits,
+               roots, relaxation }
 
 /-- Go on until a model satisfies all facts, or there is none. -/
 partial def Work.run (w : Work) (size limit : Nat) : Answer :=
@@ -216,7 +234,8 @@ def Work.start (planner : Planner) (build : Build) (facts : Array Fact) (isOpen 
   let (laws, numbers) := ({} : Numbers).extend planner.context.problem.nodes planner.sums build
     (hasNumbers planner.context.sorts)
   let facts := facts ++ laws
-  let outputs := outputs build planner.context.known.values ++
+  let known := outputs build planner.context.known.values
+  let outputs := known ++
     facts.flatMap fun f => (f.claims planner.context build).toArray
   let used := outputs.foldl (init := ⟨Array.replicate build.gates.decls.size 0⟩) fun used c =>
     c.foldl (init := used) fun used l => used.set! (l / 2) 1
@@ -224,7 +243,7 @@ def Work.start (planner : Planner) (build : Build) (facts : Array Fact) (isOpen 
   let (used, first) := clausesBelow build.gates build.gates.decls.size used outputs
   let session := .start build.gates.decls.size first limit isOpen numbers
   -- Models satisfy these facts, so they need not be known.
-  { planner, build, session, first, used, facts, sums := planner.sums.size }
+  { planner, build, session, first, used, facts, sums := planner.sums.size, roots := known }
 
 def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
   if t.known.isRefuted then .unsat else

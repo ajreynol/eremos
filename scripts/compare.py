@@ -1273,6 +1273,55 @@ class Generator:
             lines.append(f"(assert {quantified(*free, rng.randint(1, 4), rng.randint(1, most))})")
         return lines + ["(check-sat)", "(pop 1)"]
 
+    def multipliers(self, most=3):
+        """A question about inequalities with unknown coefficients: whether one point satisfies all of them, and
+        whether a sum of them with multipliers is false, or says what another one does."""
+        rng = self.rng
+        points, rows = rng.randint(1, most), rng.randint(1, most)
+        near = rng.choice([1, 1, 2])
+        coefficients = [[f"slope{i}_{j}" for j in range(points)] for i in range(rows)]
+        lines = ["(push 1)"] + [f"(declare-const {x} Int)" for row in coefficients for x in row]
+        lines += [f"(declare-const {x}{i} Int)" for x, n in (("point", points), ("height", rows)) for i in range(n)]
+
+        def number(most):
+            n = rng.randint(-most, most)
+            return f"(- {-n})" if n < 0 else str(n)
+
+        def product(x, y):
+            return rng.choice([f"(* {x} {y})"] * 4 + [f"(* (+ 0 {y}) {x})"])
+
+        for row in coefficients:
+            for x in row:
+                # Without bounds, no factor of a product has few values.
+                if rng.random() < 0.95:
+                    lines.append(f"(assert (<= (- {near}) {x} {near}))")
+        guard = [number(2) for _ in range(points)] + [number(3)]
+        parts = [f"(<= (+ height{i} {' '.join(product(a, f'point{j}') for j, a in enumerate(row))}) 0)"
+                 for i, row in enumerate(coefficients)]
+        parts.append(f"(<= (+ {guard[-1]} {' '.join(f'(* {g} point{j})' for j, g in enumerate(guard[:-1]))}) 0)")
+        rng.shuffle(parts)
+        lines.append(f"(assert (and {' '.join(parts[:rng.choice([len(parts), len(parts), len(parts) - 1])])} true))")
+
+        def block(name):
+            """The sum of the rows with the multipliers `name` is the false inequality, or some other one."""
+            lines.extend(f"(declare-const {name}_{i} Int)" for i in range(rows + 1))
+            goal = [number(1) if rng.random() < 0.4 else "0" for _ in range(points)]
+            if rng.random() < 0.3:
+                goal = rng.choice(coefficients)
+            sign = rng.choice([">="] * 9 + ["<="])
+            parts = [f"({sign if i == 0 else '>='} {name}_{i} 0)" for i in range(rows + 1)]
+            constant = [product(f"height{i}", f"{name}_{i}") for i in range(rows)] + [f"(* {guard[-1]} {name}_{rows})"]
+            parts.append(f"(> (+ {' '.join(constant)}) {rng.choice(['0', '0', number(2), 'height0'])})")
+            for j in range(points):
+                sums = [product(row[j], f"{name}_{i}") for i, row in enumerate(coefficients)]
+                parts.append(f"(= (+ {' '.join(sums)} (* {guard[j]} {name}_{rows})) {goal[j]})")
+            return f"(and {' '.join(parts)})"
+
+        names = iter(["first", "second", "third", "fourth"])
+        for _ in range(rng.randint(1, 2)):
+            lines.append(f"(assert (or {' '.join(block(next(names)) for _ in range(rng.randint(1, 2)))} false))")
+        return lines + ["(check-sat)", "(pop 1)"]
+
     def choices(self):
         """A question about integers that are chosen from a few, most often from literals."""
         rng = self.rng
@@ -1478,6 +1527,8 @@ class Generator:
             self.lines += self.roots()
         for _ in range((25 if self.wired else 10) if "Int" in self.sorts else 0):
             self.lines += self.products("Int")
+        for _ in range(4 if "Int" in self.sorts else 0):
+            self.lines += self.multipliers(most=2)
         self.lines.append("(check-sat)")
         return "\n".join(self.lines) + "\n"
 

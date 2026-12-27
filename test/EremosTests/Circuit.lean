@@ -1,3 +1,4 @@
+import Eremos.Script
 import Eremos.Solve
 
 /-!
@@ -398,6 +399,34 @@ def monotone : List Node :=
     ⟨.mul, [1, 3]⟩, ⟨.mul, [2, 4]⟩, ⟨.le, [9, 10]⟩, ⟨.not, [11]⟩]
 #guard isUnsat monotone [5, 6, 7, 8, 12]
 #guard isSat monotone [5, 6, 8, 12]
+
+/-! ## Sums of products
+
+These need a reason that is about all values, because there is no end of values to try. -/
+
+/-- The answer of this engine alone. -/
+def alone (script : String) : List String :=
+  Script.output (script ++ "(check-sat)") { engine := some "circuit" }
+
+/-- A point `(x, y)` with `y < x` satisfies `c + a * x + b * y ≤ 0`. A sum of these two with the multipliers `u`
+and `w` says that some number is not negative. -/
+def farkas (number : String) : String := "(declare-const a Int) (declare-const b Int) (declare-const c Int)
+  (declare-const x Int) (declare-const y Int) (declare-const u Int) (declare-const w Int)
+  (assert (<= (+ c (* a x) (* b y)) 0)) (assert (< y x)) (assert (>= u 0)) (assert (>= w 0))
+  (assert (= (* a u) w)) (assert (= (+ (* b u) w) 0)) (assert (> (+ (* c u) w) " ++ number ++ "))"
+#guard alone (farkas "0") == ["unsat"]
+#guard alone (farkas "7") == ["unsat"]
+#guard alone (farkas "(- 1)") == ["sat"]
+-- Without a sign for `u`, the sum is not known to be positive.
+#guard alone ((farkas "0").replace "(assert (>= u 0))" "") == ["sat"]
+
+/-- With `a = 1`, the products are `u * x ≥ 2 * u` and `u * x ≤ u`. With `a = 0`, the second one is `0 ≤ -u`. -/
+def withValues (most : String) : String := "(declare-const a Int) (declare-const x Int) (declare-const u Int)
+  (assert (<= 0 a " ++ most ++ ")) (assert (>= x 2)) (assert (>= u 1)) (assert (<= (* a u x) (* a u)))
+  (assert (or (>= a 1) (<= u 0)))"
+#guard alone (withValues "1") == ["unsat"]
+#guard alone (withValues "3") == ["unsat"]
+#guard alone ((withValues "1").replace "(>= x 2)" "(>= x 1)") == ["sat"]
 
 /-! ## What the engine must not answer -/
 

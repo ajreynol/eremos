@@ -290,7 +290,8 @@ slowly if a problem has more cases than arithmetic.
   where that is wrong. If a factor has the value `v` in the solution, then the product is at least, or at
   most, `v` times the other one on this side of `v`. That is enough if the factor has few values. If it has
   not, an inequality that holds is multiplied by a factor with a known sign as well. The search looks for
-  small values first.
+  small values first. If the comparisons in a solution contradict each other for all values, a
+  [sum of products](#sums-of-products-in-circuits) of them says so.
 
 The [brainstorm](brainstorm.md) has ideas for other engines.
 
@@ -624,6 +625,43 @@ for integers, products and divisions of wide words as inputs, with facts about t
 arguments, simplification that goes on during the search, and arrays with elements or indices of declared sorts. What
 the unsolved finite models need is probably [symmetry reduction](brainstorm.md#x7--symmetry-reduction),
 because their constants can be exchanged.
+
+### Sums of products in circuits
+
+Templates for invariants need Farkas's lemma: multipliers for some inequalities, whose sum is the inequality to
+show. The coefficients are unknown too, so this is about products. Many such problems have a reason to be
+`unsat` that no value matters for. For example, a sum of inequalities cannot be false if one point satisfies all
+of them. Facts about values never end there.
+
+**A [linear program](../Eremos/Circuit/Relax.lean) finds such reasons,** with one variable for each monomial, as in
+the reformulation-linearization technique of Sherali and Adams. Its rows are the comparisons that make the
+assertions true in the solution, and products of them with terms: an equation with any term, and an inequality
+with one that has a known sign. If it has no solution, then a sum of the rows is a negative number. That is a
+fact for the search, and the checker already knew [this kind of reason](#milestone-5-products-of-real-numbers).
+
+- **Few products matter.** A monomial that has the same sign wherever it occurs cannot cancel, so its rows are
+  left out, and then others are. In eight small files, up to a few thousand products become a few dozen like
+  this, and 6 to 12 rows are enough for most sums.
+- **If there is no such sum, the values of the solution are put in** for factors that have few of them. If there
+  is still none, the bounds that the search has decided on are used too. The fact then has only those values as
+  conditions that do not cancel. Where the sign of the rest of a monomial is known, it takes one side of `t = v`.
+- **Facts about values come in addition to the usual ones.** In their place, they rule out so little that
+  the search had thousands of solutions in a row.
+
+At 5 seconds, on held-out files, with 16 to 20 of them at a time:
+
+| | Files | Eremos | Without these sums | Yices 2.8.0 | z3 5.5.0 | cvc5, safe mode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| QF_NIA, VeryMax | 300 | 222 | 203 | 207 | 198 | 130 |
+| Of these, `unsat` | | 75 | 57 | 62 | 72 | 43 |
+| Other families with products of integers | 273 | 176 | 173 | | | |
+
+No answers contradict each other. Of 240 development files, 160 are solved without these sums, 173 with those that
+are about all values, and 176 or 177 with all of them. Those about values take time where they do not help, so
+after each failure the search leaves them out for longer.
+
+**Still open:** 55 of the 300 files are solved by none of these. Yices or z3 solves 22 that Eremos does not, of
+which 12 are `sat` and 10 are `unsat`.
 
 ### Milestone 4: verification conditions
 
