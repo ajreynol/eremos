@@ -230,4 +230,15 @@ def chain (length : Nat) : String :=
 
 #guard answerTo (chain 12) 100000 == ["unsat"]
 
+/-- Bounds for `f a` and `n` that only contradict each other because `a` and `b` are equal, next to `count` choices that
+have nothing to do with that. -/
+def creeping (count : Nat) : String :=
+  let choice (k : Nat) := s!"(declare-const p{k} Bool) (declare-const q{k} Bool) (assert (or p{k} q{k}))"
+  "(declare-sort P 0) (declare-fun f (P) Int) (declare-const a P) (declare-const b P) (declare-const n Int)" ++
+    String.join ((List.range count).map choice) ++
+    "(assert (= a b)) (assert (<= 0 (f a))) (assert (< (f a) n)) (assert (< n (f b)))"
+
+-- This is found before the first choice.
+#guard answerTo (creeping 100) 1000 == ["unsat"]
+
 end Eremos.Cover.SearchTests

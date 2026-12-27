@@ -1092,9 +1092,16 @@ of it to find that nothing was new:
 - **A term can only contain itself if its class was merged** since the last time that this was tested.
 - **A reference to an old state is expensive.** One of them made each round copy the tables of all matches.
 
-Together, 88 files that took 0.5 to 7 seconds need 16% less time, and of the 148 slow ones 113 instead of 98 are solved in 10
-seconds. The other logics solve as many files as before. To see such differences, each file has to run on the same
-core with both builds. Otherwise the time for one file varies by up to 50%, and with it by 1% in the mean.
+**Bounds that creep are a sign (done).** In a cell with `f a < x`, `x < f b` and `a = b`, the bounds rise by one step after
+another. Only a few steps are followed after each split, but there can be a hundred splits before the search has
+made all its choices. Only then was the simplex told that `f a` and `f b` are equal. In one file, 260 integers
+changed 170,000 times before that contradiction was found. Now the simplex is told as soon as there are terms that
+keep changing. In 11 slow files, up to half of these checks find a contradiction at once, and the files take less than
+half of the time. Also looking at products at that point makes them slower.
+
+With all three changes, 88 files that took 0.5 to 7 seconds need 31% less time, and of 148 slow ones, 113 instead of 100
+are solved in 10 seconds. Files of other logics change little. To see such differences, each file has to run on
+the same core with both builds. The time for one file varies by up to 50% otherwise, and the mean by 1% with it.
 
 **What did not help:** making several of these splits from one look at the cell saves 3% of the time, and
 moving numbers apart in the simplex before assuming that they are equal makes files a third slower.
@@ -1104,16 +1111,16 @@ time:
 
 | | Files | cvc5 | z3 | Eremos | Only Eremos | Not Eremos |
 | --- | --- | --- | --- | --- | --- | --- |
-| UFDTLIA | 460 | 389 | 434 | 435 | 6 | 5 |
-| UFDTNIA | 95 | 72 | 88 | 90 | 2 | 0 |
+| UFDTLIA | 460 | 390 | 434 | 439 | 7 | 2 |
+| UFDTNIA | 95 | 72 | 90 | 90 | 1 | 1 |
 | UFBVDTLIA | 12 | 12 | 12 | 12 | 0 | 0 |
-| UFBVDTNIA | 44 | 44 | 44 | 44 | 0 | 0 |
-| Projects with more arithmetic | 89 | 66 | 84 | 85 | 1 | 0 |
-| All | 700 | 583 | 662 | 666 | 9 | 5 |
+| UFBVDTNIA | 44 | 44 | 44 | 43 | 0 | 1 |
+| Projects with more arithmetic | 89 | 66 | 83 | 85 | 3 | 1 |
+| All | 700 | 584 | 663 | 669 | 11 | 5 |
 
-The last column counts files that cvc5 or z3 refutes. For the 583 files that Eremos and cvc5 both refute,
-Eremos takes 50 seconds and cvc5 404. For the 657 that Eremos and z3 both refute, Eremos takes 133 seconds and
-z3 112. cvc5 runs in its safe mode. No refutation was rejected. Files near the limit make the numbers change by
+The last column counts files that cvc5 or z3 refutes. For the 582 files that Eremos and cvc5 both refute,
+Eremos takes 43 seconds and cvc5 403. For the 658 that Eremos and z3 both refute, Eremos takes 121 seconds and
+z3 113. cvc5 runs in its safe mode. No refutation was rejected. Files near the limit make the numbers change by
 up to four between runs.
 
 **Still to do:**

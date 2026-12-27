@@ -1456,6 +1456,32 @@ def checkCuts : SearchM Unit := do
     settle
   if (← get).conflict.isNone then let _ ← diveIn
 
+/-- Tell the simplex about terms that are equal because of functions, as `checkCuts` does. Bounds that keep changing
+can contradict each other because of these. Each split would let them change further until then. -/
+def checkEqual : SearchM Unit := do
+  let ctx ← read
+  if ctx.equations.numbers.isEmpty then return
+  modify fun s =>
+    let bounds := s.bounds
+    let s := { s with bounds := {} }
+    { s with bounds := bounds.sync }
+  settle
+  let start := (← get).work
+  for _ in [0:maxCutRounds] do
+    if (← get).conflict.isSome || (← get).work > start + maxCutWork then return
+    let found ← modifyGet fun s =>
+      let bounds := s.bounds
+      let s := { s with bounds := default }
+      if bounds.cuts.size ≥ Bounds.maxCuts then (false, { s with bounds }) else
+      let before := bounds.simplex.work
+      match cutClasses ctx s bounds bounds with
+      | .error conflict => (true, { s with bounds, conflict := some conflict })
+      | .ok (found, bounds) =>
+        (found, { s with work := s.work + (bounds.simplex.work - before) + 1, bounds })
+    if !found || (← get).conflict.isSome then return
+    checkLinear
+    settle
+
 /-- The most times to cut a cell because of numbers that are not integers. -/
 def maxRowRounds : Nat := 10
 
@@ -2915,6 +2941,7 @@ partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome :=
     backtrack 0
     loop limit (restarts + 1) ((← get).conflicts + 100 * luby (restarts + 1))
   else if ← follow then
+    checkEqual
     -- This comes before the next split, so that going back does not lose what follows.
     loop limit restarts nextRestart
   else if let some (t, d) ← boundLengths then
