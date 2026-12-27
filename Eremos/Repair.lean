@@ -613,14 +613,11 @@ def find (p : Problem) (limit : Nat) : Option Model :=
   let g := build p
   (search g limit).map (model p g)
 
-/-- Whether the engine knows the sorts and the operators. It does not know declared functions and
-sorts, datatypes, and real numbers. -/
+/-- Whether the engine knows the sorts and the operators: all terms are Booleans, integers and bit-vectors, and
+there are no declared functions or quantifiers. A term of another sort would have the value `0` (`ofVal`). -/
 def handles (p : Problem) : Bool :=
-  p.nodes.all fun n => match n.op with
-    | .const _ s => (s matches .bool | .int | .word _)
-    | .apply .. | .var .. | .forall .. | .witness .. | .construct .. | .select .. | .test ..
-    | .distinct | .real _ | .realAdd | .realMul | .realLe | .realDiv | .toReal | .floor => false
-    | _ => true
+  p.sorts.all (· matches some .bool | some .int | some (.word _)) &&
+    p.nodes.all fun n => !(n.op matches .apply .. | .var .. | .forall .. | .witness .. | .distinct)
 
 /-- For bit-vectors alone, covers find every model that this engine finds, so it leaves
 these problems to them. -/
@@ -630,7 +627,7 @@ def engine : Engine where
   most := 100000000
   handles := handles
   run p limits :=
-    if !handles p then .unknown "there are declared functions or sorts, datatypes or real numbers"
+    if !handles p then .unknown "there are functions, quantifiers, or terms that are not Booleans, integers or bit-vectors"
     else if p.nodes.any (·.op matches .const _ .int) then
       match find p limits.steps with
       | some m => .candidate m

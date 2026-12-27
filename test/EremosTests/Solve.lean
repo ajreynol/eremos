@@ -105,6 +105,8 @@ def word (n : Nat) : Node := ⟨.word 64 n, []⟩
 -- An engine that cannot do anything for a problem says so.
 #guard Repair.engine.handles { nodes := #[x, y, ⟨.le, [0, 1]⟩], asserts := #[2] }
 #guard !Repair.engine.handles { nodes := #[⟨.const "a" (.declared 0), []⟩] }
+-- `4 ≤ x`, and a literal that is a string.
+#guard !Repair.engine.handles { nodes := #[x, ⟨.int 4, []⟩, ⟨.le, [1, 0]⟩, ⟨.text (.literal []), []⟩], asserts := #[2] }
 
 /-- Values of a datatype for nothing, or a value of the field and a truth value. -/
 def values (field : Field) : List Val :=
