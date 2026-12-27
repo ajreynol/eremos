@@ -122,11 +122,11 @@ structure Engine where
   first : Problem → Nat     -- its steps in the first round
   most : Nat                -- after how many steps it is not worth going on
   handles : Problem → Bool  -- whether there is any use in running it
-  run : Problem → Limits → Claim
+  run : Problem → Limits → Traced Claim
 
 structure Engine.Sound (e : Engine) : Prop where
-  unsat : ∀ p limits, p.wellFormed → e.run p limits = .unsat → ∀ M, model_wf M → ¬ p.True M
-  sat : ∀ p limits m, p.wellFormed → e.run p limits = .sat m → ∃ M, model_wf M ∧ p.True M
+  unsat : ∀ p limits, p.wellFormed → (e.run p limits).result = .unsat → ∀ M, model_wf M → ¬ p.True M
+  sat : ∀ p limits m, p.wellFormed → (e.run p limits).result = .sat m → ∃ M, model_wf M ∧ p.True M
 ```
 
 - **An engine can suggest a model without a proof.** The solver evaluates the problem in
@@ -136,6 +136,10 @@ structure Engine.Sound (e : Engine) : Prop where
   search without proof and check the evidence that the search returns.
 - **Adding an engine needs no change to a shared calculus**, which is the main
   structural difference from Telos.
+- **An engine tells what it does.** A [`Traced`](../Eremos/Traced.lean) claim stops now and then to tell an event,
+  from which the program makes [a trace and statistics](output.md). Printing with `dbg_trace` was the
+  alternative, but that has no times, and no sums if the program is stopped. Engines in `IO` would have
+  made the theorems harder to state.
 
 `Sound` is stated and proven in `verification/`, so the solver compiles without
 Mathlib.

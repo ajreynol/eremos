@@ -54,8 +54,10 @@ import Eremos.Rules
 import Eremos.Script
 import Eremos.Sexp
 import Eremos.Solve
+import Eremos.Statistics
 import Eremos.Text
 import Eremos.TextOp
 import Eremos.TextSet
+import Eremos.Traced
 import Eremos.Word
 import Eremos.WordRules

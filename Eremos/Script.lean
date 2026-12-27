@@ -35,6 +35,8 @@ namespace Script
 inductive Outcome where
   /-- Print the lines and continue. -/
   | continue (s : Script) (output : List String)
+  /-- Print what the solver answers, and continue. -/
+  | answer (s : Script) (result : Traced Result)
   | exit
   | error (message : String)
 
@@ -44,14 +46,9 @@ def quoteString (s : String) : String := s!"\"{s.replace "\"" "\"\""}\""
 def errorLine (message : String) : String := s!"(error {quoteString message})"
 
 def checkSat (s : Script) (asserts : Array Nat) : Outcome :=
-  let result := match s.blocked with
-    | some reason => .unknown reason
-    | none => solve (Reader.problem s.builder asserts) s.limits
-  let answer := match result with
-    | .sat _ => "sat"
-    | .unsat => "unsat"
-    | .unknown _ => "unknown"
-  .continue { s with last := some result } [answer]
+  .answer s <| match s.blocked with
+    | some reason => return .unknown reason
+    | none => solveTraced (Reader.problem s.builder asserts) s.limits
 
 /-- Run something that reads declarations or terms. -/
 def read (s : Script) (action : ReadM α) (next : α → Script → Outcome) : Outcome :=
@@ -180,10 +177,10 @@ partial def definitionOf (input : ByteArray) (x : String) (pos : Nat) : Option S
     else none
   | _ => none
 
-/-- Run a script. `print` gets each line of output, and `explain` the reason for
-each answer `unknown`. Returns whether the script has no error. -/
-partial def run [Monad m] (input : ByteArray) (limits : Limits) (print explain : String → m Unit) :
-    m Bool :=
+/-- Run a script. `print` gets each line of output, `explain` the reason for each answer `unknown`, and
+`tell` what the solver does. Returns whether the script has no error. -/
+partial def run [Monad m] (input : ByteArray) (limits : Limits) (print explain : String → m Unit)
+    (tell : Event → m Unit := fun _ => pure ()) : m Bool :=
   go 0 { limits }
 where
   fail (pos : Nat) (message : String) : m Bool := do
@@ -204,9 +201,16 @@ where
       | .exit => return true
       | .continue s output =>
         for line in output do print line
-        if output == ["unknown"] then
-          if let some (.unknown reason) := s.last then explain reason
         go next s
+      | .answer s result =>
+        let result ← result.run tell
+        match result with
+        | .sat _ => print "sat"
+        | .unsat => print "unsat"
+        | .unknown reason =>
+          print "unknown"
+          explain reason
+        go next { s with last := some result }
 
 /-- The output of a script. -/
 def output (input : String) (limits : Limits := {}) : List String :=

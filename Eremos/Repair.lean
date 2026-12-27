@@ -554,8 +554,17 @@ def State.start (g : Graph) (seed : UInt64) (zeros : Bool)
 
 def firstPatience : Nat := 1000
 
+/-- What a search has done and, if it was successful, the values. -/
+structure Found where
+  values : Option (Array Int)
+  moves : Nat
+  restarts : Nat
+  steps : Nat
+  /-- The fewest roots that were wrong at the same time. -/
+  fewest : Nat
+
 /-- Make moves until every root is true. -/
-def search (g : Graph) (limit : Nat) : Option (Array Int) := Id.run do
+def search (g : Graph) (limit : Nat) : Found := Id.run do
   let mut s := State.start g 88172645463325252 true (Array.replicate g.defs.size none) 0
   let mut time := 0
   -- Start again when this many moves did not make fewer roots wrong than ever before.
@@ -563,12 +572,16 @@ def search (g : Graph) (limit : Nat) : Option (Array Int) := Id.run do
   let mut fewest := s.wrong.size
   let mut since := 0
   let mut starts := 0
+  let mut moves := 0
+  let mut least := fewest
   repeat
-    if s.wrong.isEmpty then return some s.values
-    if s.work ≥ limit then return none
+    if s.wrong.isEmpty then
+      return { values := some s.values, moves, restarts := starts, steps := s.work, fewest := 0 }
+    if s.work ≥ limit then break
     time := time + 1
     if s.wrong.size < fewest then
       fewest := s.wrong.size
+      least := min least fewest
       since := time
     if time - since > patience then
       starts := starts + 1
@@ -578,21 +591,21 @@ def search (g : Graph) (limit : Nat) : Option (Array Int) := Id.run do
       fewest := s.wrong.size
       patience := patience + patience / 5
       continue
-    let mut moves : Moves := {}
+    let mut choices : Moves := {}
     for _ in [0:3] do
       let (r, s') := s.next
       s := s'
-      moves := g.moves s.values (r / 65536) s.wrong[r % s.wrong.size]! (.truth true) moves
-    s := { s with work := s.work + moves.work + 10 * moves.found.size + 10 }
+      choices := g.moves s.values (r / 65536) s.wrong[r % s.wrong.size]! (.truth true) choices
+    s := { s with work := s.work + choices.work + 10 * choices.found.size + 10 }
     let mut best : Option Move := none
-    let mut least : Int := 0
-    for m in moves.found do
+    let mut lowest : Int := 0
+    for m in choices.found do
       let (change, s') := s.try g m
       s := s'
-      if s.free[m.const]! ≤ time && (best.isNone || change < least) then
+      if s.free[m.const]! ≤ time && (best.isNone || change < lowest) then
         best := some m
-        least := change
-    if least ≥ 0 then
+        lowest := change
+    if lowest ≥ 0 then
       for _ in [0:1] do
         if s.wrong.isEmpty then break
         let (r, s') := s.next
@@ -600,7 +613,8 @@ def search (g : Graph) (limit : Nat) : Option (Array Int) := Id.run do
     if let some m := best then
       let (r, s') := s.next
       s := { s' with free := s'.free.set! m.const (time + 3 + r % 10) }.make g m.const m.value
-  return none
+      moves := moves + 1
+  return { values := none, moves, restarts := starts, steps := s.work, fewest := least }
 
 /-- The model that a search found. -/
 def model (p : Problem) (g : Graph) (values : Array Int) : Model :=
@@ -609,9 +623,13 @@ def model (p : Problem) (g : Graph) (values : Array Int) : Model :=
     | .const x srt => m.set x (toVal srt values[i]!)
     | _ => m
 
-def find (p : Problem) (limit : Nat) : Option Model :=
+def find (p : Problem) (limit : Nat) : Traced (Option Model) := do
   let g := build p
-  (search g limit).map (model p g)
+  let found := search g limit
+  tell {
+    part := "search", words := [("wrong", toString found.fewest)]
+    counts := [("moves", found.moves), ("restarts", found.restarts), ("steps", found.steps)] }
+  return found.values.map (model p g)
 
 /-- Whether the engine knows the sorts and the operators: all terms are Booleans, integers and bit-vectors, and
 there are no declared functions or quantifiers. A term of another sort would have the value `0` (`ofVal`). -/
@@ -626,12 +644,12 @@ def engine : Engine where
   first _ := 15000000
   most := 100000000
   handles := handles
-  run p limits :=
-    if !handles p then .unknown "there are functions, quantifiers, or terms that are not Booleans, integers or bit-vectors"
+  run p limits := do
+    if !handles p then return .unknown "there are functions, quantifiers, or terms that are not Booleans, integers or bit-vectors"
     else if p.nodes.any (·.op matches .const _ .int) then
-      match find p limits.steps with
-      | some m => .candidate m
-      | none => .unknown "step limit reached"
-    else .unknown "there are no integers"
+      match ← find p limits.steps with
+      | some m => return .candidate m
+      | none => return .unknown "step limit reached"
+    else return .unknown "there are no integers"
 
 end Eremos.Repair

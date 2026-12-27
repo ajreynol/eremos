@@ -167,6 +167,9 @@ deriving Inhabited
 /-- What is kept from one round to the next. -/
 structure Matching where
   steps : Nat := 0
+  /-- How many instances were looked at, and how many of them the cell had already. -/
+  tried : Nat := 0
+  repeated : Nat := 0
   round : Nat := 0
   /-- By the first node with the operator. -/
   relations : Array Relation := #[]
@@ -639,7 +642,7 @@ def matches_ (v : View) (usePatterns : Bool) (limit : Option Nat) (q : Nat) : Ma
       if p.parts.isNone then p := { p with parts := some (g.parts plan) }
       let (parts, whole) := p.parts.getD default
       let (now, memo) := (evaluate v parts x.found whole).run (.replicate parts.size none)
-      modify fun s => { s with steps := s.steps + parts.size }
+      modify fun s => { s with steps := s.steps + parts.size, tried := s.tried + 1 }
       if now.dom.itv.isTrue then
         let why := (whyValue v parts x.found memo whole true).getD []
         pool := pool.set! k { x with why }
@@ -656,9 +659,10 @@ def matches_ (v : View) (usePatterns : Bool) (limit : Option Nat) (q : Nat) : Ma
         made := some <| instances.foldl (init := {}) fun s i =>
           s.insert (i.terms.map fun t => v.root t + 1)
       let old := made.getD {}
-      if old.contains key then continue
       -- Where any term will do, there is no use in another one.
-      if key.contains 0 && old.any fun terms => (key.zip terms).all fun (k, t) => k == 0 || k == t then
+      if old.contains key || key.contains 0 && old.any fun terms =>
+          (key.zip terms).all fun (k, t) => k == 0 || k == t then
+        modify fun s => { s with repeated := s.repeated + 1 }
         continue
       made := made.map (·.insert key)
       all := all.push

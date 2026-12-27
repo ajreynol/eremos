@@ -20,10 +20,10 @@ GROUPS = {
         "Translation to Logos": "verification/EremosProofs/Meaning",
     },
     "Solver": {
-        "CLI and model printing": "Main Eremos/Printer",
+        "CLI, model printing and statistics": "Main Eremos/Printer Eremos/Statistics",
         "Core, evaluation and scheduling": (
             "Eremos Eremos/Engine Eremos/Solve Eremos/Model Eremos/Problem Eremos/Regex Eremos/Sort "
-            "Eremos/Text Eremos/TextOp Eremos/TextSet Eremos/Word"
+            "Eremos/Text Eremos/TextOp Eremos/TextSet Eremos/Traced Eremos/Word"
         ),
         "Rules and certificate checking": (
             "Eremos/Bits Eremos/Dom Eremos/Equality Eremos/Itv Eremos/Linear Eremos/LinearReal "

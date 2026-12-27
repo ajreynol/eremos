@@ -137,6 +137,8 @@ structure Work where
   /-- The clauses for the problem itself, without facts. -/
   roots : Array Clause := #[]
   relaxation : Relaxation := {}
+  /-- What has been told of the numbers in `Solver.totals`. -/
+  told : List (String × Nat) := []
 
 /-- After how many fractions the search looks for the value of an integer close to `0`. Otherwise it could
 try one larger value after the other. -/
@@ -147,10 +149,21 @@ def stepsForProduct : Nat := 30
 
 /-- Search. If there is a model that violates facts, add these. `size` is how many nodes the problem
 has. -/
-def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
-  let { planner, build, session, first, used, facts, known, sums, reach, splits, roots, relaxation } := w
-  match session.search limit with
-  | (_, .unknown) => .inl (.unknown "step limit reached")
+def Work.next (w : Work) (size limit : Nat) : Traced (Answer ⊕ Work) := do
+  let { planner, build, session, first, used, facts, known, sums, reach, splits, roots, relaxation, told } := w
+  let (session, outcome) := session.search limit
+  let result := match outcome with
+    | .paused => []
+    | .unknown => [("result", "limit")]
+    | .refuted => [("result", "refuted")]
+    | .model _ => [("result", "model")]
+  let totals := session.solver.totals
+  tell { part := "search", words := result, counts := since told totals }
+  match (session, outcome) with
+  | (_, .unknown) => return .inl (.unknown "step limit reached")
+  | (session, .paused) =>
+    return .inr {
+      planner, build, session, first, used, facts, known, sums, reach, splits, roots, relaxation, told := totals }
   | (session, .refuted) =>
     let (clauses, proof) := session.solver.log.refutation first
     let nodes := planner.context.problem.nodes.extract size
@@ -159,7 +172,7 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
     let facts := facts.filter fun f => (f.claims planner.context build).any needed.contains
     let lemmas := session.solver.numbers.lemmas.filterMap fun (c, f) =>
       if needed.contains c then some (session.solver.numbers.explain f) else none
-    .inl <| .refuted { nodes, steps := planner.steps, facts := facts ++ lemmas, clauses, proof }
+    return .inl <| .refuted { nodes, steps := planner.steps, facts := facts ++ lemmas, clauses, proof }
   | (session, .model value) =>
     let gates := evaluate build.gates fun v => value.get! (2 * v) == 1
     let (numbers, session) := session.takeNumbers
@@ -189,7 +202,7 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
           let (leads, reach, planner) := planner.keepClose numbers reach t x.floor
           (.facts #[] planner, leads.toArray, reach, splits)
     match verdict with
-    | .model m => .inl (.candidate m)
+    | .model m => return .inl (.candidate m)
     | .facts new planner =>
       let new := if isGeneral then new else new ++ sums'
       let (oldSteps, oldGates) := (planner.steps.size, build.gates.decls.size)
@@ -197,7 +210,7 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
       let t := planner.context
       let build := build.extendNodes (t.problem.nodes.size - build.done.size)
       let build := build.steps t (planner.steps.extract oldSteps)
-      if build.gates.decls.size > maxGates then .inl .tooLarge
+      if build.gates.decls.size > maxGates then return .inl .tooLarge
       else
         let more := build.gates.decls.size - oldGates
         let bounds := numbers.arithmetic.bounds.size
@@ -218,18 +231,23 @@ def Work.next (w : Work) (size limit : Nat) : Answer ⊕ Work :=
           solver := { session.solver with visits := session.solver.visits + work } }
         let known := new.foldl (init := known) (·.insert ·)
         let facts := facts ++ new
-        .inr { planner, build, session, first, used, facts, known, sums := planner.sums.size, reach, splits,
-               roots, relaxation }
+        tell {
+          part := "refine"
+          counts := [("facts", new.size), ("gates", more), ("clauses", clauses.size), ("steps", work)] }
+        return .inr {
+          planner, build, session, first, used, facts, known, sums := planner.sums.size, reach, splits
+          roots, relaxation, told := session.solver.totals }
 
 /-- Go on until a model satisfies all facts, or there is none. -/
-partial def Work.run (w : Work) (size limit : Nat) : Answer :=
-  match w.next size limit with
-  | .inl answer => answer
+partial def Work.run (w : Work) (size limit : Nat) : Traced Answer := do
+  match ← w.next size limit with
+  | .inl answer => return answer
   | .inr w => w.run size limit
 
-/-- Start a search with the circuit of a plan, and with these facts. -/
-def Work.start (planner : Planner) (build : Build) (facts : Array Fact) (isOpen : Bool)
-    (limit : Nat) : Work :=
+/-- Search with the circuit of a plan, and with these facts. `size` is how many nodes the problem has. -/
+def answer (planner : Planner) (build : Build) (facts : Array Fact) (isOpen : Bool)
+    (size limit : Nat) : Traced Answer := do
+  if build.gates.decls.size > maxGates then return .tooLarge else
   -- Numbers need a value even if nothing compares them.
   let (laws, numbers) := ({} : Numbers).extend planner.context.problem.nodes planner.sums build
     (hasNumbers planner.context.sorts)
@@ -242,28 +260,35 @@ def Work.start (planner : Planner) (build : Build) (facts : Array Fact) (isOpen 
   let used := numbers.variables.foldl (init := used) (·.set! · 1)
   let (used, first) := clausesBelow build.gates build.gates.decls.size used outputs
   let session := .start build.gates.decls.size first limit isOpen numbers
+  tell { part := "simplify", counts := [("clauses", first.size)] }
   -- Models satisfy these facts, so they need not be known.
-  { planner, build, session, first, used, facts, sums := planner.sums.size, roots := known }
+  let work : Work :=
+    { planner, build, session, first, used, facts, sums := planner.sums.size, roots := known }
+  work.run size limit
 
-def run (p : Problem) (t : Context) (limit : Nat) : Claim :=
-  if t.known.isRefuted then .unsat else
+def run (p : Problem) (t : Context) (limit : Nat) : Traced Claim := do
+  if t.known.isRefuted then return .unsat else
   let isOpen := isOpen p || hasNumbers t.sorts
   let (facts, planner) := instances (plan t isOpen)
   let new := planner.context.problem.nodes.extract p.nodes.size
   let q := p.extend new
   let build := build (if new.isEmpty then t else Context.of q) planner.steps
-  let answer := if build.gates.decls.size > maxGates then .tooLarge
-    else (Work.start planner build facts isOpen limit).run p.nodes.size limit
-  match answer with
-  | .unknown reason => .unknown reason
-  | .tooLarge => .hopeless "the circuit is too large"
-  | .candidate m => .candidate m
+  tell {
+    part := "build", words := [("terms", toString q.nodes.size)]
+    counts := [("gates", build.gates.decls.size), ("facts", facts.size)] }
+  match ← answer planner build facts isOpen p.nodes.size limit with
+  | .unknown reason => return .unknown reason
+  | .tooLarge => return .hopeless "the circuit is too large"
+  | .candidate m => return .candidate m
   | .refuted r =>
     -- Without more terms and without facts, the circuit is right as it is.
     let isRight := if r.nodes.size != new.size || !r.facts.isEmpty then r.check p
       else if new.isEmpty then refutes t build #[] r.clauses r.proof
       else q.wellFormed && refutes (Context.of q) build #[] r.clauses r.proof
-    if isRight then .unsat else .unknown "a refutation was rejected"
+    tell {
+      part := "check", words := [("accepted", toString isRight), ("facts", toString r.facts.size)]
+      counts := [("checked", r.proof.size)] }
+    return if isRight then .unsat else .unknown "a refutation was rejected"
 
 def engine : Engine where
   name := "circuit"
@@ -274,11 +299,11 @@ def engine : Engine where
     if !hasNumbers p.sorts || hasFunctions p then 100000000
     else if hasProducts p then 300000000 else 800000000
   handles := handles
-  run p limits :=
-    if !handles p then .hopeless "there are sorts, operators or products of real numbers that circuits do not know"
+  run p limits := do
+    if !handles p then return .hopeless "there are sorts, operators or products of real numbers that circuits do not know"
     else
       let t := Context.of p
-      if largest p t.sorts > maxGates then .hopeless "the circuit is too large"
+      if largest p t.sorts > maxGates then return .hopeless "the circuit is too large"
       else run p t limits.steps
 
 end Eremos.Circuit

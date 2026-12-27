@@ -1,5 +1,6 @@
 import Eremos.Circuit.Engine
 import EremosProofs.Circuit.Clauses
+import EremosProofs.Traced
 
 /-!
 # The engine for circuits is sound
@@ -20,7 +21,7 @@ theorem Refutation.check_sound {p : Problem} (hp : p.wellFormed = true) {r : Ref
   exact refutes_sound h.1 hM (Cover.true_extend hp r.nodes htrue) h.2
 
 theorem run_unsat {p : Problem} (hp : p.wellFormed = true) {limit : Nat}
-    (h : run p (Context.of p) limit = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
+    (h : (run p (Context.of p) limit).result = .unsat) : ∀ M, model_wf M → ¬ p.True M := by
   intro M hM htrue
   unfold run at h
   split at h
@@ -28,7 +29,7 @@ theorem run_unsat {p : Problem} (hp : p.wellFormed = true) {limit : Nat}
     have := (facts_hold hp hM htrue).1
     rw [show (facts p).isRefuted = true from hrefuted] at this
     cases this
-  dsimp only at h
+  simp only [Traced.result_bind] at h
   generalize instances (plan (Context.of p) _) = result at h
   generalize result.2.context.problem.nodes.extract p.nodes.size = new at h
   split at h
@@ -36,6 +37,7 @@ theorem run_unsat {p : Problem} (hp : p.wellFormed = true) {limit : Nat}
   · cases h
   · cases h
   · next r _ =>
+    simp only [Traced.result_bind] at h
     have : (if r.nodes.size != new.size || !r.facts.isEmpty then r.check p
         else if new.isEmpty then refutes (Context.of p) (build (if new.isEmpty then Context.of p
           else Context.of (p.extend new)) result.2.steps) #[] r.clauses r.proof
@@ -52,10 +54,10 @@ theorem run_unsat {p : Problem} (hp : p.wellFormed = true) {limit : Nat}
         exact refutes_sound this.1 hM (Cover.true_extend hp new htrue) this.2
 
 /-- This engine only suggests models. -/
-theorem run_ne_sat {p : Problem} {t : Context} {limit : Nat} {m : Model} : run p t limit ≠ .sat m := by
+theorem run_ne_sat {p : Problem} {t : Context} {limit : Nat} {m : Model} :
+    (run p t limit).result ≠ .sat m := by
   unfold run
-  dsimp only
-  repeat' split
+  repeat' first | split | simp only [Traced.result_bind]
   all_goals simp
 
 end Eremos.Circuit

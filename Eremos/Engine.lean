@@ -1,4 +1,5 @@
 import Eremos.Problem
+import Eremos.Traced
 
 /-!
 # Engines
@@ -6,6 +7,9 @@ import Eremos.Problem
 An engine takes a problem and answers it, or gives up. How it works is its own
 business. What it owes is a proof that its claims are right (`Engine.Sound`, in
 `verification/EremosProofs/Correct.lean`).
+
+It should also tell what it does (`Traced`), so that somebody can see why a problem takes long or is
+not solved. [`docs/output.md`](../docs/output.md) lists what the engines tell.
 
 It owes nothing for a model that it only suggests: the solver evaluates the problem in
 that model, and does not believe a model that fails. Quantifiers cannot be evaluated, so
@@ -50,6 +54,6 @@ structure Engine where
   /-- Whether there is any use in running it on a problem. -/
   handles : Problem → Bool := fun _ => true
   /-- The problem is well-formed. -/
-  run : Problem → Limits → Claim
+  run : Problem → Limits → Traced Claim
 
 end Eremos

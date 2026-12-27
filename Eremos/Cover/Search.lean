@@ -116,9 +116,19 @@ structure Context where
   /-- Whether the search ends when it finds a point with roots of polynomials. -/
   seeksRoots : Bool := false
 
+/-- Where to look for instances. -/
+inductive Scope where
+  /-- Match the patterns with terms that matter in the cell. -/
+  | relevant
+  /-- Match the patterns with all terms. -/
+  | ground
+  /-- Take all terms that matter, whatever the patterns say. -/
+  | sorts
+deriving BEq, Inhabited
+
 /-- Terms to add. -/
 inductive Request where
-  | instance (m : Match)
+  | instance (m : Match) (scope : Scope)
   /-- Instances that show that a quantifier is false. -/
   | refute (q : Nat)
   /-- The instance for a counterexample, which gives the variables `vars` of `q` values. It has terms
@@ -173,6 +183,25 @@ inductive Request where
   | text (need : TextNeed)
 deriving Inhabited
 
+/-- What the engine tells about a request: which part of it adds what was asked for. -/
+def Request.part : Request → String
+  | .instance _ .relevant => "e-matching"
+  | .instance _ .ground => "e-matching-all"
+  | .instance _ .sorts => "enumeration"
+  | .counter .. => "model-based"
+  | .choice .. => "strategy"
+  | .refute _ => "skolemization"
+  | .equation .. | .coincidence _ => "equations"
+  | .unfold .. => "datatypes"
+  | .written _ | .kept .. | .known .. | .difference _ | .entry .. => "arrays"
+  | .member .. | .own .. | .single _ => "sets"
+  | .product .. | .factor .. | .divide .. => "products"
+  | .sum _ => "sums"
+  | .witness _ | .order _ | .bit .. | .lift .. | .transfer .. | .collide .. => "bits"
+  | .text _ => "strings"
+
+def Request.isInstance (r : Request) : Bool := r matches .instance .. | .counter .. | .choice ..
+
 /-- What was added to the search at one time. -/
 structure Batch where
   /-- The level at which it was last looked at. When the search goes back to a lower one, that
@@ -192,6 +221,8 @@ def Batch.append (b c : Batch) : Batch := { b with
 
 inductive Outcome where
   | done (r : Claim)
+  /-- Enough conflicts have come up to start again from level `0`. -/
+  | restart
   | grow (requests : List Request)
   /-- Nothing is left to do but to find out whether the quantifiers hold in this model. -/
   | examine (b : Build)
@@ -204,6 +235,20 @@ inductive Move where
   /-- Split on a sum, or on another term, and count that. -/
   | sum (t : Nat) (d : Dom)
   | stop (outcome : Outcome)
+deriving Inhabited
+
+/-- What a search has done, for the statistics. -/
+structure Tally where
+  /-- How often a cell was split. -/
+  splits : Nat := 0
+  /-- How many entries of the trail were undone. -/
+  undone : Nat := 0
+  /-- How many instances were looked at, and how many of them the cell had already. -/
+  tried : Nat := 0
+  repeated : Nat := 0
+  /-- What has been told of the numbers in `Search.totals`, and of `Search.work`. -/
+  told : List (String × Nat) := []
+  toldWork : Nat := 0
 deriving Inhabited
 
 /-- The state of the search: that of the core, and what it needs for everything else. -/
@@ -223,6 +268,7 @@ structure Search extends Core where
   /-- The facts that explain a conflict, by the entry that established each. -/
   needed : Array Dom := #[]
   conflicts : Nat := 0
+  tally : Tally := {}
   bounds : Bounds := {}
   classes : Classes := {}
   /-- The terms that matter for why the assertions hold. -/
@@ -760,6 +806,7 @@ def backtrack (target : Nat) : SearchM Unit := do
   let ctx ← read
   modify fun s => Id.run do
     let start := s.levels[target]!
+    let s := { s with tally := { s.tally with undone := s.tally.undone + (s.trail.size - start) } }
     -- Take these out of the state, so that they are updated in place.
     let (c, phase, heap) := (s.toCore, s.phase, s.heap)
     let mut undone := s.undone
@@ -1093,7 +1140,9 @@ def guess (t : Nat) (d : Dom) : SearchM Unit := do
     -- contradict each other, so look at it again.
     modify fun s => notify ctx { s with work := s.work + 1 } t
   else
-    modify fun s => { s with levels := s.levels.push s.trail.size, followed := false, late := false }
+    modify fun s => { s with
+      levels := s.levels.push s.trail.size, followed := false, late := false
+      tally := { s.tally with splits := s.tally.splits + 1 } }
     let _ ← assign t d none
 
 /-- Take note of a comparison that `separate` has found, to split on it. -/
@@ -2684,16 +2733,6 @@ def maxPassed : Nat := 10
 many. -/
 def maxFound : Nat := 1000
 
-/-- Where to look for instances. -/
-inductive Scope where
-  /-- Match the patterns with terms that matter in the cell. -/
-  | relevant
-  /-- Match the patterns with all terms. -/
-  | ground
-  /-- Take all terms that matter, whatever the patterns say. -/
-  | sorts
-deriving BEq
-
 /-- Take note of the functions for which something has changed since patterns were matched last: terms that became
 relevant or no longer are, and classes and values of terms and arguments. -/
 def noteChanges : SearchM Unit := do
@@ -2737,7 +2776,8 @@ def findInstances (scope : Scope) (quick : Bool := false) : SearchM (List Reques
     else requests
   if !requests.isEmpty then return (requests, false)
   if scope == .relevant then
-    modify fun s => { s with matching := { s.matching with steps := 0, round := s.matching.round + 1 } }
+    modify fun s => { s with
+      matching := { s.matching with steps := 0, tried := 0, repeated := 0, round := s.matching.round + 1 } }
     noteChanges
   let byHead := if scope != .ground then byHead else
     g.ground.foldl (init := Array.replicate g.nodes.size #[]) fun byHead i =>
@@ -2757,13 +2797,16 @@ def findInstances (scope : Scope) (quick : Bool := false) : SearchM (List Reques
       matching := m
       found := found ++ new
   let work := g.nodes.size + matching.steps
-  modify fun s => { s with work := s.work + work }
+  let (tried, repeated) := (matching.tried, matching.repeated)
+  modify fun s => { s with
+    work := s.work + work
+    tally := { s.tally with tried := s.tally.tried + tried, repeated := s.tally.repeated + repeated } }
   if scope == .relevant then modify fun s => { s with matching }
   let early := found.filter (·.generation < generation)
   let refuting := early.filter (·.refutes)
   let chosen := if refuting.isEmpty then early else refuting
   let chosen := chosen.toList.mergeSort fun a b => a.generation ≤ b.generation
-  return ((chosen.take maxInstances).map .instance, early.size < found.size)
+  return ((chosen.take maxInstances).map (.instance · scope), early.size < found.size)
 
 /-- The lengths of the constants that are strings. -/
 def Context.lengthTerms (ctx : Context) : Array Nat := ctx.textNames.filterMap fun t =>
@@ -3018,38 +3061,73 @@ def boundLengths : SearchM (Option (Nat × Dom)) := do
   let s ← get
   return (lengths.find? fun l => s.doms[l]!.itv.hi.all (s.longest < ·)).map (·, .num (.atMost s.longest))
 
-partial def loop (limit : Nat) (restarts nextRestart : Nat) : SearchM Outcome := do
+/-- Search until `nextRestart` conflicts have come up, or something else has to be done first. -/
+partial def loop (limit nextRestart : Nat) : SearchM Outcome := do
   saturate
   if (← get).work > limit then return .done (.unknown "step limit reached")
   if (← get).point.isSome then return .done (.unknown "the values are not rational")
   if (← get).conflict.isNone then checkLinear
   if let some conflict := (← get).conflict then
     if ← learn conflict then return .done .unsat
-    loop limit restarts nextRestart
+    loop limit nextRestart
   else if (← get).conflicts ≥ nextRestart then
     backtrack 0
-    loop limit (restarts + 1) ((← get).conflicts + 100 * luby (restarts + 1))
+    return .restart
   else if ← follow then
     checkEqual
     -- This comes before the next split, so that going back does not lose what follows.
-    loop limit restarts nextRestart
+    loop limit nextRestart
   else if let some (t, d) ← boundLengths then
     guess t d
-    loop limit restarts nextRestart
+    loop limit nextRestart
   else if let some (t, first) ← nextSplit then
     guess t (.bool first)
-    loop limit restarts nextRestart
-  else if ← followCovers then loop limit restarts nextRestart
+    loop limit nextRestart
+  else if ← followCovers then loop limit nextRestart
   else
     match ← choose with
-    | .again => loop limit restarts nextRestart
+    | .again => loop limit nextRestart
     | .guess t d =>
       guess t d
-      loop limit restarts nextRestart
+      loop limit nextRestart
     | .sum t d =>
       trySum t d
-      loop limit restarts nextRestart
+      loop limit nextRestart
     | .stop outcome => return outcome
+
+/-- The numbers for the statistics, from the start of the search on. -/
+def Search.totals (s : Search) : List (String × Nat) :=
+  let { conflicts, tally, trail, bounds, .. } := s
+  [("conflicts", conflicts), ("decisions", tally.splits),
+   ("propagations", tally.undone + trail.size - tally.splits), ("pivots", bounds.simplex.pivots),
+   ("tried", tally.tried), ("repeated", tally.repeated)]
+
+/-- The most cuts to keep in the next round. With more, the simplex starts again without any. -/
+def maxKeptCuts : Nat := 1000
+
+/-- Search, and tell what was done after each restart and at the end. -/
+partial def searchOn (limit : Nat) (ctx : Context) (inner : Bool) (restarts : Nat) (s : Search) :
+    Traced (Outcome × Search) := do
+  let nextRestart := s.conflicts + 100 * luby restarts
+  let run : SearchM (Outcome × List (String × Nat)) := do
+    let outcome ← loop limit nextRestart
+    if (← get).bounds.cuts.size > maxKeptCuts then backtrack 0
+    let counts ← modifyGet fun s =>
+      let totals := s.totals
+      let { told, toldWork, .. } := s.tally
+      (since told totals ++ [("steps", s.work - toldWork)],
+        { s with tally := { s.tally with told := totals, toldWork := s.work } })
+    return (outcome, ("restarts", if outcome matches .restart then 1 else 0) :: counts)
+  let ((outcome, counts), s) := (run.run ctx).run s
+  let words := match outcome with
+    | .done .unsat => [("result", "refuted")]
+    | .done (.sat _) | .done (.candidate _) | .examine _ => [("result", "model")]
+    | .done _ => [("result", "limit")]
+    | .restart | .grow _ => []
+  tell { part := "search", words, counts, inner }
+  match outcome with
+  | .restart => searchOn limit ctx inner (restarts + 1) s
+  | outcome => return (outcome, s)
 
 /-! ## Rounds -/
 
@@ -3083,9 +3161,6 @@ def sidesOf (g : Graph) (a : Arithmetic) : Nat × Nat × Nat → Option (Bool ×
       | some (.word _) => if isKnown left && isKnown right then some (true, simple) else none
       | _ => none
     | _ => none
-
-/-- The most cuts to keep in the next round. With more, the simplex starts again without any. -/
-def maxKeptCuts : Nat := 1000
 
 /-- Go on in a graph with new nodes, those from `start` on, in the cell where the search is. `new`
 has covers that are new, `comparisons` are those of `Context.comparisons` that are, and `added`
@@ -3168,7 +3243,9 @@ def Search.extend (s : Search) (ctx : Context) (g : Graph) (start : Nat)
   let (arithmetic, bounds, causes) :=
     if again then
       let (a, b, causes) := Bounds.extend {} {} g problem 0 equations.numbers
-      (a, { b with seen := s.trail.size }, causes)
+      (a, { b with
+        seen := s.trail.size
+        simplex := { b.simplex with pivots := b.simplex.pivots + bounds.simplex.pivots } }, causes)
     else bounds.extend arithmetic g problem start
       (joined.filter (g.sorts[·]! matches some .int | some .real | some (.word _)))
   s := { s with bounds }
@@ -3193,7 +3270,7 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
     return [(i.quantifier, .bool witness), (i.result, .bool !witness)]
   for r in requests do
     match r with
-    | .instance m =>
+    | .instance m _ =>
       modify ({ · with current := m.generation + 1 })
       let sorts := ((← get).variables m.quantifier).1.map (·.2)
       let terms ← (m.terms.zip sorts).mapM fun (t, s) => match t with
@@ -3347,6 +3424,23 @@ def addRequests (requests : List Request) : GraphM (Array (Cover × Axiom)) := d
         Graph.agree n m e
   return covers
 
+/-- Add what was asked for, one kind after the other, and tell how much that was. -/
+def addAll (requests : List Request) (g : Graph) (inner : Bool) :
+    Traced (Array (Cover × Axiom) × Graph) := do
+  let mut g := g
+  let mut covers := #[]
+  for some_ in requests.splitBy (·.part == ·.part) do
+    let start := g.nodes.size
+    let (new, g') := (addRequests some_).run g
+    g := g'
+    covers := covers ++ new
+    let isInstance := some_.any (·.isInstance)
+    tell {
+      part := ((some_.head?.map (·.part)).getD ""), inner
+      shares := [(if isInstance then "instances" else "requests", some_.length)]
+      counts := [("terms", g.nodes.size - start)] }
+  return (covers, g)
+
 /-- How a search ends. -/
 inductive Verdict where
   | refuted
@@ -3392,7 +3486,7 @@ mutual
 not been looked at. If terms may be added, there are also some for axioms. -/
 partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
     (new : Array (Cover × Axiom)) (ctx : Context) (s : Search) (rich : Bool) (depth : Nat := 0) :
-    Verdict × Graph × Search :=
+    Traced (Verdict × Graph × Search) := do
   let g := if rich then ((Graph.addTerms start).run g).2 else g
   let g := (Array.range' start (g.nodes.size - start)).foldl (init := g) fun g i =>
     if g.nodes[i]!.op matches .forall .. && !g.isOpen i then
@@ -3414,13 +3508,9 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
   let added := added ++ g.wanted
   let g := { g with wanted := #[] }
   let (ctx, s) := s.extend ctx g start (new ++ axioms) comparisons added
-  let conflicts := s.conflicts
-  let run : SearchM Outcome := do
-    let outcome ← loop limit 1 (conflicts + 100)
-    if (← get).bounds.cuts.size > maxKeptCuts then backtrack 0
-    return outcome
+  let inner := depth > 0
   let next (requests : List Request) (g : Graph) (ctx : Context) (s : Search) :
-      Verdict × Graph × Search :=
+      Traced (Verdict × Graph × Search) := do
     -- Forget the graph in the context, so that it is updated in place.
     let ctx := { ctx with
       graph := {}, problem := { p with nodes := #[] }, sorts := #[], linears := #[]
@@ -3429,30 +3519,40 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
         numbers := ctx.equations.numbers, joined := ctx.equations.joined, shapes := ctx.equations.shapes }
       structural := #[], divisions := #[], words := #[], numbers := #[] }
     let start := g.nodes.size
-    let (new, g) := (addRequests requests).run g
+    let (new, g) ← addAll requests g inner
     if requests.any (· matches .text _) && new.isEmpty && g.nodes.size == start &&
         g.clauses.size == g.stated && g.pending.isEmpty then
-      (.unknown "nothing more to say about strings", g, s)
+      return (.unknown "nothing more to say about strings", g, s)
     else rounds p limit g start new ctx { s with work := s.work + g.nodes.size } rich depth
-  match (run.run ctx).run s with
-  | (.done .unsat, s) => (.refuted, g, s)
-  | (.done (.sat m), s) | (.done (.candidate m), s) => (.model m none, g, s)
-  | (.done (.unknown r), s) | (.done (.hopeless r), s) => (.unknown r, g, s)
+  -- What a search inside this one has done was told there.
+  let addWork (s : Search) (work : Nat) : Search :=
+    { s with work := s.work + work, tally := { s.tally with toldWork := s.tally.toldWork + work } }
+  match ← searchOn limit ctx inner 1 s with
+  | (.done .unsat, s) => return (.refuted, g, s)
+  | (.done (.sat m), s) | (.done (.candidate m), s) => return (.model m none, g, s)
+  | (.done (.unknown r), s) | (.done (.hopeless r), s) => return (.unknown r, g, s)
+  | (.restart, s) => return (.unknown "a search that did not go on", g, s)
   | (.grow requests, s) => next requests g ctx s
   | (.examine b, s) =>
     let choices := choicesFor g s b.values
     if !choices.isEmpty then next choices g ctx s else
     let m := g.model.getD (b.model g true)
-    let (answer, work) := counterexamples (limit - s.work) g s m b depth
-    let s := { s with work := s.work + work, models := s.models + 1 }
+    let (answer, work) ← counterexamples (limit - s.work) g s m b depth
+    let s := { addWork s work with models := s.models + 1 }
+    let verdict := match answer with
+      | some [] => "holds"
+      | some _ => "wrong"
+      | none => "unknown"
+    tell { part := "model-check", inner, words := [("model", verdict)], counts := [("models", 1)] }
     match answer with
     | some [] =>
-      if g.model.isSome then (.found b, g, s)
+      if g.model.isSome then return (.found b, g, s)
       else
-        let (c, work) := certify p (limit - s.work) g s m b
-        let s := { s with work := s.work + work }
+        let (c, work) ← certify p (limit - s.work) g s m b
+        let s := addWork s work
+        tell { part := "certificate", inner, words := [("found", toString c.isSome)] }
         match c with
-        | some c => (.model m c, g, s)
+        | some c => return (.model m c, g, s)
         | none => next [] g ctx { s with examined := true }
     | some requests => next requests g ctx s
     | none => next [] g ctx { s with examined := true }
@@ -3461,7 +3561,7 @@ partial def rounds (p : Problem) (limit : Nat) (g : Graph) (start : Nat)
 return instances that rule out the model. There are none if all quantifiers hold, and `none` means
 that this did not find out. Also returns the work that was done. -/
 partial def counterexamples (limit : Nat) (g : Graph) (s : Search) (m : Model) (b : Build)
-    (depth : Nat) : Option (List Request) × Nat := Id.run do
+    (depth : Nat) : Traced (Option (List Request) × Nat) := do
   let mut active := (s.marks.map (·.2)).toList.filter fun q =>
     g.nodes[q]!.op matches .forall .. && s.doms[q]!.itv.isTrue
   if active.isEmpty then return (some [], 0)
@@ -3474,7 +3574,7 @@ partial def counterexamples (limit : Nat) (g : Graph) (s : Search) (m : Model) (
     let p : Problem := { asserts := #[root] }
     work := work + h.nodes.size
     let ctx : Context := { problem := p, added := h.nodes.size, rich := true }
-    let (verdict, h, t) := rounds p (limit - work) h 0 #[] ctx {} true (depth + 1)
+    let (verdict, h, t) ← rounds p (limit - work) h 0 #[] ctx {} true (depth + 1)
     work := work + t.work
     match verdict with
     | .refuted => return (some requests, work)
@@ -3506,7 +3606,7 @@ partial def counterexamples (limit : Nat) (g : Graph) (s : Search) (m : Model) (
 
 /-- Show that the assertions hold in a model, given that no counterexample was found. -/
 partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Model) (b : Build) :
-    Option Certificate × Nat := Id.run do
+    Traced (Option Certificate × Nat) := do
   let start : Graph := { p.nodes.foldl Graph.push { model := some m } with
     patterns := p.patterns.foldr (init := {}) fun (q, ts) m => m.insert q (ts :: m.getD q []) }
   let open_ := p.asserts.toList.filter fun a => start.value a != some (.bool true)
@@ -3524,11 +3624,11 @@ partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Mo
       if let some terms := terms.mapM id then
         if terms.length == (h.variables q).1.length then
           requests := .instance {
-            quantifier := q, terms := terms.map some, generation := 0, refutes := false } :: requests
+            quantifier := q, terms := terms.map some, generation := 0, refutes := false } .sorts :: requests
   let q : Problem := { asserts := #[root] }
   let (new, all) := (addRequests requests).run h
   let ctx : Context := { problem := q, added := all.nodes.size, rich := true }
-  let (verdict, last, t) := rounds q limit all 0 new ctx {} true 1
+  let (verdict, last, t) ← rounds q limit all 0 new ctx {} true 1
   let c : Certificate := {
     nodes := last.nodes.extract p.nodes.size, index := last.index, open_, root, steps := t.steps }
   match verdict with
@@ -3538,7 +3638,8 @@ partial def certify (p : Problem) (limit : Nat) (g : Graph) (s : Search) (m : Mo
 end
 
 /-- A model, and why the assertions hold in it by a strategy. That is not checked yet. -/
-def certifyWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Option (Model × Certificate) :=
+def certifyWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) :
+    Traced (Option (Model × Certificate)) := do
   let values := strategy.constants (Graph.ofProblem p)
   let tables := p.nodes.size.fold (init := {}) fun i _ tables => match p.nodes[i].op with
     | .const x s => match values.lookup i <|> s.default with
@@ -3551,70 +3652,97 @@ def certifyWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Option 
   let (root, start) := (deny open_).run start
   let q : Problem := { asserts := #[root] }
   let ctx : Context := { problem := q, added := start.nodes.size, rich := true }
-  let (verdict, last, t) := rounds q limit start 0 #[] ctx {} true 1
+  let (verdict, last, t) ← rounds q limit start 0 #[] ctx {} true 1
   let c : Certificate := {
     nodes := last.nodes.extract p.nodes.size, index := last.index, open_, root, steps := t.steps }
-  if verdict matches .refuted then some (m, c) else none
+  return if verdict matches .refuted then some (m, c) else none
+
+/-- What to tell when evidence with this many steps has been checked. -/
+def tellCheck (accepted : Bool) (steps : Nat) : Traced Unit :=
+  tell { part := "check", words := [("accepted", toString accepted)], counts := [("checked", steps)] }
 
 /-- What a search shows, after checking it. -/
-def conclude (p : Problem) : Verdict × Graph × Search → Claim
-  | (.refuted, g, s) =>
+def conclude (p : Problem) : Verdict × Graph × Search → Traced Claim
+  | (.refuted, g, s) => do
     let q := p.extend (g.nodes.extract p.nodes.size)
-    if q.wellFormed && check q g.index s.steps then .unsat
-    else .unknown "the refutation was rejected"
-  | (.model m none, _) => .candidate m
-  | (.model m (some c), _) =>
-    if c.check p m then .sat m else .unknown "the certificate was rejected"
-  | (.found _, _) => .unknown "a model that was not examined"
-  | (.unknown r, _) => .unknown r
+    let accepted := q.wellFormed && check q g.index s.steps
+    tellCheck accepted s.steps.size
+    return if accepted then .unsat else .unknown "the refutation was rejected"
+  | (.model m none, _) => return .candidate m
+  | (.model m (some c), _) => do
+    let accepted := c.check p m
+    tellCheck accepted c.steps.size
+    return if accepted then .sat m else .unknown "the certificate was rejected"
+  | (.found _, _) => return .unknown "a model that was not examined"
+  | (.unknown r, _) => return .unknown r
+
+/-- Tell that a search starts, in one of several ways. -/
+def tellAttempt (way : String) (limit : Nat) : Traced Unit :=
+  tell {
+    phase := .note, part := "attempt", words := [("way", way), ("limit", toString limit)]
+    counts := [("attempts", 1)] }
 
 /-- Search for a model or a refutation, and check a refutation. With `rich`, terms may be
 added. Without `seeksModels`, it is mostly about a refutation. -/
 def attempt (p : Problem) (rich : Bool) (limit : Nat) (completes : Bool := false)
-    (seeksModels : Bool := true) : Claim :=
-  if (initial p).empty then .unknown "an assertion that is not Boolean"
+    (seeksModels : Bool := true) : Traced Claim := do
+  if (initial p).empty then return .unknown "an assertion that is not Boolean"
   else
+    tellAttempt (if completes then "all-products" else if rich then "full" else "no-new-terms") limit
     let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich, seeksModels }
     let g := Graph.ofProblem p
     let hasQuantifiers := p.nodes.any (·.op matches .forall ..)
     let definitions := if rich && hasQuantifiers then definitionsOf p g.sorts else {}
-    conclude p (rounds p limit { g with completes, definitions } 0 #[] ctx {} rich)
+    conclude p (← rounds p limit { g with completes, definitions } 0 #[] ctx {} rich)
 
 /-- Use the strategy of whoever has won the game for a problem. -/
-def attemptWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Claim :=
-  if strategy.holds then match certifyWith strategy p limit with
-    | some (m, c) => if c.check p m then .sat m else .unknown "a certificate was not accepted"
-    | none => .unknown "the strategy was not enough"
+def attemptWith (strategy : Game.Strategy) (p : Problem) (limit : Nat) : Traced Claim := do
+  tellAttempt "strategy" limit
+  if strategy.holds then match ← certifyWith strategy p limit with
+    | some (m, c) =>
+      let accepted := c.check p m
+      tellCheck accepted c.steps.size
+      return if accepted then .sat m else .unknown "a certificate was not accepted"
+    | none => return .unknown "the strategy was not enough"
   else
     let ctx := { problem := { p with nodes := #[] }, added := p.nodes.size, rich := true }
-    conclude p (rounds p limit { Graph.ofProblem p with strategy } 0 #[] ctx {} true)
+    conclude p (← rounds p limit { Graph.ofProblem p with strategy } 0 #[] ctx {} true)
 
 /-- Take turns between a search that uses a strategy and the usual one, with more and more steps, and at most
 `more` times. -/
-def attemptBoth (strategy : Game.Strategy) (p : Problem) (limit share : Nat) : (more : Nat) → Claim
+def attemptBoth (strategy : Game.Strategy) (p : Problem) (limit share : Nat) :
+    (more : Nat) → Traced Claim
   | 0 => attempt p true limit
-  | more + 1 =>
-    match attemptWith strategy p (min limit (4 * share)) with
+  | more + 1 => do
+    match ← attemptWith strategy p (min limit (4 * share)) with
     | .unknown _ =>
       if 4 * share ≥ limit then attempt p true limit
-      else match attempt p true share with
+      else match ← attempt p true share with
         | .unknown _ => attemptBoth strategy p limit (8 * share) more
-        | claim => claim
-    | claim => claim
+        | claim => return claim
+    | claim => return claim
 
 /-- Take turns between the game for a problem and the usual search, with more and more steps. The game goes
 on where it was, and the search starts again. -/
 def attemptMatch (m : Game.Match) (p : Problem) (limit : Nat) (share : Nat := 2000000) :
-    (more : Nat := 12) → Claim
+    (more : Nat := 12) → Traced Claim
   | 0 => attempt p true limit
-  | more + 1 =>
+  | more + 1 => do
+    let before := m.player.work
     let m := m.run (min limit share)
+    let winner := match m.winner with
+      | some true => "sat"
+      | some false => "unsat"
+      | none => "none"
+    tell {
+      part := "game", words := [("winner", winner), ("rules", toString m.rules.size)]
+      counts := [("steps", m.player.work - before)] }
     match m.winner with
     | some holds => attemptBoth (m.strategy holds) p limit share (more + 1)
     | none =>
       if m.stuck || share ≥ limit then attempt p true limit
-      else match attempt p true share with
+      else match ← attempt p true share with
         | .unknown _ => attemptMatch m p limit (8 * share) more
-        | claim => claim
+        | claim => return claim
 
 end Eremos.Cover

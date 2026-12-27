@@ -29,6 +29,7 @@ import EremosProofs.Text
 import EremosProofs.TextFacts
 import EremosProofs.TextOp
 import EremosProofs.TextSet
+import EremosProofs.Traced
 import EremosProofs.Value
 import EremosProofs.Word
 import EremosProofs.WordRules

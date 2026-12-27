@@ -124,10 +124,10 @@ def values (field : Field) : List Val :=
 #guard (values (.inner "O")).all (·.proper {})
 
 /-- An engine's model is checked, not believed. -/
-def wrong : Engine := { name := "wrong", first _ := 1, run := fun _ _ => .candidate {} }
+def wrong : Engine := { name := "wrong", first _ := 1, run := fun _ _ => return .candidate {} }
 
-#guard (runEngines { nodes := #[p], asserts := #[0] } limits [wrong] []).1 matches .unknown _
-#guard (runEngines { nodes := #[p], asserts := #[0] } limits [wrong, Cover.engine] []).1 matches .sat _
+#guard (runEngines { nodes := #[p], asserts := #[0] } limits none [wrong] []).result.1 matches .unknown _
+#guard (runEngines { nodes := #[p], asserts := #[0] } limits none [wrong, Cover.engine] []).result.1 matches .sat _
 
 /-! ## The checker
 
@@ -309,7 +309,7 @@ def sameEquations (links : List Link) (i j : Nat) : Bool :=
 /-- Whether this engine finds a model, which it does not check itself. -/
 def isRepaired (nodes : List Node) (asserts : List Nat) : Bool :=
   let p : Problem := { nodes := nodes.toArray, asserts := asserts.toArray }
-  match Repair.find p 100000 with
+  match (Repair.find p 100000).result with
   | some m => p.holds m
   | none => false
 
@@ -331,7 +331,7 @@ def isRepaired (nodes : List Node) (asserts : List Nat) : Bool :=
 #guard isRepaired [⟨.const "u" (.word 8), []⟩, ⟨.const "v" (.word 8), []⟩,
   ⟨.wordBinary .add 8, [0, 1]⟩, ⟨.word 8 0, []⟩, ⟨.eq, [2, 3]⟩, ⟨.eq, [0, 3]⟩, ⟨.not, [5]⟩] [4, 6]
 -- It gives up if there is no model: x * x = 2.
-#guard Repair.engine.run { nodes := #[x, ⟨.mul, [0, 0]⟩, int 2, ⟨.eq, [1, 2]⟩], asserts := #[3] } limits
+#guard (Repair.engine.run { nodes := #[x, ⟨.mul, [0, 0]⟩, int 2, ⟨.eq, [1, 2]⟩], asserts := #[3] } limits).result
   matches .unknown _
 -- An engine can be chosen, and an engine that gives up does not stop the next one.
 #guard solve { nodes := #[p, ⟨.not, [0]⟩], asserts := #[0, 1] } { limits with engine := some "repair" }

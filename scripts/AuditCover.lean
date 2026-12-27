@@ -47,7 +47,8 @@ def audit (script : Script) (limit : Option Nat) (verbose : Bool) : IO Bool := d
   let quantifiers := p.nodes.filter (·.op matches .forall ..)
   IO.println s!"  input  assertions={p.asserts.size} nodes={p.nodes.size} quantifiers={quantifiers.size}"
   let ctx : Context := { problem := { p with nodes := #[] }, added := p.nodes.size, rich := true }
-  let (verdict, g, s) := rounds p (limit.getD (Cover.engine.first p)) (Graph.ofProblem p) 0 #[] ctx {} true
+  let limit := limit.getD (Cover.engine.first p)
+  let (verdict, g, s) := (rounds p limit (Graph.ofProblem p) 0 #[] ctx {} true).result
   let q := p.extend (g.nodes.extract p.nodes.size)
   IO.println s!"  search  work={s.work} added_nodes={q.nodes.size - p.nodes.size} \
     conflicts={s.conflicts} models_examined={s.models}"
@@ -105,6 +106,7 @@ def run (input : ByteArray) (limit : Option Nat) (verbose : Bool) : IO UInt32 :=
         unless ok do status := 3
         s := { t with asserts := s.asserts }
       else s := t
+    | .answer t _ => s := t
     pos := next
   if count == 0 then throw (IO.userError "no check-sat or check-sat-assuming command")
   return status

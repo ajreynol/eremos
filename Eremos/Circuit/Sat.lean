@@ -94,6 +94,10 @@ structure Solver extends Values where
   /-- Where the learned clauses start in `arena`. -/
   learned : Nat := 0
   conflicts : Nat := 0
+  /-- What was done, for the statistics. `undone` counts the literals that were taken from the trail. -/
+  decisions : Nat := 0
+  undone : Nat := 0
+  restarts : Nat := 0
   /-- Averages of the number of levels in learned clauses, over few and many of them. -/
   fast : Float := 0
   slow : Float := 0
@@ -242,6 +246,7 @@ partial def undo (size : Nat) (s : Solver) : Solver :=
 def backTo (s : Solver) (level : Nat) : Solver :=
   if level < s.current then
     let size := s.starts[level]!
+    let s := { s with undone := s.undone + (s.trail.size - size) }
     let { numbers, .. } := s
     let s := { s with numbers := {} }.undo size
     let s := { s with starts := s.starts.shrink level, numbers := numbers.backtrack size }
@@ -633,7 +638,7 @@ def restart (s : Solver) : Solver := Id.run do
   let luby := s.luby + (if s.steady then 1 else 0)
   let restartAt := s.conflicts + (if s.steady then 1024 * lubyAt luby else 2)
   let { order, .. } := s
-  let s := { s with luby, restartAt, order := .ofSize 0 }
+  let s := { s with luby, restartAt, restarts := s.restarts + 1, order := .ofSize 0 }
   if s.steady then
     match choose order s.value with
     | (none, order) => return { s with order }
@@ -705,16 +710,26 @@ partial def nextLead (leads : Array Nat) (value : ByteArray) (k : Nat) : Nat :=
     if value.get! leads[k] == 0 then k else nextLead leads value (k + 1)
   else k
 
-/-- `some true` if all clauses hold, `some false` if they cannot, and `none` if the time is over. -/
-partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
+/-- Why a search ends. -/
+inductive End where
+  /-- It can go on. This is only to tell what it has done. -/
+  | paused
+  | limit
+  /-- All clauses hold. -/
+  | model
+  | refuted
+deriving Inhabited
+
+/-- Search until all clauses hold, they cannot, or the time is over, and pause when learned clauses were forgotten. -/
+partial def search (s : Solver) (limit : Nat) : Solver × End :=
   let s := s.propagate
   let s := if s.numbers.isActive && s.conflict == 0 then s.consult else s
   if s.conflict != 0 then
-    if s.current == 0 then (s.refute, some false)
+    if s.current == 0 then (s.refute, .refuted)
     else
       let s := if s.steady then s.aim s.starts.back! else s
       search s.learn limit
-  else if s.visits > limit then (s, none)
+  else if s.visits > limit then (s, .limit)
   else if s.next < s.trail.size || s.numbers.isOpen then search s limit
   else
     let s := if s.current == 0 && s.explained < s.trail.size then s.explain else s
@@ -722,14 +737,14 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
       search s.restart limit
     else if s.conflicts ≥ s.modeAt then search s.changeMode limit
     else if s.conflicts ≥ s.rephaseAt then search s.rephase limit
-    else if s.conflicts ≥ s.reduceAt then search s.reduce limit
+    else if s.conflicts ≥ s.reduceAt then (s.reduce, .paused)
     else
       let lead := nextLead s.leads s.value s.lead
       if h : lead < s.leads.size then
         let level := s.current + 1
         let l := s.leads[lead]
         search { s with
-          starts := s.starts.push s.trail.size, lead := lead + 1, leading := level
+          starts := s.starts.push s.trail.size, decisions := s.decisions + 1, lead := lead + 1, leading := level
           toValues := s.toValues.assign l 0 level } limit
       else
       let s := { s with lead }
@@ -741,17 +756,23 @@ partial def search (s : Solver) (limit : Nat) : Solver × Option Bool :=
             if aimed == noPhase then s.phase.get! v else aimed
         let level := s.current + 1
         { s with
-          starts := s.starts.push s.trail.size
+          starts := s.starts.push s.trail.size, decisions := s.decisions + 1
           toValues := s.toValues.assign (2 * v + phase.toNat) 0 level }
       if s.steady then
         let { order, .. } := s
         let s := { s with order := .ofSize 0 }
         match choose order s.value with
-        | (none, order) => ({ s with order }, some true)
+        | (none, order) => ({ s with order }, .model)
         | (some v, order) => search (decide { s with order } v) limit
       else match Queue.find s.queue.before s.value s.queue.last with
-        | none => (s, some true)
+        | none => (s, .model)
         | some v => search (decide { s with queue := { s.queue with last := v } } v) limit
+
+/-- The numbers for the statistics, from the start of the search on. -/
+def totals (s : Solver) : List (String × Nat) :=
+  [("conflicts", s.conflicts), ("decisions", s.decisions),
+   ("propagations", s.undone + s.trail.size - s.decisions), ("restarts", s.restarts),
+   ("pivots", s.numbers.bounds.simplex.pivots), ("steps", s.visits)]
 
 end Solver
 
@@ -786,6 +807,8 @@ def Solver.start (vars : Nat) (simplifier : Simplifier) (needed : Array Nat) : S
 
 /-- What a search has found out. -/
 inductive Outcome where
+  /-- It can go on. -/
+  | paused
   | unknown
   /-- For each literal, `yes` if it is true. -/
   | model (value : ByteArray)
@@ -834,7 +857,7 @@ def search (s : Session) (limit : Nat) : Session × Outcome :=
   else
     let { solver, removed, kept, goneAt, isRefuted } := s
     match solver.search limit with
-    | (solver, some true) =>
+    | (solver, .model) =>
       -- The values are chosen within the bounds that hold now.
       let { numbers, .. } := solver
       let solver := { solver with numbers := {} }
@@ -842,8 +865,9 @@ def search (s : Session) (limit : Nat) : Session × Outcome :=
       let value := complete removed (numbers.decideRest solver.value)
       let solver := { solver with numbers }
       ({ solver, removed, kept, goneAt, isRefuted }, .model value)
-    | (solver, some false) => ({ solver, removed, kept, goneAt, isRefuted := true }, .refuted)
-    | (solver, none) => ({ solver, removed, kept, goneAt, isRefuted }, .unknown)
+    | (solver, .refuted) => ({ solver, removed, kept, goneAt, isRefuted := true }, .refuted)
+    | (solver, .limit) => ({ solver, removed, kept, goneAt, isRefuted }, .unknown)
+    | (solver, .paused) => ({ solver, removed, kept, goneAt, isRefuted }, .paused)
 
 /-- Make room for more variables. -/
 def extend (s : Session) (more : Nat) : Session :=

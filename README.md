@@ -81,7 +81,9 @@ lake -d verification build       # the soundness proofs and their audit
 `bash scripts/run-ci.sh` runs the checks that CI runs.
 
 The solver needs no options: all engines take turns on a problem. `--steps N` limits the work, which counts
-steps and not time, and `--engine NAME` runs one engine alone. Use the limits of the shell for time and
+steps and not time, and `--engine NAME` runs one engine alone. `-o strategy` prints which engines run and what their
+parts do, and `--stats` prints statistics, such as the number of instances of quantifiers.
+[Seeing what Eremos does](docs/output.md) explains both. Use the limits of the shell for time and
 memory. Lean reserves 1 GB of addresses for the stack of each of three threads, which is hardly used, so a
 limit on addresses such as `ulimit -v` should be about 8 GB.
 
@@ -119,6 +121,7 @@ code that the compiler would replace.
 | Document | What it is for |
 | --- | --- |
 | [`docs/plan.md`](docs/plan.md) | the design, the milestones and the decisions behind them |
+| [`docs/output.md`](docs/output.md) | what the trace and the statistics say, next to those of other solvers |
 | [`docs/brainstorm.md`](docs/brainstorm.md) | ideas for engines that nobody has committed to |
 | [`docs/maintenance.md`](docs/maintenance.md) | the rules for changing this repository, and how to add an engine |
 

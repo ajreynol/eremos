@@ -113,6 +113,7 @@ structure Simplex where
   marks : ByteArray := .empty
   /-- The number of row updates so far. -/
   work : Nat := 0
+  pivots : Nat := 0
 deriving Inhabited
 
 namespace Simplex
@@ -246,7 +247,7 @@ def pivot (s : Simplex) (r x : Nat) : Simplex := Id.run do
     rowOf := (s.rowOf.set! x (some r)).set! old none
     cols := (s.cols.set! x #[]).set! old #[r]
     stale := (s.stale.set! x 0).set! old 0
-    work := s.work + workFor new.den.natAbs new.vars.size }
+    work := s.work + workFor new.den.natAbs new.vars.size, pivots := s.pivots + 1 }
   for i in col do
     if i != r then
       let other := s.rows[i]!

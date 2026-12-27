@@ -32,6 +32,9 @@ not mention is free to change**, including the architecture.
    `first`, its steps in the first round, so that they take well under a second, unless it is
    the most likely one to solve the problem.
    If it can do nothing for some problems, say so in `handles`.
+   After each part of its work, `tell` what came out (`Traced`), with numbers under the names that other engines
+   use. Work out what the event says before, so that the time counts for that part. An event for each conflict
+   is too many: a few hundred in a second are enough. Describe new ones in [output.md](output.md).
 2. Add it to `engines` in [`Eremos/Solve.lean`](../Eremos/Solve.lean). The option
    `--engine NAME` runs it alone.
 3. Prove `Engine.Sound` for it under `verification/EremosProofs/`, and use the
