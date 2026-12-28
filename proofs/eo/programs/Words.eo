@@ -298,26 +298,59 @@
   )
 )
 
-; program: $is_at_most
+; program: $has_conjunct
 ; args:
 ; - s (BitVec m): A bit-vector.
 ; - t (BitVec m): A bit-vector.
-; return: >
-;   true if the number of s is at most that of t, because one of them is an
-;   operator and the other one of its arguments. Else false.
-(program $is_at_most
+; return: true if s is a conjunction (bvand ... t ...). Else false.
+(program $has_conjunct
   ((m Int) (s (BitVec m)) (t (BitVec m)) (b (BitVec m)) (bs (BitVec m) :list))
   :signature ((BitVec m) (BitVec m)) Bool
   (
-  (($is_at_most (bvand t bs) t)  true)
-  (($is_at_most s (bvor s bs))   true)
-  (($is_at_most (bvurem t b) t)  true)
-  (($is_at_most (bvlshr t b) t)  true)
-  (($is_at_most (bvand b bs) t)  ($is_at_most bs t))
-  (($is_at_most s (bvor b bs))   ($is_at_most s bs))
-  (($is_at_most s t)             false)
+  (($has_conjunct (bvand t bs) t) true)
+  (($has_conjunct (bvand b bs) t) ($has_conjunct bs t))
+  (($has_conjunct s t)            false)
   )
 )
+
+; program: $has_disjunct
+; args:
+; - s (BitVec m): A bit-vector.
+; - t (BitVec m): A bit-vector.
+; return: true if s is a disjunction (bvor ... t ...). Else false.
+(program $has_disjunct
+  ((m Int) (s (BitVec m)) (t (BitVec m)) (b (BitVec m)) (bs (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m)) Bool
+  (
+  (($has_disjunct (bvor t bs) t) true)
+  (($has_disjunct (bvor b bs) t) ($has_disjunct bs t))
+  (($has_disjunct s t)           false)
+  )
+)
+
+; program: $is_part
+; args:
+; - s (BitVec m): A bit-vector.
+; - t (BitVec m): A bit-vector.
+; return: true if s is a remainder of t, or is t shifted to the right. Else false.
+(program $is_part ((m Int) (s (BitVec m)) (t (BitVec m)) (b (BitVec m)))
+  :signature ((BitVec m) (BitVec m)) Bool
+  (
+  (($is_part (bvurem t b) t) true)
+  (($is_part (bvlshr t b) t) true)
+  (($is_part s t)            false)
+  )
+)
+
+; define: $is_at_most
+; args:
+; - s T: A bit-vector.
+; - t T: A bit-vector.
+; return: >
+;   true if the number of s is at most that of t, because one of them is an
+;   operator and the other one of its arguments. Else false.
+(define $is_at_most ((T Type :implicit) (s T) (t T))
+  (eo::or ($has_conjunct s t) (eo::or ($has_disjunct t s) ($is_part s t))))
 
 ; =============================================
 ;  Bits that are known
