@@ -126,10 +126,42 @@ partial def canonical (node : Nat → Option Node) (f : Fact) : Fact :=
 
 end Fact
 
+/-! ## Circuits
+
+A wire is a number: `2 * g` is the gate with index `g`, and `2 * g + 1` its opposite. The gate `0` is false. -/
+
+inductive Gate where
+  | false
+  /-- The formula `t`. -/
+  | input (t : Nat)
+  /-- Bit `k` of `t` is one. -/
+  | bit (t k : Nat)
+  /-- Both of these wires are true. -/
+  | both (a b : Nat)
+deriving Inhabited
+
+/-- The wires of a term. In a word and in a number, which is one in two's complement, the lowest bit comes
+first. -/
+inductive Wires where
+  | formula (w : Nat)
+  | word (ws : List Nat)
+  | number (ws : List Nat)
+deriving Inhabited
+
+def Wires.all : Wires → List Nat
+  | formula w => [w]
+  | word ws | number ws => ws
+
+/-! ## Lines -/
+
 /-- What a line says. The cover without facts is the contradiction. -/
 inductive Says where
   | fact (f : Fact)
   | cover (fs : List Fact)
+  /-- One of some facts holds, or one of some wires is true. -/
+  | clause (fs : List Fact) (ws : List Nat)
+  /-- These are the wires of the term `t`. -/
+  | wires (t : Nat) (w : Wires)
 deriving Inhabited
 
 /-- An argument of a rule. -/
@@ -140,6 +172,8 @@ inductive Arg where
   | number (q : Rat)
   | numbers (qs : List Rat)
   | text (s : String)
+  | says (s : Says)
+  | bool (b : Bool)
 
 inductive Line where
   /-- The assertion with this number holds. -/
@@ -183,6 +217,8 @@ structure Proof where
   nodes : Array Node
   sorts : Array (Option Srt)
   lines : Array Proof.Line
+  /-- The gates that the wires are about. A gate only needs those before it. -/
+  gates : Array Proof.Gate := #[]
 deriving Inhabited
 
 /-- A proof that only says that something has no rule yet. -/

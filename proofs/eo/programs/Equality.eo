@@ -94,3 +94,27 @@
       ($congruent f g ($congruent x y Es))))
   )
 )
+
+; program: $is_branch
+; args:
+; - C Bool: A formula.
+; - b Bool: true or false.
+; - s T: A term.
+; - t U: A term.
+; return: >
+;   true if s is t with some parts (ite C u v) in the place of u, or of v if b is
+;   false. No such part is in the scope of a variable that is bound in s.
+(program $is_branch
+  ((T Type) (U Type) (V Type) (W Type) (C Bool) (b Bool) (s T) (t U) (u T) (v T)
+    (f (-> V T)) (g (-> W U)) (x V) (y W))
+  :signature (Bool Bool T U) Bool
+  (
+  (($is_branch C b s s)               true)
+  (($is_branch C true (ite C u v) u)  true)
+  (($is_branch C false (ite C u v) v) true)
+  (($is_branch C b (f x) (g y))
+    (eo::ite ($binds (f x)) false
+      (eo::ite ($is_branch C b f g) ($is_branch C b x y) false)))
+  (($is_branch C b s t)               false)
+  )
+)

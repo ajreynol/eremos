@@ -111,8 +111,12 @@ are only compared, so a term can stay as it is where the program goes on. -/
 def wordOfNode (index : Std.HashMap Node Nat) (nodes : Nat → Option Node) (get : Nat → Linear) (i : Nat) (n : Node) :
     Linear :=
   -- `a + b` without some multiple of the bits that both have.
+  let both (a b : Nat) : Option Nat := match nodes a, nodes b with
+    | some ⟨.word _ k, _⟩, some ⟨.word _ l, _⟩ => some (k &&& l)
+    | _, _ => none
   let without (w a b : Nat) (k : Int) : Linear :=
     if a == b then ((get a).scale 2).add ((get a).scale k)
+    else if let some c := both a b then ((get a).add (get b)).add { const := k * c }
     else match index[(⟨.wordBinary .and w, [a, b]⟩ : Node)]? with
       | some c => (((get a).add (get b)).add ({ terms := [(c, k)] })).orTerm i
       | none => .term i
@@ -121,7 +125,9 @@ def wordOfNode (index : Std.HashMap Node Nat) (nodes : Nat → Option Node) (get
   | .wordUnary .not _, [a] => ({ const := -1 } : Linear).sub (get a)
   | .wordUnary .neg _, [a] => (get a).scale (-1)
   | .wordBinary .add _, [a, b] => ((get a).add (get b)).orTerm i
-  | .wordBinary .and _, [a, b] => if a == b then get a else .term i
+  | .wordBinary .and _, [a, b] => if a == b then get a else match both a b with
+    | some c => { const := c }
+    | none => .term i
   | .wordBinary .or w, [a, b] => without w a b (-1)
   | .wordBinary .xor w, [a, b] => without w a b (-2)
   | .wordBinary .mul _, [a, b] =>
@@ -847,6 +853,136 @@ def realSource (p : Problem) (t : Tables) (get : Nat → Dom) (w : Rat) (s : Rea
   | .equal ls a b => do weigh (← connect (← edgesOf ls) a b) x.sum w
   | _ => failure
 
+/-! ### Products -/
+
+/-- A term as a sum of products, as the program `$expand` of the signature makes it. -/
+partial def expanded (nodes : Array Node) (i : Nat) : Fraction :=
+  let get := expanded nodes
+  match nodes[i]? with
+  | some ⟨.int k, _⟩ => .const k
+  | some ⟨.real q, _⟩ => .const q
+  | some ⟨.add, [a, b]⟩ | some ⟨.realAdd, [a, b]⟩ => (get a).add (get b)
+  | some ⟨.mul, [a, b]⟩ | some ⟨.realMul, [a, b]⟩ => (get a).mul (get b)
+  | some ⟨.toReal, [a]⟩ => get a
+  | some ⟨.wordToInt, [a]⟩ => .term a
+  | _ => .term i
+
+def expandedSum (x : Quotient) : M Fraction := do
+  let nodes := (← get).nodes
+  let sum := x.sum.substitute (expanded nodes)
+  return sum.mul (.const (mkRat 1 x.den))
+
+/-- What the rules for products make of an inequality: it is not rounded, but `a > b` is `a - b - 1 ≥ 0` for
+integers. Also says whether the numbers are integers. -/
+def positiveOf (line : Nat) : M (Inequality × Bool) := do
+  let f ← factOf line
+  let (x, isEquation) ← inequalityOf f
+  if isEquation then failure
+  let compared ← match ← canonical f with
+    | .holds i _ => match ← node i with
+      | some ⟨_, a :: _⟩ => sortOf a
+      | _ => failure
+    | f => sortOf f.term
+  let isInteger := compared != some .real
+  return (if isInteger && x.strict then { sum := x.sum.add (.const (-1)) } else { x with strict := x.strict && !isInteger }, isInteger)
+
+/-- A term for a sum. -/
+def ofSum (x : Quotient) (isInteger : Bool) : M Nat := do
+  if isInteger && x.den == 1 then return ← ofLinear x.sum
+  let number (a : Int) : M Nat := mkNode (.real (mkRat a x.den)) []
+  let mut sum ← number x.sum.const
+  for (t, a) in x.sum.terms do
+    let t ← match ← sortOf t with
+      | some .int => mkNode .toReal [t]
+      | some .real => pure t
+      | _ => failure
+    sum ← mkNode .realAdd [sum, ← mkNode .realMul [← number a, t]]
+  return sum
+
+/-- The fact that a term is not negative, or that it is positive. -/
+def signFact (t : Nat) (strict : Bool := false) : M Fact := do
+  if (← sortOf t) == some .real then
+    if strict then return .holds (← mkNode .realLe [t, ← mkNode (.real 0) []]) false
+    return .above t ⟨0, false⟩
+  return .least t 0
+
+/-- The product of two terms. If one of them is real, then so is this. -/
+def mulTerms (a b : Nat) : M Nat := do
+  let real (t : Nat) : M Nat := do if (← sortOf t) == some .real then return t else mkNode .toReal [t]
+  if (← sortOf a) == some .real || (← sortOf b) == some .real then mkNode .realMul [← real a, ← real b]
+  else mkNode .mul [a, b]
+
+/-- A line for a source, which can be about products. -/
+partial def productLine (p : Problem) (t : Tables) (get : Nat → Dom) (s : RealSource) : M Nat := do
+  match s with
+  | .times x y =>
+    let (first, second) := (← productLine p t get x, ← productLine p t get y)
+    let ((u, m), (v, n)) := (← positiveOf first, ← positiveOf second)
+    let strict := u.strict && v.strict
+    let f ← signFact (← mulTerms (← ofSum u.sum m) (← ofSum v.sum n)) strict
+    say (if strict then "multiply_strict" else "multiply") f [first, second] [.fact f]
+  | .square x =>
+    let isInteger ← x.terms.allM fun (t, _) => return (← sortOf t) != some .real
+    let a ← ofSum (.mk x 1) isInteger
+    say "square_low" (← signFact (← mulTerms a a)) [] [.term a, .term a]
+  | .cancel x y z =>
+    let (first, second) := (← productLine p t get x, ← productLine p t get y)
+    let (u, m) ← positiveOf first
+    let isInteger ← z.terms.allM fun (t, _) => return (← sortOf t) != some .real
+    let b ← ofSum (.mk z 1) isInteger
+    let f ← signFact (← mulTerms (← ofSum u.sum m) b)
+    say "multiply_zero" f [first, second] [.term b, .fact f]
+  | s =>
+    let some x := realInequality p t.sorts t.linears t.quotients get s | failure
+    let x := x.round t.sorts
+    let [(line, w)] ← realSource p t get 1 s | failure
+    let (_, isEquation) ← inequalityOf (← factOf line)
+    if !isEquation then
+      let mut sum : Quotient := .const x.sum.const
+      for (i, a) in x.sum.terms do sum := sum.add ((← sumOf i).scale a)
+      let (y, _) ← positiveOf line
+      if y.strict == x.strict && (y.sum.scale w).add (sum.scale (-1)) == {} then return line
+    -- The checker rounds an inequality before it multiplies.
+    let isInteger ← x.sum.terms.allM fun (t, _) => return (← sortOf t) != some .real
+    linear (← signFact (← ofSum (.mk x.sum 1) isInteger) x.strict) [(line, w)]
+
+/-- Why a sum of products of inequalities with weights is false. -/
+def explainProducts (p : Problem) (t : Tables) (get : Nat → Dom) (weights : List (Nat × RealSource)) : M Nat := do
+  let inequality := realInequality p t.sorts t.linears t.quotients get
+  let fraction (a : Nat) : Fraction := t.fractions.get.getD a (.term a)
+  let mut premises : Weights := []
+  let mut sum : Fraction := {}
+  let mut strict := false
+  for (w, s) in weights do
+    if w != 0 then
+      let some checked := signOf t.sorts fraction inequality s | failure
+      -- It does not matter if it holds for all numbers.
+      let isTrivial : Bool := match checked.sum with
+        | [] => !checked.strict
+        | [([], a)] => 0 ≤ a
+        | _ => false
+      unless isTrivial do
+        let line ← productLine p t get s
+        let (x, _) ← inequalityOf (← factOf line)
+        let x ← x.round
+        let said ← expandedSum x.sum
+        -- By what the line has to be multiplied to say the same as the source.
+        let ratio : Rat ← match checked.sum.find? fun (m, _) => !m.isEmpty with
+          | none => pure 1
+          | some (m, a) => match said.sum.find? (·.1 == m) with
+            | some (_, b) => pure ((a : Rat) / mkRat b said.den)
+            | none => failure
+        if ratio < 0 then failure
+        premises := premises ++ [(line, w * ratio)]
+        sum := sum.add (said.mul (.const (w * ratio)))
+        strict := strict || x.strict
+  let isFalse : Bool := match sum.sum with
+    | [] => strict
+    | [([], a)] => a < 0
+    | _ => false
+  unless isFalse do failure
+  sayFalse "products" (premises.map (·.1)) [.numbers (premises.map (·.2))]
+
 /-- Say a fact about one term because of a line that says it about another one that is equal to it. -/
 def transferLine (equation : Nat) (f : Fact) (source : Nat) : M Nat := do
   if let some line ← obvious f then return line
@@ -1496,6 +1632,7 @@ def explain (p : Problem) (t : Tables) (get : Nat → Dom) (r : Reason) (f : Opt
     contradiction (i :: n.args) (explainNode i n) <|> notInteger n i
   | .linear weights, f => explainLinear p t get weights f
   | .real weights, none => explainReal p t get weights
+  | .product weights, none => explainProducts p t get weights
   | .equal ls goal, some f => explainGoal (← edgesOf ls) goal f
   | .equal ls goal, none =>
     let edges ← edgesOf ls
@@ -1625,6 +1762,16 @@ def sayCover (c : Cover) (members : List Fact) (body : M Unit) : M (Nat × List 
       line ← push (.close i line f (.cover kept))
   return (line, kept)
 
+/-- An equation of two bit-vectors that differ by a number, or its opposite. -/
+def bySums (e : Nat) (v : Bool) : M Nat := do
+  let some ⟨.eq, [a, b]⟩ ← node e | failure
+  let some (.word w) ← sortOf a | failure
+  let words := (← get).words
+  let difference := ((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w
+  unless difference.terms.isEmpty && v == (difference.const == 0) do failure
+  let f := Fact.holds e v
+  say (if v then "same_word" else "different_words") f [] [.fact f]
+
 /-- Say why an axiom holds. -/
 def explainAxiom (p : Problem) (t : Tables) (c : Cover) (a : Axiom) (members : List Fact) : M (Nat × List Fact) := do
   let whole (rule : String) (args : List Arg) : M (Nat × List Fact) :=
@@ -1693,11 +1840,10 @@ def explainAxiom (p : Problem) (t : Tables) (c : Cover) (a : Axiom) (members : L
       let line ← say "all_distinct" d premises.reverse [.fact d]
       refute (← sayFalse "clash" [line, ← need d.opposite])
     | ⟨.eq, [a, b]⟩, _ => firstOf [words c i a b members, order c i a b, constants i a b, rebuilt c i a b,
-        polynomials i a b members, wordSums i a b members]
+        polynomials i a b members, wordSums i members]
     | ⟨.le, _⟩, [f] | ⟨.realLe, _⟩, [f] | ⟨.wordLt, _⟩, [f] => single (linear f [])
     | ⟨.wordBinary _ _, _⟩, [.holds e true] =>
-      let some ⟨.eq, [a, b]⟩ := p.nodes[e]? | failure
-      wordSums e a b members
+      wordSums e members
     | _, _ => failure
   | _, _ => failure
 where
@@ -1771,14 +1917,10 @@ where
     return (← say "same_polynomial" (.holds i true) [] [.fact (.holds i true)], members)
 
   /-- An equation of two bit-vectors that differ by a number. -/
-  wordSums (i a b : Nat) (members : List Fact) : M (Nat × List Fact) := do
-    let (some (.word w), [.holds e v]) := (← sortOf a, members) | failure
+  wordSums (i : Nat) (members : List Fact) : M (Nat × List Fact) := do
+    let [.holds e v] := members | failure
     if e != i then failure
-    let words := (← get).words
-    let difference := ((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w
-    unless difference.terms.isEmpty && v == (difference.const == 0) do failure
-    let f := Fact.holds i v
-    return (← say (if v then "same_word" else "different_words") f [] [.fact f], members)
+    return (← bySums i v, members)
 
 /-- Do a step of the refutation. -/
 def step (p : Problem) (t : Tables) : Step → M Unit
@@ -1805,9 +1947,8 @@ def step (p : Problem) (t : Tables) : Step → M Unit
       (return (← missing (.cover members) why, members))
     modify fun s => { s with covers := s.covers.push c, known := s.known.push known }
 
-/-- The proof that a refutation is. -/
-def proof (p : Problem) (steps : Array Step) : Proof := Id.run do
-  let t := p.tables
+/-- What is there before any step: the nodes, and what the assertions say. -/
+def start (p : Problem) (t : Tables) : State := Id.run do
   let root := { doms := p.sorts.map domOfSort : Root }
   let index := p.nodes.size.fold (init := {}) fun i _ index => index.insertIfNew p.nodes[i] i
   let sums := p.nodes.size.fold (init := Array.mkEmpty p.nodes.size) fun i _ (sums : Array Quotient) =>
@@ -1822,29 +1963,37 @@ def proof (p : Problem) (steps : Array Step) : Proof := Id.run do
       learn f line
       meet a (.bool true) : M Unit).run s
     s := next
+  return s
+
+/-- The lines that are needed, with new numbers. -/
+def trimmed (lines : Array Line) (needed : Array Bool) : Array Line := Id.run do
+  let mut number := Array.replicate lines.size 0
+  let mut kept := #[]
+  for h : i in [0:lines.size] do
+    if needed.getD i false then
+      number := number.setIfInBounds i kept.size
+      let to (j : Nat) : Nat := number.getD j 0
+      kept := kept.push (match lines[i] with
+        | .step rule says ps args => .step rule says (ps.map to) args
+        | .close start last f says => .close (to start) (to last) f says
+        | l => l)
+  return kept
+
+/-- The proof that ends with a line, or that says that there is no contradiction. -/
+def finish (p : Problem) (s : State) (why : String) : Proof :=
+  match s.refuted with
+  | none => .todo p why
+  | some last => { nodes := s.nodes, sorts := s.sorts, lines := trimmed s.lines (Line.needed s.lines last) }
+
+/-- The proof that a refutation is. -/
+def proof (p : Problem) (steps : Array Step) : Proof := Id.run do
+  let t := p.tables
+  let mut s := start p t
   for st in steps do
     if s.refuted.isNone then
       let (done, next) := (step p t st).run s
       s := next
       if done.isNone then return .todo p "a cover that is not a list of facts"
-  match s.refuted with
-  | none => return .todo p "cover"
-  | some last =>
-    let needed := Line.needed s.lines last
-    return { nodes := s.nodes, sorts := s.sorts, lines := trimmed s.lines needed }
-where
-  /-- The lines that are needed, with new numbers. -/
-  trimmed (lines : Array Line) (needed : Array Bool) : Array Line := Id.run do
-    let mut number := Array.replicate lines.size 0
-    let mut kept := #[]
-    for h : i in [0:lines.size] do
-      if needed.getD i false then
-        number := number.setIfInBounds i kept.size
-        let to (j : Nat) : Nat := number.getD j 0
-        kept := kept.push (match lines[i] with
-          | .step rule says ps args => .step rule says (ps.map to) args
-          | .close start last f says => .close (to start) (to last) f says
-          | l => l)
-    return kept
+  return finish p s "cover"
 
 end Eremos.Cover.Explain

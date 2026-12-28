@@ -1,3 +1,4 @@
+import Eremos.Circuit.Explain
 import Eremos.Circuit.Products
 import Eremos.Circuit.Relax
 import Eremos.Circuit.Ranges
@@ -267,7 +268,12 @@ def answer (planner : Planner) (build : Build) (facts : Array Fact) (isOpen : Bo
   work.run size limit
 
 def run (p : Problem) (t : Context) (limit : Nat) : Traced Claim := do
-  if t.known.isRefuted then return .unsat else
+  if t.known.isRefuted then
+    tell {
+      part := "check", words := [("accepted", "true"), ("facts", "0")], counts := [("checked", 0)]
+      proof := some fun _ => Explain.proof p p #[] #[] #[] #[] }
+    return .unsat
+  else
   let isOpen := isOpen p || hasNumbers t.sorts
   let (facts, planner) := instances (plan t isOpen)
   let new := planner.context.problem.nodes.extract p.nodes.size
@@ -287,7 +293,10 @@ def run (p : Problem) (t : Context) (limit : Nat) : Traced Claim := do
       else q.wellFormed && refutes (Context.of q) build #[] r.clauses r.proof
     tell {
       part := "check", words := [("accepted", toString isRight), ("facts", toString r.facts.size)]
-      counts := [("checked", r.proof.size)] }
+      counts := [("checked", r.proof.size)]
+      proof := if isRight then some fun _ =>
+          Explain.proof p (p.extend r.nodes) r.steps r.facts r.clauses r.proof
+        else none }
     return if isRight then .unsat else .unknown "a refutation was rejected"
 
 def engine : Engine where

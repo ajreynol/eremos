@@ -2,6 +2,7 @@ import Eremos.Bits
 import Eremos.Circuit.Classes
 import Eremos.Circuit.Clauses
 import Eremos.Circuit.Engine
+import Eremos.Circuit.Explain
 import Eremos.Circuit.Log
 import Eremos.Circuit.Numbers
 import Eremos.Circuit.Plan
@@ -9,6 +10,7 @@ import Eremos.Circuit.Products
 import Eremos.Circuit.Queue
 import Eremos.Circuit.Ranges
 import Eremos.Circuit.Refine
+import Eremos.Circuit.Relax
 import Eremos.Circuit.Rows
 import Eremos.Circuit.Sat
 import Eremos.Circuit.Simplify

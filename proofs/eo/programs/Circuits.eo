@@ -1,0 +1,862 @@
+(include "../programs/Words.eo")
+
+; =============================================
+;  Circuits
+;
+; A circuit computes the bits of a term from those of others, with gates that say
+; `and` and `not`. A gate is a formula (and A B), and a wire is a gate, an input or
+; the opposite of one of these. The wires of a term are
+;   F                              for a formula,
+;   (@from_bools B0 B1 ...)        for a bit-vector, the lowest bit first,
+;   (sbv_to_int (@from_bools ...)) for an integer with few values.
+;
+; These programs build the same gates as Eremos (Eremos/Circuit/Wires.lean) and the
+; library of Lean that it uses. If they do not, then a step is rejected.
+; =============================================
+
+; program: $inverse
+; args:
+; - F Bool: A wire.
+; return: The opposite, without a double negation.
+(program $inverse ((F Bool))
+  :signature (Bool) Bool
+  (
+  (($inverse true)    false)
+  (($inverse false)   true)
+  (($inverse (not F)) F)
+  (($inverse F)       (not F))
+  )
+)
+
+; program: $both
+; args:
+; - A Bool: A wire.
+; - B Bool: A wire.
+; return: >
+;   A wire that is true iff both are. The two sides of a gate have an order that
+;   does not depend on how it was built, so each gate has one term.
+(program $both ((A Bool) (B Bool))
+  :signature (Bool Bool) Bool
+  (
+  (($both false B) false)
+  (($both A false) false)
+  (($both true B)  B)
+  (($both A true)  A)
+  (($both A A)     A)
+  (($both A B)
+    (eo::ite (eo::eq A ($inverse B)) false
+      (eo::ite (eo::cmp A B) (and A B) (and B A))))
+  )
+)
+
+; define: $some
+; args:
+; - A Bool: A wire.
+; - B Bool: A wire.
+; return: A wire that is true iff one of them is.
+(define $some ((A Bool) (B Bool)) ($inverse ($both ($inverse A) ($inverse B))))
+
+; define: $one
+; args:
+; - A Bool: A wire.
+; - B Bool: A wire.
+; return: A wire that is true iff exactly one of them is.
+(define $one ((A Bool) (B Bool))
+  ($both ($inverse ($both A B)) ($inverse ($both ($inverse A) ($inverse B)))))
+
+; define: $same
+; args:
+; - A Bool: A wire.
+; - B Bool: A wire.
+; return: A wire that is true iff both are the same.
+(define $same ((A Bool) (B Bool))
+  ($both ($inverse ($both A ($inverse B))) ($inverse ($both ($inverse A) B))))
+
+; define: $choose
+; args:
+; - C Bool: A wire.
+; - A Bool: A wire.
+; - B Bool: A wire.
+; return: A wire that is A if C is true, and otherwise B.
+(define $choose ((C Bool) (A Bool) (B Bool))
+  ($some ($both C A) ($both ($inverse C) B)))
+
+; define: $two
+; args:
+; - A Bool: A wire.
+; - B Bool: A wire.
+; - C Bool: A wire.
+; return: A wire that is true iff at least two of them are.
+(define $two ((A Bool) (B Bool) (C Bool)) ($some ($both ($one A B) C) ($both A B)))
+
+; ---------------------------------------------
+;  Lists of wires for bit-vectors
+; ---------------------------------------------
+
+; program: $inverse_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; return: The opposite of each of them.
+(program $inverse_bits ((m Int) (x Bool) (xs (BitVec m) :list))
+  :signature ((BitVec m)) (BitVec m)
+  (
+  (($inverse_bits (@from_bools x xs))
+    (eo::cons @from_bools ($inverse x) ($inverse_bits xs)))
+  (($inverse_bits xs) xs)
+  )
+)
+
+; program: $both_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: For each position, whether both are true.
+(program $both_bits ((m Int) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m)) (BitVec m)
+  (
+  (($both_bits (@from_bools x xs) (@from_bools y ys))
+    (eo::cons @from_bools ($both x y) ($both_bits xs ys)))
+  (($both_bits xs xs) xs)
+  )
+)
+
+; program: $some_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: For each position, whether one of them is true.
+(program $some_bits ((m Int) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m)) (BitVec m)
+  (
+  (($some_bits (@from_bools x xs) (@from_bools y ys))
+    (eo::cons @from_bools ($some x y) ($some_bits xs ys)))
+  (($some_bits xs xs) xs)
+  )
+)
+
+; program: $one_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: For each position, whether exactly one of them is true.
+(program $one_bits ((m Int) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m)) (BitVec m)
+  (
+  (($one_bits (@from_bools x xs) (@from_bools y ys))
+    (eo::cons @from_bools ($one x y) ($one_bits xs ys)))
+  (($one_bits xs xs) xs)
+  )
+)
+
+; program: $same_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; - C Bool: A wire for the bits before these.
+; return: A wire that is true iff C is and all bits are the same.
+(program $same_bits ((m Int) (C Bool) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m) Bool) Bool
+  (
+  (($same_bits (@from_bools x xs) (@from_bools y ys) C)
+    ($same_bits xs ys ($both C ($same x y))))
+  (($same_bits xs xs C) C)
+  )
+)
+
+; program: $choose_bits
+; args:
+; - C Bool: A wire.
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The first ones if C is true, and otherwise the second ones.
+(program $choose_bits ((m Int) (C Bool) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature (Bool (BitVec m) (BitVec m)) (BitVec m)
+  (
+  (($choose_bits C (@from_bools x xs) (@from_bools y ys))
+    (eo::cons @from_bools ($choose C x y) ($choose_bits C xs ys)))
+  (($choose_bits C xs xs) xs)
+  )
+)
+
+; program: $choose_different
+; args:
+; - C Bool: A wire.
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The same as $choose_bits, without gates for the wires that both have.
+(program $choose_different ((m Int) (C Bool) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature (Bool (BitVec m) (BitVec m)) (BitVec m)
+  (
+  (($choose_different C (@from_bools x xs) (@from_bools x ys))
+    (eo::cons @from_bools x ($choose_different C xs ys)))
+  (($choose_different C (@from_bools x xs) (@from_bools y ys))
+    (eo::cons @from_bools ($choose C x y) ($choose_different C xs ys)))
+  (($choose_different C xs xs) xs)
+  )
+)
+
+; program: $filled
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - B Bool: A wire.
+; return: As many wires, all of which are B.
+(program $filled ((m Int) (B Bool) (x Bool) (xs (BitVec m) :list))
+  :signature ((BitVec m) Bool) (BitVec m)
+  (
+  (($filled (@from_bools x xs) B) (eo::cons @from_bools B ($filled xs B)))
+  (($filled xs B)                 xs)
+  )
+)
+
+; program: $copies
+; args:
+; - n Int: How many wires.
+; - B Bool: A wire.
+; return: So many wires that all are B.
+(program $copies ((n Int) (B Bool))
+  :signature (Int Bool) (BitVec n)
+  (
+  (($copies 0 B) @bv_empty)
+  (($copies n B) (eo::cons @from_bools B ($copies (eo::add n -1) B)))
+  )
+)
+
+; program: $push
+; args:
+; - B Bool: A wire.
+; - xs (BitVec m): The wires of a bit-vector.
+; return: >
+;   As many wires, where B is the lowest one and all others move up. The highest one
+;   is left out.
+(program $push ((m Int) (B Bool) (x Bool) (xs (BitVec m) :list))
+  :signature (Bool (BitVec m)) (BitVec m)
+  (
+  (($push B (@from_bools x xs)) (eo::cons @from_bools B ($push x xs)))
+  (($push B xs)                 xs)
+  )
+)
+
+; program: $take
+; args:
+; - n Int: How many wires.
+; - xs (BitVec m): The wires of a bit-vector.
+; return: The lowest n of them, or all if there are fewer.
+(program $take ((m Int) (n Int) (x Bool) (xs (BitVec m) :list))
+  :signature (Int (BitVec m)) (BitVec n)
+  (
+  (($take 0 xs)                 @bv_empty)
+  (($take n (@from_bools x xs)) (eo::cons @from_bools x ($take (eo::add n -1) xs)))
+  (($take n xs)                 xs)
+  )
+)
+
+; program: $drop
+; args:
+; - n Int: How many wires.
+; - xs (BitVec m): The wires of a bit-vector.
+; return: All but the lowest n of them.
+(program $drop ((m Int) (n Int) (x Bool) (xs (BitVec m) :list))
+  :signature (Int (BitVec m)) (BitVec m)
+  (
+  (($drop 0 xs)                 xs)
+  (($drop n (@from_bools x xs)) ($drop (eo::add n -1) xs))
+  (($drop n xs)                 xs)
+  )
+)
+
+; define: $count
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; return: How many they are.
+(define $count ((T Type :implicit) (xs T)) (eo::list_len @from_bools xs))
+
+; define: $wire
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - i Int: A position.
+; return: The wire there.
+(define $wire ((T Type :implicit) (xs T) (i Int)) (eo::list_nth @from_bools xs i))
+
+; define: $widened
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - n Int: How many wires, at least one more.
+; return: So many wires for the same number in two's complement.
+(define $widened ((T Type :implicit) (xs T) (n Int))
+  (eo::list_concat @from_bools xs
+    ($copies (eo::add n (eo::neg ($count xs))) ($wire xs (eo::add ($count xs) -1)))))
+
+; program: $value
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; return: The number that they stand for, or -1 if one of them is not constant.
+(program $value ((m Int) (x Bool) (xs (BitVec m) :list))
+  :signature ((BitVec m)) Int
+  (
+  (($value (@from_bools x xs))
+    (eo::define ((n ($value xs)))
+      (eo::ite (eo::eq n -1) -1
+        (eo::ite (eo::eq x true) (eo::add 1 (eo::mul 2 n))
+          (eo::ite (eo::eq x false) (eo::mul 2 n) -1)))))
+  (($value xs) 0)
+  )
+)
+
+; define: $moved_up
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - n Int: A number that is not negative.
+; return: Those of the bit-vector that is shifted to the left by n.
+(define $moved_up ((T Type :implicit) (xs T) (n Int))
+  (eo::define ((m ($count xs)))
+    (eo::ite (eo::gt m n)
+      (eo::list_concat @from_bools ($copies n false) ($take (eo::add m (eo::neg n)) xs))
+      ($filled xs false))))
+
+; define: $moved_down
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - n Int: A number that is not negative.
+; return: Those of the bit-vector that is shifted to the right by n.
+(define $moved_down ((T Type :implicit) (xs T) (n Int))
+  (eo::ite (eo::gt ($count xs) n)
+    (eo::list_concat @from_bools ($drop n xs) ($copies n false))
+    ($filled xs false)))
+
+; ---------------------------------------------
+;  Arithmetic
+; ---------------------------------------------
+
+; program: $add_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; - C Bool: A wire for the carry into the lowest bit.
+; return: The wires of the sum.
+(program $add_bits ((m Int) (C Bool) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m) Bool) (BitVec m)
+  (
+  (($add_bits (@from_bools x xs) (@from_bools y ys) C)
+    (eo::cons @from_bools ($one ($one x y) C) ($add_bits xs ys ($two x y C))))
+  (($add_bits xs xs C) xs)
+  )
+)
+
+; program: $carry_out
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; - C Bool: A wire for the carry into the lowest bit.
+; return: A wire for the carry out of the highest bit of the sum.
+(program $carry_out ((m Int) (C Bool) (x Bool) (y Bool) (xs (BitVec m) :list) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m) Bool) Bool
+  (
+  (($carry_out (@from_bools x xs) (@from_bools y ys) C) ($carry_out xs ys ($two x y C)))
+  (($carry_out xs xs C)                                 C)
+  )
+)
+
+; define: $less_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: A wire that is true iff the first number is less than the second one.
+; note: x is not less than y iff x + (2^m - 1 - y) + 1 needs one more bit.
+(define $less_bits ((T Type :implicit) (xs T) (ys T))
+  ($inverse ($carry_out xs ($inverse_bits ys) true)))
+
+; define: $negated_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; return: Those of the bit-vector with the opposite sign.
+(define $negated_bits ((T Type :implicit) (xs T))
+  ($add_bits ($inverse_bits xs) ($push true ($filled xs false)) false))
+
+; program: $count_known
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; return: How many of them are constant.
+(program $count_known ((m Int) (x Bool) (xs (BitVec m) :list))
+  :signature ((BitVec m)) Int
+  (
+  (($count_known (@from_bools true xs))  (eo::add 1 ($count_known xs)))
+  (($count_known (@from_bools false xs)) (eo::add 1 ($count_known xs)))
+  (($count_known (@from_bools x xs))     ($count_known xs))
+  (($count_known xs)                     0)
+  )
+)
+
+; program: $add_multiples
+; args:
+; - xs (BitVec m): The wires of the first factor, shifted to where those of the second one are.
+; - ys (BitVec n): The highest wires of the second factor.
+; - zs (BitVec m): The wires of the sum so far.
+; return: The sum, and for each wire of ys the first factor shifted to its position, if it is true.
+(program $add_multiples
+  ((m Int) (n Int) (xs (BitVec m)) (y Bool) (ys (BitVec n) :list) (zs (BitVec m)))
+  :signature ((BitVec m) (BitVec n) (BitVec m)) (BitVec m)
+  (
+  (($add_multiples xs (@from_bools false ys) zs) ($add_multiples ($push false xs) ys zs))
+  (($add_multiples xs (@from_bools y ys) zs)
+    ($add_multiples ($push false xs) ys ($choose_bits y ($add_bits zs xs false) zs)))
+  (($add_multiples xs ys zs) zs)
+  )
+)
+
+; program: $multiply_by
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The wires of the product. The second factor decides what to add.
+(program $multiply_by ((m Int) (xs (BitVec m)) (y Bool) (ys (BitVec m) :list))
+  :signature ((BitVec m) (BitVec m)) (BitVec m)
+  (
+  (($multiply_by xs (@from_bools y ys))
+    ($add_multiples ($push false xs) ys ($choose_bits y xs ($filled xs false))))
+  (($multiply_by xs ys) xs)
+  )
+)
+
+; define: $multiply_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The wires of the product.
+(define $multiply_bits ((T Type :implicit) (xs T) (ys T))
+  (eo::ite (eo::gt ($count_known ys) ($count_known xs))
+    ($multiply_by xs ys)
+    ($multiply_by ys xs)))
+
+; program: $negate_if
+; args:
+; - S Bool: A wire.
+; - xs (BitVec m): The wires of a bit-vector.
+; return: The wires of the bit-vector with the opposite sign if S is true, and otherwise of itself.
+(program $negate_if ((m Int) (S Bool) (xs (BitVec m)))
+  :signature (Bool (BitVec m)) (BitVec m)
+  (
+  (($negate_if S xs) ($add_bits ($one_bits xs ($filled xs S)) ($push S ($filled xs false)) false))
+  )
+)
+
+; define: $signed_product
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; - S Bool: A wire.
+; - R Bool: A wire.
+; return: >
+;   The wires of the product. If S is true, then the opposite of the first factor is
+;   multiplied, and the same for R and the second one. If exactly one is true, then the
+;   opposite of that is the product.
+(define $signed_product ((T Type :implicit) (xs T) (ys T) (S Bool) (R Bool))
+  ($negate_if ($one S R) ($multiply_bits ($negate_if S xs) ($negate_if R ys))))
+
+; program: $strip
+; args:
+; - B Bool: A wire.
+; - xs (BitVec m): Wires.
+; return: The wires from the first one on that is not B.
+(program $strip ((m Int) (B Bool) (xs (BitVec m) :list))
+  :signature (Bool (BitVec m)) (BitVec m)
+  (
+  (($strip B (@from_bools B xs)) ($strip B xs))
+  (($strip B xs)                 xs)
+  )
+)
+
+; program: $signed_width_reversed
+; args:
+; - xs (BitVec m): The wires of a bit-vector, the highest one first.
+; return: How many of the lowest ones are left without the copies of the highest one.
+(program $signed_width_reversed ((m Int) (x Bool) (xs (BitVec m) :list))
+  :signature ((BitVec m)) Int
+  (
+  (($signed_width_reversed (@from_bools x xs)) (eo::add 1 ($count ($strip x xs))))
+  )
+)
+
+; define: $signed_width
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; return: The fewest wires, from the lowest one on, after which the highest one of them repeats.
+(define $signed_width ((T Type :implicit) (xs T))
+  ($signed_width_reversed (eo::list_rev @from_bools xs)))
+
+; program: $product_bits_for
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; - n Int: How many of the first ones say all, as $signed_width says.
+; - k Int: The same for the second ones.
+; return: The wires of the product. With few wires in both factors, it has few too.
+(program $product_bits_for ((m Int) (xs (BitVec m)) (ys (BitVec m)) (n Int) (k Int))
+  :signature ((BitVec m) (BitVec m) Int Int) (BitVec m)
+  (
+  (($product_bits_for xs ys n k)
+    (eo::define ((u (eo::add n k)) (w ($count xs)))
+      (eo::ite (eo::gt w u)
+        ($widened
+          ($signed_product ($widened ($take n xs) u) ($widened ($take k ys) u)
+            ($wire xs (eo::add n -1)) ($wire ys (eo::add k -1)))
+          w)
+        (eo::define ((l (eo::ite (eo::gt n k) k n)) (S (eo::ite (eo::gt n k) ($wire ys (eo::add k -1)) ($wire xs (eo::add n -1)))))
+          (eo::ite (eo::gt w (eo::add l 1))
+            ($signed_product xs ys S S)
+            ($multiply_bits xs ys))))))
+  )
+)
+
+; define: $product_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The wires of the product.
+(define $product_bits ((T Type :implicit) (xs T) (ys T))
+  ($product_bits_for xs ys ($signed_width xs) ($signed_width ys)))
+
+; program: $divide_bits
+; args:
+; - xs (BitVec n): The wires of the first argument that are left, the highest one first.
+; - ys (BitVec m): The wires of the second one.
+; - zs (BitVec m): Those of its opposite.
+; - qs (BitVec m): The wires of the quotient so far.
+; - rs (BitVec m): Those of the remainder so far.
+; - B Bool: Whether to return the quotient.
+; return: The wires of the quotient or the remainder, if the second argument is not zero.
+(program $divide_bits
+  ((m Int) (n Int) (x Bool) (xs (BitVec n) :list) (ys (BitVec m)) (zs (BitVec m)) (qs (BitVec m)) (rs (BitVec m)) (B Bool))
+  :signature ((BitVec n) (BitVec m) (BitVec m) (BitVec m) (BitVec m) Bool) (BitVec m)
+  (
+  (($divide_bits (@from_bools x xs) ys zs qs rs B)
+    (eo::define ((ts ($push x rs)))
+      (eo::define ((C ($less_bits ts ys)))
+        ($divide_bits xs ys zs
+          ($choose_bits C ($push false qs) ($push true qs))
+          ($choose_bits C ts ($add_bits ts zs false))
+          B))))
+  (($divide_bits xs ys zs qs rs true)  qs)
+  (($divide_bits xs ys zs qs rs false) rs)
+  )
+)
+
+; define: $quotient_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The wires of the quotient, which is the greatest number if the second one is zero.
+(define $quotient_bits ((T Type :implicit) (xs T) (ys T))
+  (eo::define ((os ($filled xs false)))
+    (eo::define ((C ($same_bits ys os true)))
+      ($choose_bits C ($filled xs true)
+        ($choose_bits C os
+          ($divide_bits (eo::list_rev @from_bools xs) ys ($negated_bits ys) os os true))))))
+
+; define: $remainder_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of another one.
+; return: The wires of the remainder, which is the first one if the second one is zero.
+(define $remainder_bits ((T Type :implicit) (xs T) (ys T))
+  (eo::define ((os ($filled xs false)))
+    ($choose_bits ($same_bits ys os true) xs
+      ($divide_bits (eo::list_rev @from_bools xs) ys ($negated_bits ys) os os false))))
+
+; program: $shift_steps
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec n): The highest wires of the distance.
+; - k Int: What the lowest one of these stands for.
+; - B Bool: Whether to shift to the left.
+; return: The wires of the bit-vector after it is shifted by k for each of ys that is true, and by twice as much for the next one.
+(program $shift_steps ((m Int) (n Int) (xs (BitVec m)) (y Bool) (ys (BitVec n) :list) (k Int))
+  :signature ((BitVec m) (BitVec n) Int Bool) (BitVec m)
+  (
+  (($shift_steps xs (@from_bools y ys) k true)
+    ($shift_steps ($choose_bits y ($moved_up xs k) xs) ys (eo::mul 2 k) true))
+  (($shift_steps xs (@from_bools y ys) k false)
+    ($shift_steps ($choose_bits y ($moved_down xs k) xs) ys (eo::mul 2 k) false))
+  (($shift_steps xs ys k y) xs)
+  )
+)
+
+; define: $shift_bits
+; args:
+; - xs (BitVec m): The wires of a bit-vector.
+; - ys (BitVec m): Those of the distance.
+; - B Bool: Whether to shift to the left.
+; return: The wires of the result.
+(define $shift_bits ((T Type :implicit) (xs T) (ys T) (B Bool))
+  (eo::define ((n ($value ys)))
+    (eo::ite (eo::eq n -1)
+      ($shift_steps xs ys 1 B)
+      (eo::ite B ($moved_up xs n) ($moved_down xs n)))))
+
+; ---------------------------------------------
+;  Terms
+; ---------------------------------------------
+
+; program: $literal_bits
+; args:
+; - v (BitVec m): A bit-vector that is given.
+; - i Int: A position.
+; - m Int: Its width.
+; return: The wires for the bits from this position on.
+(program $literal_bits ((m Int) (v (BitVec m)) (i Int))
+  :signature ((BitVec m) Int Int) (BitVec m)
+  (
+  (($literal_bits v m m) @bv_empty)
+  (($literal_bits v i m)
+    (eo::cons @from_bools (eo::eq (eo::extract v i i) #b1) ($literal_bits v (eo::add i 1) m)))
+  )
+)
+
+; program: $input_bits
+; args:
+; - t (BitVec m): A bit-vector.
+; - i Int: A position.
+; - m Int: Its width.
+; return: An input for each bit from this position on, which says that the bit is one.
+(program $input_bits ((m Int) (t (BitVec m)) (i Int))
+  :signature ((BitVec m) Int Int) (BitVec m)
+  (
+  (($input_bits t m m) @bv_empty)
+  (($input_bits t i m)
+    (eo::cons @from_bools (= (extract i i t) #b1) ($input_bits t (eo::add i 1) m)))
+  )
+)
+
+; program: $inputs
+; args:
+; - U Type: The type of the term.
+; - t T: A term.
+; return: Wires for a term of which nothing is known.
+(program $inputs ((U Type) (T Type) (t T) (m Int))
+  :signature (Type T) T
+  (
+  (($inputs Bool t)       t)
+  (($inputs (BitVec m) t) ($input_bits t 0 m))
+  )
+)
+
+; program: $equal_wires
+; args:
+; - x T: The wires of a term.
+; - y T: The wires of another one of the same type.
+; return: A wire that is true iff the terms are equal.
+(program $equal_wires
+  ((T Type) (x T) (y T) (m Int) (n Int) (a Bool) (b Bool) (xs (BitVec m) :list) (ys (BitVec m) :list)
+    (us (BitVec m)) (vs (BitVec n)))
+  :signature (T T) Bool
+  (
+  (($equal_wires (@from_bools a xs) (@from_bools b ys))
+    ($same_bits (@from_bools a xs) (@from_bools b ys) true))
+  (($equal_wires (sbv_to_int us) (sbv_to_int vs))
+    (eo::define ((n ($count us)) (k ($count vs)))
+      (eo::define ((w (eo::ite (eo::gt n k) n k))) ($same_bits ($widened us w) ($widened vs w) true))))
+  (($equal_wires x y) (eo::requires (eo::typeof x) Bool ($same x y)))
+  )
+)
+
+; program: $choose_wires
+; args:
+; - C Bool: A wire.
+; - x T: The wires of a term.
+; - y T: The wires of another one of the same type.
+; return: The first ones if C is true, and otherwise the second ones.
+(program $choose_wires
+  ((T Type) (C Bool) (x T) (y T) (m Int) (n Int) (a Bool) (b Bool) (xs (BitVec m) :list) (ys (BitVec m) :list)
+    (us (BitVec m)) (vs (BitVec n)))
+  :signature (Bool T T) T
+  (
+  (($choose_wires C (@from_bools a xs) (@from_bools b ys))
+    ($choose_different C (@from_bools a xs) (@from_bools b ys)))
+  (($choose_wires C (sbv_to_int us) (sbv_to_int vs))
+    (eo::define ((n ($count us)) (k ($count vs)))
+      (eo::define ((w (eo::ite (eo::gt n k) n k)))
+        (sbv_to_int ($choose_bits C ($widened us w) ($widened vs w))))))
+  (($choose_wires C x y) (eo::requires (eo::typeof x) Bool ($choose C x y)))
+  )
+)
+
+; program: $flip_sign
+; args:
+; - xs (BitVec m): The wires of a bit-vector, the highest one first.
+; return: The same with the opposite of the highest one, the lowest one first.
+(program $flip_sign ((m Int) (x Bool) (xs (BitVec m) :list))
+  :signature ((BitVec m)) (BitVec m)
+  (
+  (($flip_sign (@from_bools x xs)) (eo::list_rev @from_bools (eo::cons @from_bools ($inverse x) xs)))
+  )
+)
+
+; define: $at_most_bits
+; args:
+; - xs (BitVec m): The wires of an integer in two's complement.
+; - ys (BitVec m): Those of another one with the same width.
+; return: A wire that is true iff the first one is at most the second one.
+(define $at_most_bits ((T Type :implicit) (xs T) (ys T))
+  ($inverse
+    ($less_bits ($flip_sign (eo::list_rev @from_bools ys)) ($flip_sign (eo::list_rev @from_bools xs)))))
+
+; program: $circuit
+; args:
+; - t T: A term.
+; - Es Bool: For each argument of its operator an equation with its wires.
+; return: The wires of the term.
+(program $circuit
+  ((T Type) (t T) (A Bool) (B Bool) (Bs Bool :list) (C Bool) (X Bool) (Y Bool) (m Int) (n Int) (a T) (b T) (x T) (y T)
+    (v (BitVec m)) (w (BitVec m)) (vs (BitVec m) :list) (cs (BitVec n) :list) (d (BitVec n)) (xs (BitVec m)) (ys (BitVec m))
+    (zs (BitVec n)) (h Int) (l Int) (i Int) (j Int) (js Int :list))
+  :signature (T Bool) T
+  (
+  (($circuit (not A) (and (= A X)))                  ($inverse X))
+  (($circuit (and A Bs) (and (= A X) (= B Y)))       (eo::requires Bs (and B) ($both X Y)))
+  (($circuit (or A Bs) (and (= A X) (= B Y)))        (eo::requires Bs (or B) ($some X Y)))
+  (($circuit (= a b) (and (= a x) (= b y)))          ($equal_wires x y))
+  (($circuit (ite C a b) (and (= C X) (= a x) (= b y))) ($choose_wires X x y))
+  (($circuit (bvnot v) (and (= v xs)))               ($inverse_bits xs))
+  (($circuit (bvneg v) (and (= v xs)))               ($negated_bits xs))
+  (($circuit (bvand v vs) (and (= v xs) (= w ys)))   (eo::requires ($second vs) w ($both_bits xs ys)))
+  (($circuit (bvor v vs) (and (= v xs) (= w ys)))    (eo::requires ($second vs) w ($some_bits xs ys)))
+  (($circuit (bvxor v vs) (and (= v xs) (= w ys)))   (eo::requires ($second vs) w ($one_bits xs ys)))
+  (($circuit (bvadd v vs) (and (= v xs) (= w ys)))   (eo::requires ($second vs) w ($add_bits xs ys false)))
+  (($circuit (bvmul v vs) (and (= v xs) (= w ys)))   (eo::requires ($second vs) w ($product_bits xs ys)))
+  (($circuit (bvudiv v w) (and (= v xs) (= w ys)))   ($quotient_bits xs ys))
+  (($circuit (bvurem v w) (and (= v xs) (= w ys)))   ($remainder_bits xs ys))
+  (($circuit (bvshl v w) (and (= v xs) (= w ys)))    ($shift_bits xs ys true))
+  (($circuit (bvlshr v w) (and (= v xs) (= w ys)))   ($shift_bits xs ys false))
+  (($circuit (bvult v w) (and (= v xs) (= w ys)))    ($less_bits xs ys))
+  (($circuit (concat v cs) (and (= v xs) (= d zs)))
+    (eo::requires cs (concat d) (eo::list_concat @from_bools zs xs)))
+  (($circuit (extract h l v) (and (= v xs)))         ($take (eo::add 1 (eo::add h (eo::neg l))) ($drop l xs)))
+  (($circuit (zero_extend h v) (and (= v xs)))       (eo::list_concat @from_bools xs ($copies h false)))
+  (($circuit (sign_extend h v) (and (= v xs)))       ($widened xs (eo::add h ($count xs))))
+  (($circuit (<= i j) (and (= i (sbv_to_int xs)) (= j (sbv_to_int zs))))
+    (eo::define ((n1 ($count xs)) (n2 ($count zs)))
+      (eo::define ((k (eo::ite (eo::gt n1 n2) n1 n2))) ($at_most_bits ($widened xs k) ($widened zs k)))))
+  (($circuit (+ i js) (and (= i (sbv_to_int xs)) (= j (sbv_to_int zs))))
+    (eo::requires js (+ j)
+      (eo::define ((n1 ($count xs)) (n2 ($count zs)))
+        (eo::define ((k (eo::add 1 (eo::ite (eo::gt n1 n2) n1 n2))))
+          (sbv_to_int ($add_bits ($widened xs k) ($widened zs k) false))))))
+  (($circuit (* i js) (and (= i (sbv_to_int xs)) (= j (sbv_to_int zs))))
+    (eo::requires js (* j)
+      (eo::define ((k (eo::add ($count xs) ($count zs))))
+        (sbv_to_int ($multiply_bits ($widened xs k) ($widened zs k))))))
+  (($circuit t true)
+    (eo::ite (eo::is_bin t) ($literal_bits t 0 (eo::len t))
+      (eo::requires (eo::is_bool t) true t)))
+  )
+)
+
+; ---------------------------------------------
+;  Clauses
+;
+; A clause is a list (or L1 ... Ln) of wires, one of which is true.
+; ---------------------------------------------
+
+; program: $value_if
+; args:
+; - F Bool: A wire.
+; - Ls Bool: A clause.
+; - n Int: How many gates to look into.
+; return: What the wire is if all members of the clause are false.
+(program $value_if ((F Bool) (Ls Bool) (n Int)) :signature (Bool Bool Int) Bool)
+
+; program: $value_in
+; args:
+; - F Bool: A wire.
+; - Ls Bool: A clause.
+; - n Int: How many gates to look into.
+; return: The same, if neither the wire nor its opposite is in the clause.
+(program $value_in ((F Bool) (A Bool) (B Bool) (Ls Bool) (n Int))
+  :signature (Bool Bool Int) Bool
+  (
+  (($value_in F Ls 0)         F)
+  (($value_in (and A B) Ls n)
+    ($both ($value_if A Ls (eo::add n -1)) ($value_if B Ls (eo::add n -1))))
+  (($value_in (not F) Ls n)   ($inverse ($value_in F Ls n)))
+  (($value_in F Ls n)         F)
+  )
+)
+
+(program $value_if ((F Bool) (Ls Bool) (n Int))
+  :signature (Bool Bool Int) Bool
+  (
+  (($value_if F Ls n)
+    (eo::ite (eo::is_neg (eo::list_find or Ls F))
+      (eo::ite (eo::is_neg (eo::list_find or Ls ($inverse F))) ($value_in F Ls n) true)
+      false))
+  )
+)
+
+; program: $follows_from_gates
+; args:
+; - C Bool: A clause.
+; return: true if the first member is true whenever all others are false, because of the gates in it.
+(program $follows_from_gates ((L Bool) (Ls Bool :list))
+  :signature (Bool) Bool
+  (
+  (($follows_from_gates (or L Ls)) ($value_in L Ls 2))
+  )
+)
+
+; program: $propagate
+; args:
+; - Ls Bool: A list (or L1 ... Ln) of wires.
+; - Ds Bool: Clauses.
+; return: >
+;   true if all of Ls cannot be false: then all members of the first clause are false
+;   but one, so the opposite of that one is false as well, and so on, until a clause has
+;   no member left.
+(program $propagate ((Ls Bool) (Ds Bool)) :signature (Bool Bool) Bool)
+
+; program: $propagate_rest
+; args:
+; - C Bool: The members of a clause that are not in Ls.
+; - Ls Bool: A list of wires.
+; - Ds Bool: The other clauses.
+; return: The same, where C is the first clause.
+(program $propagate_rest ((C Bool) (L Bool) (Ls Bool :list) (Ds Bool))
+  :signature (Bool Bool Bool) Bool
+  (
+  (($propagate_rest false Ls Ds)  true)
+  (($propagate_rest (or L) Ls Ds) ($propagate (or ($inverse L) Ls) Ds))
+  )
+)
+
+(program $propagate ((Ls Bool) (D Bool) (Ds Bool :list))
+  :signature (Bool Bool) Bool
+  (
+  (($propagate Ls (and D Ds)) ($propagate_rest (eo::list_diff or D Ls) Ls Ds))
+  )
+)
+
+; program: $through
+; args:
+; - Fs Bool: A list (or F1 ... Fn) of formulas.
+; - Es Bool: Equations (= F W) of some of these or their opposites with their wires, in the same order.
+; return: The list, with the wires for these.
+(program $through ((F Bool) (Fs Bool :list) (W Bool) (Es Bool :list))
+  :signature (Bool Bool) Bool
+  (
+  (($through (or F Fs) (and (= F W) Es))       (eo::cons or W ($through Fs Es)))
+  (($through (or (not F) Fs) (and (= F W) Es)) (eo::cons or ($inverse W) ($through Fs Es)))
+  (($through (or F Fs) Es)                     (eo::cons or F ($through Fs Es)))
+  (($through false true)                       false)
+  )
+)
+
+; program: $one_wire
+; args:
+; - x T: The wires of a formula or of a bit-vector.
+; - k Int: A position. For a formula, this is 0.
+; return: The wire there.
+(program $one_wire ((T Type) (x T) (k Int) (m Int) (b Bool) (xs (BitVec m) :list))
+  :signature (T Int) Bool
+  (
+  (($one_wire (@from_bools b xs) k) ($wire (@from_bools b xs) k))
+  (($one_wire x 0)                  (eo::requires (eo::typeof x) Bool x))
+  )
+)

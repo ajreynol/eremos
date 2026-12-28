@@ -85,6 +85,7 @@ scripts/check-proofs.py problem.smt2
 | --- | --- |
 | `correct` | Ethos accepts the proof |
 | `incomplete` | it also does, but some steps have no rule. The last line counts the proofs that have each kind of these |
+| `timeout` | Ethos did not finish within `--timeout` seconds. That is an error only for the scripts in the tests |
 | `unreadable` | Ethos cannot read the script itself, for example if it mixes integers and real numbers |
 | `wrong` | Ethos rejects a step, or Eremos printed no proof. The exit status is then 1 |
 

@@ -1,0 +1,106 @@
+(include "../programs/Words.eo")
+
+; =============================================
+;  Sums of products
+; =============================================
+
+; A product of several terms is a term in a sum here: the list of these terms, in
+; the order of $compare_var.
+
+; program: $merge
+; args:
+; - x @List: A list in the order of $compare_var.
+; - y @List: A list in the order of $compare_var.
+; return: The list with the elements of both, in this order.
+(program $merge
+  ((T Type) (U Type) (s T) (t U) (x @List :list) (y @List :list))
+  :signature (@List @List) @List
+  (
+  (($merge @list.nil y) y)
+  (($merge x @list.nil) x)
+  (($merge (@list s x) (@list t y))
+    (eo::ite ($compare_var t s)
+      (eo::cons @list t ($merge (@list s x) y))
+      (eo::cons @list s ($merge x (@list t y)))))
+  )
+)
+
+; program: $sum_product
+; args:
+; - p @List: The terms of a product.
+; - a Real: A number other than 0.
+; - y @Sum: A sum of products.
+; return: a times this product times y.
+(program $sum_product ((p @List) (q @List) (a Real) (b Real) (y @Sum))
+  :signature (@List Real @Sum) @Sum
+  (
+  (($sum_product p a (@sum.number b))
+    (eo::ite (eo::eq b 0/1)
+      (@sum.number 0/1)
+      (@sum.term p (eo::mul a b) (@sum.number 0/1))))
+  (($sum_product p a (@sum.term q b y))
+    ($sum_add
+      (@sum.term ($merge p q) (eo::mul a b) (@sum.number 0/1))
+      ($sum_product p a y)))
+  )
+)
+
+; program: $sum_times
+; args:
+; - x @Sum: A sum of products.
+; - y @Sum: A sum of products.
+; return: x * y.
+(program $sum_times ((p @List) (a Real) (x @Sum) (y @Sum))
+  :signature (@Sum @Sum) @Sum
+  (
+  (($sum_times (@sum.number a) y) ($sum_scale a y))
+  (($sum_times (@sum.term p a x) y)
+    ($sum_add ($sum_product p a y) ($sum_times x y)))
+  )
+)
+
+; program: $expand
+; args:
+; - t T: A term, an integer or a real number.
+; return: The sum of products that it is.
+(program $expand ((T Type) (t T) (a T) (b T :list) (i Int))
+  :signature (T) @Sum
+  (
+  (($expand (to_real i)) ($expand i))
+  (($expand (+ a b)) ($sum_add ($expand a) ($expand b)))
+  (($expand (* a b)) ($sum_times ($expand a) ($expand b)))
+  (($expand t)
+    (eo::ite ($is_num t)
+      (@sum.number (eo::to_q t))
+      (@sum.term (@list t) 1/1 (@sum.number 0/1))))
+  )
+)
+
+; program: $expand_word
+; args:
+; - t T: A bit-vector.
+; return: >
+;   A sum of products that is its number modulo 2 to the power of the width. A shift by
+;   a term is a product with 1 shifted by that.
+(program $expand_word
+  ((T Type) (t T) (m Int) (a (BitVec m)) (b (BitVec m)) (as (BitVec m) :list))
+  :signature (T) @Sum
+  (
+  (($expand_word (bvnot a))
+    ($sum_add ($sum_scale_rec -1/1 ($expand_word a)) (@sum.number -1/1)))
+  (($expand_word (bvneg a))    ($sum_scale_rec -1/1 ($expand_word a)))
+  (($expand_word (bvadd a as)) ($sum_add ($expand_word a) ($expand_word as)))
+  (($expand_word (bvmul a as)) ($sum_times ($expand_word a) ($expand_word as)))
+  (($expand_word (bvshl a b))
+    (eo::ite (eo::is_bin b)
+      (eo::ite (eo::gt (eo::len b) (eo::to_z b))
+        ($sum_scale_rec (eo::to_q (eo::pow 2 (eo::to_z b))) ($expand_word a))
+        (@sum.number 0/1))
+      ($sum_times ($expand_word a)
+        (@sum.term (@list (bvshl (eo::to_bin ($bv_bitwidth (eo::typeof b)) 1) b)) 1/1 (@sum.number 0/1)))))
+  (($expand_word t)
+    (eo::ite (eo::is_bin t)
+      (@sum.number (eo::to_q (eo::to_z t)))
+      (@sum.term (@list t) 1/1 (@sum.number 0/1))))
+  )
+)

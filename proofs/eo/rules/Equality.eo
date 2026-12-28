@@ -239,3 +239,29 @@
   :requires ((($all_pairs ts) Fs))
   :conclusion (_ distinct ts)
 )
+
+; rule: branches
+; args:
+; - E Bool: >
+;   The equation of a term s and (ite C t u), where t and u are s without the
+;   choices by C in it.
+; conclusion: The equation holds.
+; sound: >
+;   If C is true, then each (ite C a b) in s is a, and this is t. Else it is b,
+;   and this is u. No part is in the scope of a variable that is bound in s.
+(declare-rule branches ((T Type) (s T) (C Bool) (t T) (u T))
+  :args ((= s (ite C t u)))
+  :requires ((($is_branch C true s t) true) (($is_branch C false s u) true))
+  :conclusion (= s (ite C t u))
+)
+
+; rule: equivalent
+; premises:
+; - C Bool: F is false or G is true.
+; - D Bool: F is true or G is false.
+; conclusion: F and G are equal.
+; sound: Each formula is true or false.
+(declare-rule equivalent ((F Bool) (G Bool))
+  :premises ((or (not F) G) (or F (not G)))
+  :conclusion (= F G)
+)

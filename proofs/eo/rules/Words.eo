@@ -1,5 +1,6 @@
 (include "../programs/Facts.eo")
 (include "../programs/Words.eo")
+(include "../programs/Polynomials.eo")
 (include "../theories/ArithBvConv.eo")
 
 ; program: $is_true
@@ -41,6 +42,41 @@
   :args ((= a b))
   :requires ((($word_difference a b) (@sum.number 0/1)))
   :conclusion (= a b)
+)
+
+; rule: same_word_polynomial
+; args:
+; - E Bool: An equation of two bit-vectors.
+; conclusion: It holds.
+; sound: >
+;   Both sides are the same sum of products modulo 2 to the power of the width.
+;   Shifting a by b is the product of a and 1 shifted by b, also if b is the width or
+;   more, because both are 0 then.
+(declare-rule same_word_polynomial ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :args ((= a b))
+  :requires
+    ((($sum_modulo ($sum_add ($expand_word a) ($sum_scale_rec -1/1 ($expand_word b)))
+        (eo::pow 2 ($bv_bitwidth (eo::typeof a))))
+      (@sum.number 0/1)))
+  :conclusion (= a b)
+)
+
+; rule: same_difference
+; args:
+; - E Bool: An equation of (= a b) and (= c d), where all of these are bit-vectors.
+; conclusion: It holds.
+; sound: >
+;   Two bit-vectors are equal iff their difference modulo 2 to the power of the
+;   width is 0. Those of a and b, and of c and d, are the same, or one is the
+;   opposite of the other. The widths are the same.
+(declare-rule same_difference
+  ((m Int) (a (BitVec m)) (b (BitVec m)) (c (BitVec m)) (d (BitVec m)))
+  :args ((= (= a b) (= c d)))
+  :requires (((eo::typeof a) (BitVec ($bv_bitwidth (eo::typeof c))))
+    ((eo::define ((x ($word_difference a b)))
+       (eo::ite (eo::eq x ($word_difference c d)) true (eo::eq x ($word_difference d c))))
+      true))
+  :conclusion (= (= a b) (= c d))
 )
 
 ; rule: different_words

@@ -17,7 +17,7 @@ assertion. Nothing here is trusted.
 
 namespace Eremos.ProofPrinter
 
-open Proof (Fact Says Arg Line)
+open Proof (Fact Says Arg Line Gate Wires)
 
 /-! ## The script -/
 
@@ -355,7 +355,8 @@ def lineTerms (nodes : Array Node) (l : Line) : List Nat :=
   let ofFact (f : Fact) : Nat := (f.canonical (nodes[·]?)).term
   let ofSays : Says → List Nat
     | .fact f => [ofFact f]
-    | .cover fs => fs.map ofFact
+    | .cover fs | .clause fs _ => fs.map ofFact
+    | .wires t _ => [t]
   match l with
   | .assertion _ f | .assume f => [ofFact f]
   | .close _ _ f says => ofFact f :: ofSays says
@@ -363,13 +364,54 @@ def lineTerms (nodes : Array Node) (l : Line) : List Nat :=
     | .fact f => [ofFact f]
     | .term t => [t]
     | .terms ts => ts
+    | .says s => ofSays s
     | _ => []
 
+/-- Which gates the lines need. -/
+def usedGates (p : Proof) : Array Bool :=
+  let ofSays : Says → List Nat
+    | .clause _ ws => ws
+    | .wires _ w => w.all
+    | _ => []
+  let ofLine : Line → List Nat
+    | .step _ says _ _ | .close _ _ _ says => ofSays says
+    | _ => []
+  let mark (used : Array Bool) (w : Nat) : Array Bool := used.setIfInBounds (w / 2) true
+  let used := p.lines.foldl (init := Array.replicate p.gates.size false) fun used l => (ofLine l).foldl mark used
+  p.gates.size.fold (init := used) fun k _ used =>
+    let i := p.gates.size - 1 - k
+    match used.getD i false, p.gates.getD i default with
+    | true, .both a b => mark (mark used a) b
+    | _, _ => used
+
+/-- How each gate is written that the lines need, and definitions of names for these. -/
+def showGates (p : Proof) (used : Array Bool) (texts : Array String) : Array String × Array String := Id.run do
+  let mut names := Array.mkEmpty p.gates.size
+  let mut lines := #[]
+  for h : i in [0:p.gates.size] do
+    if !used.getD i false then names := names.push ""
+    else match p.gates[i] with
+      | .false => names := names.push "false"
+      | .input t => names := names.push (texts.getD t "")
+      | g =>
+        let wire (w : Nat) : String :=
+          if w % 2 == 0 then names.getD (w / 2) "" else app "not" [names.getD (w / 2) ""]
+        let text := match g with
+          | .bit t k => app "=" [app "extract" [toString k, toString k, texts.getD t ""], "#b1"]
+          | .both a b => app "@gate" [wire a, wire b]
+          | _ => ""
+        lines := lines.push s!"(define @g{i} () {text})"
+        names := names.push s!"@g{i}"
+  return (names, lines)
+
 /-- How each term is written that the lines need, and definitions of names for some of them. -/
-def showTerms (names : Names) (p : Proof) : Except String (Array String × Array String) := do
+def showTerms (names : Names) (p : Proof) (used : Array Bool) : Except String (Array String × Array String) := do
   let size := p.nodes.size
   let count := p.lines.foldl (init := Array.replicate size 0) fun count l =>
     (lineTerms p.nodes l).foldl (fun count t => count.modify t (· + 1)) count
+  let count := p.gates.size.fold (init := count) fun i _ count => match used.getD i false, p.gates[i] with
+    | true, .input t | true, .bit t _ => count.modify t (· + 1)
+    | _, _ => count
   let count := size.fold (init := count) fun k _ count =>
     let i := size - 1 - k
     if count.getD i 0 == 0 then count
@@ -422,12 +464,24 @@ partial def isRenumbered (nodes : Array Node) (root : Nat) : Bool :=
 /-- The text of a proof, line by line. -/
 def showProof (source : Source) (p : Proof) : Except String (Array String) := do
   let names := Names.ofBuilder source.builder
-  let (texts, definitions) ← showTerms names p
+  let used := usedGates p
+  let (texts, definitions) ← showTerms names p used
+  let (gates, gateDefinitions) := showGates p used texts
   let fact := showFact names p texts
+  let wire (w : Nat) : String :=
+    let gate := gates.getD (w / 2) ""
+    if w % 2 == 0 then gate else if gate == "false" then "true" else app "not" [gate]
   let says : Says → String
     | .fact f => fact f
-    | .cover [] => "false"
+    | .cover [] | .clause [] [] => "false"
     | .cover fs => app "or" (fs.map fact)
+    | .clause fs ws => app "or" (fs.map fact ++ ws.map wire)
+    | .wires t w =>
+      let bits (ws : List Nat) : String := app "@from_bools" (ws.map wire)
+      app "=" [texts.getD t "", match w with
+        | .formula w => wire w
+        | .word ws => bits ws
+        | .number ws => app "sbv_to_int" [bits ws]]
   let arg : Arg → String
     | .fact f => fact f
     | .term t => texts.getD t ""
@@ -435,6 +489,8 @@ def showProof (source : Source) (p : Proof) : Except String (Array String) := do
     | .number q => showNumber q
     | .numbers qs => showList (qs.map showNumber)
     | .text s => Script.quoteString s
+    | .says s => says s
+    | .bool b => toString b
   let line (i : Nat) : String := s!"@p{i}"
   let step (command : String) (i : Nat) (what rule : String) (premises : List Nat) (args : List Arg) : String :=
     let args := if args.isEmpty then "" else s!" :args ({" ".intercalate (args.map arg)})"
@@ -463,7 +519,7 @@ def showProof (source : Source) (p : Proof) : Except String (Array String) := do
     | .assume f => lines := lines.push s!"(assume-push {line i} {fact f})"
     | .step rule what premises args => lines := lines.push (step "step" i (says what) rule premises args)
     | .close _ last f what => lines := lines.push (step "step-pop" i (says what) "cover" [last] [.fact f])
-  return state.lines ++ assumptions ++ definitions ++ lines
+  return state.lines ++ assumptions ++ definitions ++ gateDefinitions ++ lines
 
 /-- The text of a proof that belongs to the first question of a script. -/
 def print (input : ByteArray) (p : Proof) : Except String (Array String) := do

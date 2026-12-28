@@ -1,77 +1,7 @@
 (include "../programs/Facts.eo")
 (include "../programs/Linear.eo")
 (include "../programs/Reading.eo")
-
-; A product of several terms is a term in a sum here: the list of these terms, in
-; the order of $compare_var.
-
-; program: $merge
-; args:
-; - x @List: A list in the order of $compare_var.
-; - y @List: A list in the order of $compare_var.
-; return: The list with the elements of both, in this order.
-(program $merge
-  ((T Type) (U Type) (s T) (t U) (x @List :list) (y @List :list))
-  :signature (@List @List) @List
-  (
-  (($merge @list.nil y) y)
-  (($merge x @list.nil) x)
-  (($merge (@list s x) (@list t y))
-    (eo::ite ($compare_var t s)
-      (eo::cons @list t ($merge (@list s x) y))
-      (eo::cons @list s ($merge x (@list t y)))))
-  )
-)
-
-; program: $sum_product
-; args:
-; - p @List: The terms of a product.
-; - a Real: A number other than 0.
-; - y @Sum: A sum of products.
-; return: a times this product times y.
-(program $sum_product ((p @List) (q @List) (a Real) (b Real) (y @Sum))
-  :signature (@List Real @Sum) @Sum
-  (
-  (($sum_product p a (@sum.number b))
-    (eo::ite (eo::eq b 0/1)
-      (@sum.number 0/1)
-      (@sum.term p (eo::mul a b) (@sum.number 0/1))))
-  (($sum_product p a (@sum.term q b y))
-    ($sum_add
-      (@sum.term ($merge p q) (eo::mul a b) (@sum.number 0/1))
-      ($sum_product p a y)))
-  )
-)
-
-; program: $sum_times
-; args:
-; - x @Sum: A sum of products.
-; - y @Sum: A sum of products.
-; return: x * y.
-(program $sum_times ((p @List) (a Real) (x @Sum) (y @Sum))
-  :signature (@Sum @Sum) @Sum
-  (
-  (($sum_times (@sum.number a) y) ($sum_scale a y))
-  (($sum_times (@sum.term p a x) y)
-    ($sum_add ($sum_product p a y) ($sum_times x y)))
-  )
-)
-
-; program: $expand
-; args:
-; - t T: A term, an integer or a real number.
-; return: The sum of products that it is.
-(program $expand ((T Type) (t T) (a T) (b T :list))
-  :signature (T) @Sum
-  (
-  (($expand (+ a b)) ($sum_add ($expand a) ($expand b)))
-  (($expand (* a b)) ($sum_times ($expand a) ($expand b)))
-  (($expand t)
-    (eo::ite ($is_num t)
-      (@sum.number (eo::to_q t))
-      (@sum.term (@list t) 1/1 (@sum.number 0/1))))
-  )
-)
+(include "../programs/Polynomials.eo")
 
 ; rule: same_polynomial
 ; args:
@@ -136,6 +66,87 @@
      (($sum_times ($expand_sum ($positive F)) ($expand_sum ($positive G)))
       ($expand t)))
   :conclusion (<= z t)
+)
+
+; program: $is_strict
+; args:
+; - F Bool: This compares two numbers.
+; return: true iff it says that $positive of it is not zero. For integers, that says so already.
+(program $is_strict ((T Type) (a T) (b T) (F Bool))
+  :signature (Bool) Bool
+  (
+  (($is_strict (< a b))        (eo::not (eo::eq (eo::typeof a) Int)))
+  (($is_strict (not (<= a b))) (eo::not (eo::eq (eo::typeof a) Int)))
+  (($is_strict F)              false)
+  )
+)
+
+; rule: multiply_strict
+; premises:
+; - F Bool: An inequality between real numbers that says that they are not equal.
+; - G Bool: Another one.
+; args:
+; - t T: A term.
+; conclusion: t is positive.
+; sound: Each premise says that a sum is positive, and t is the product of both.
+(declare-rule multiply_strict ((T Type) (F Bool) (G Bool) (t T) (U Type) (z U))
+  :premises (F G)
+  :args ((not (<= t z)))
+  :requires
+    ((($is_num z) true)
+     ((eo::to_q z) 0/1)
+     ((eo::and ($is_strict F) ($is_strict G)) true)
+     (($sum_times ($expand_sum ($positive F)) ($expand_sum ($positive G)))
+      ($expand t)))
+  :conclusion (not (<= t z))
+)
+
+; rule: multiply_zero
+; premises:
+; - F Bool: An inequality.
+; - G Bool: The same one in the other direction.
+; args:
+; - s S: A term.
+; - t T: A term.
+; conclusion: t is not negative.
+; sound: >
+;   The premises say that a sum and its opposite are not negative. So it is zero, and
+;   so is its product with s, which is t.
+(declare-rule multiply_zero
+  ((S Type) (T Type) (F Bool) (G Bool) (s S) (t T) (U Type) (z U))
+  :premises (F G)
+  :args (s (<= z t))
+  :requires
+    ((($is_num z) true)
+     ((eo::to_q z) 0/1)
+     (($sum_add ($expand_sum ($positive F)) ($expand_sum ($positive G))) (@sum.number 0/1))
+     (($sum_times ($expand_sum ($positive F)) ($expand s)) ($expand t)))
+  :conclusion (<= z t)
+)
+
+; program: $expand_inequality
+; args:
+; - p @Inequality: An inequality.
+; return: The same one, as a sum of products.
+(program $expand_inequality ((x @Sum) (r Bool))
+  :signature (@Inequality) @Inequality
+  (
+  (($expand_inequality (@inequality x r)) (@inequality ($expand_sum x) r))
+  )
+)
+
+; rule: products
+; premises:
+; - Fs [:list]: Equations and inequalities.
+; args:
+; - ws @List: A number for each of them. That of an inequality is not negative.
+; conclusion: A contradiction.
+; sound: As for the rule linear, where the products in the sum are multiplied out.
+(declare-rule products ((Fs Bool) (ws @List))
+  :premise-list Fs and
+  :args (ws)
+  :requires ((($is_false ($expand_inequality ($combine Fs ws))) true))
+  :conclusion false
 )
 
 ; define: $corner_sum

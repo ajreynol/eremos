@@ -173,7 +173,8 @@ A new rule in [`proofs/eo/rules/`](../proofs/eo/README.md#the-rules) needs four 
    say more than what the checker does.
 2. Steps in [`test/proofs/rules.txt`](../test/proofs/rules.txt) that it accepts, and ones that it rejects. Take one
    for each condition of the rule.
-3. The code in [`Explain`](../Eremos/Cover/Explain.lean) that prints it. This must not guess. If it cannot tell whether
+3. The code in [`Explain`](../Eremos/Cover/Explain.lean) that prints it, or in the one for
+   [circuits](../Eremos/Circuit/Explain.lean). This must not guess. If it cannot tell whether
    the rule accepts a step, it fails, and the step becomes `todo`.
 4. A check of the proofs of many random scripts, where no step may be wrong:
 
@@ -182,6 +183,9 @@ bash scripts/get-ethos.sh
 scripts/check-proofs.py
 scripts/check-proofs.py --random 200 --seed 1000
 ```
+
+**A change of a circuit** in [`Wires`](../Eremos/Circuit/Wires.lean), or of Lean's library, needs the same one in
+[`Circuits.eo`](../proofs/eo/programs/Circuits.eo). Until then, Ethos rejects the proofs that use it.
 
 A new operator of the reader needs a case in `$read` in [`Reading.eo`](../proofs/eo/programs/Reading.eo) and in
 [`ProofPrinter`](../Eremos/ProofPrinter.lean).

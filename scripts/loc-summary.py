@@ -21,7 +21,7 @@ GROUPS = {
     },
     "Solver": {
         "CLI, model printing and statistics": "Main Eremos/Printer Eremos/Statistics",
-        "Proof output": "Eremos/Proof Eremos/ProofPrinter Eremos/Cover/Explain",
+        "Proof output": "Eremos/Proof Eremos/ProofPrinter Eremos/Circuit/Explain Eremos/Cover/Explain",
         "Core, evaluation and scheduling": (
             "Eremos Eremos/Engine Eremos/Solve Eremos/Model Eremos/Problem Eremos/Regex Eremos/Sort "
             "Eremos/Text Eremos/TextOp Eremos/TextSet Eremos/Traced Eremos/Word"

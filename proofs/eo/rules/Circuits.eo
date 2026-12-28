@@ -1,0 +1,142 @@
+(include "../programs/Circuits.eo")
+(include "../programs/Facts.eo")
+
+; =============================================
+;  Rules for circuits
+;
+; An equation (= t W) of a term and its wires says what the wires compute.
+; programs/Circuits.eo explains wires, gates and clauses.
+; =============================================
+
+; define: @gate
+; args:
+; - A Bool: A wire.
+; - B Bool: A wire.
+; return: The gate that is true iff both are, with its sides in the order that all gates have.
+(define @gate ((A Bool) (B Bool)) ($both A B))
+
+; rule: inputs
+; args:
+; - t T: A formula or a bit-vector.
+; conclusion: It has wires of which nothing else is known.
+; sound: >
+;   A formula is itself, and a bit-vector consists of its bits, each of which is one
+;   or zero.
+(declare-rule inputs ((T Type) (t T))
+  :args (t)
+  :conclusion (= t ($inputs (eo::typeof t) t))
+)
+
+; rule: circuit
+; premises:
+; - Es [:list]: For each argument of the operator of t an equation with its wires.
+; args:
+; - t T: A term.
+; conclusion: These are the wires of t.
+; sound: >
+;   Each program builds a circuit that computes the operator: a sum with a carry for
+;   each bit, a product as a sum of shifted factors, a quotient and a remainder by long
+;   division, and a shift in steps that are powers of two. A division by zero gives what
+;   SMT-LIB says for bit-vectors. Integers get as many wires as the result needs.
+(declare-rule circuit ((T Type) (t T) (Es Bool))
+  :premise-list Es and
+  :args (t)
+  :conclusion (= t ($circuit t Es))
+)
+
+; rule: integer_wires
+; args:
+; - E Bool: An equation of an integer that is given and (sbv_to_int (@from_bools B0 B1 ...)).
+; conclusion: The equation holds.
+; sound: The constants B0, B1 and so on are this number in two's complement.
+(declare-rule integer_wires ((k Int) (m Int) (xs (BitVec m)))
+  :args ((= k (sbv_to_int xs)))
+  :requires (((eo::is_z k) true)
+    ((eo::define ((n ($value xs)) (h (eo::pow 2 (eo::add ($count xs) -1))))
+       (eo::ite (eo::is_neg n) false
+         (eo::eq k (eo::ite (eo::gt h n) n (eo::add n (eo::neg (eo::mul 2 h)))))))
+      true))
+  :conclusion (= k (sbv_to_int xs))
+)
+
+; rule: gate
+; args:
+; - C Bool: A clause about a gate, which is its first member, or the opposite of that.
+; conclusion: C holds.
+; sound: >
+;   If all other members are false, then this one is true: that is computed from the
+;   gate and those that it is made of.
+(declare-rule gate ((C Bool))
+  :args (C)
+  :requires ((($follows_from_gates C) true))
+  :conclusion C
+)
+
+; rule: propagate
+; premises:
+; - Ds [:list]: Clauses.
+; args:
+; - C Bool: A clause. A contradiction is one without members.
+; conclusion: C holds.
+; sound: >
+;   Otherwise all members of C are false. Then all members but one of the first
+;   premise are false, so this one is true, and so on. In the last premise, all members
+;   are false.
+(declare-rule propagate ((Ds Bool) (C Bool))
+  :premise-list Ds and
+  :args (C)
+  :requires ((($propagate C Ds) true))
+  :conclusion C
+)
+
+; rule: wire
+; premises:
+; - F Bool: A formula or its opposite.
+; - E Bool: The equation of the formula and its wire.
+; conclusion: The clause that says that the wire is true, or false in the second case.
+; sound: Both have the same value.
+(declare-rule wire ((F Bool) (A Bool) (W Bool))
+  :premises (F (= A W))
+  :conclusion
+    (eo::ite (eo::eq F A) (or W)
+      (eo::requires F (not A) (or ($inverse W))))
+)
+
+; rule: wires
+; premises:
+; - C Bool: A formula that says that one of some facts holds.
+; - Es [:list]: >
+;   Equations of formulas and their wires. Each fact is one of these formulas or the
+;   opposite, in this order, but some facts can have none.
+; conclusion: >
+;   One of the wires is true, or the opposite of one for a fact that is an opposite, or
+;   one of the other facts.
+; sound: Each fact has the same value as what replaces it.
+(declare-rule wires ((C Bool) (Es Bool :list))
+  :premise-list (and C Es) and
+  :conclusion (eo::list_setof or ($through ($as_cover C) Es))
+)
+
+; rule: same_wires
+; premises:
+; - C Bool: Two terms are equal, or one of some facts holds.
+; - E Bool: The equation of the first term and its wires.
+; - G Bool: The same for the second one.
+; args:
+; - k Int: The position of a bit, or 0 if the terms are formulas.
+; - v Bool: true or false.
+; conclusion: >
+;   One of the facts holds, or the bit of the first term is one if v is true, or the
+;   bit of the second one is zero. If v is false, it is the other way round.
+; sound: If the terms are equal, then so are their bits.
+(declare-rule same_wires
+  ((T Type) (a T) (b T) (Fs Bool :list) (x T) (y T) (k Int) (v Bool))
+  :premises ((or (= a b) Fs) (= a x) (= b y))
+  :args (k v)
+  :conclusion
+    (eo::define ((A ($one_wire x k)) (B ($one_wire y k)))
+      (eo::list_setof or
+        (eo::ite v
+          (eo::cons or A (eo::cons or ($inverse B) Fs))
+          (eo::cons or ($inverse A) (eo::cons or B Fs)))))
+)

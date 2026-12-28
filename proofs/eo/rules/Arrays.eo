@@ -28,6 +28,20 @@
   :conclusion (or (= (select (store a i e) j) (select a j)) F)
 )
 
+; rule: read_choice
+; args:
+; - E Bool: >
+;   The equation of what is read at j after e was written at i, and a choice: e if
+;   i and j are equal, and otherwise what is read there before.
+; conclusion: The equation holds.
+; sound: This is what writing means.
+(declare-rule read_choice
+  ((U Type) (T Type) (a (Array U T)) (i U) (j U) (e T) (F Bool))
+  :args ((= (select (store a i e) j) (ite F e (select a j))))
+  :requires (((eo::or (eo::eq F (= i j)) (eo::eq F (= j i))) true))
+  :conclusion (= (select (store a i e) j) (ite F e (select a j)))
+)
+
 ; rule: arrays_differ
 ; args:
 ; - E Bool: An equation of two arrays.

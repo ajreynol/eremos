@@ -11,6 +11,7 @@
 (include "./rules/Arrays.eo")
 (include "./rules/Sets.eo")
 (include "./rules/Words.eo")
+(include "./rules/Circuits.eo")
 
 ; define: @var
 ; note: >

@@ -132,8 +132,7 @@ A proof says why the assertions contradict each other, in steps that each follow
 - **It is made after the answer.** The search does not know whether somebody wants a proof. The program prints `unsat`
   and then works out the proof from the evidence that the checker accepted. Without the option, this never happens.
 - **It has only what the contradiction needs.** Steps on which nothing depends are left out.
-- **It can have gaps.** A step without a rule has the rule `todo`, and Ethos then answers `incomplete`. If the
-  circuit engine found the answer, the whole proof is such a step. `--engine cover` can help then.
+- **It can have gaps.** A step without a rule has the rule `todo`, and Ethos then answers `incomplete`.
 - **It belongs to the first question.** A script can have `push`, `pop` and more questions after it, but not before.
 
 ## How it works

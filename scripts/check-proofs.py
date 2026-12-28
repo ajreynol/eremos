@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -172,7 +173,7 @@ def check(options, path, folder):
 
 def is_wrong(result):
     """Ethos rejects a step, or there is no proof."""
-    return result not in ("", *ANSWERS) and not result.startswith(("unreadable", "no answer"))
+    return result not in ("", "timeout", *ANSWERS) and not result.startswith(("unreadable", "no answer"))
 
 
 def report(results):
@@ -192,6 +193,9 @@ def report(results):
 
 
 def check_all(options, paths, folder):
+    # Some scripts have thousands of `let` inside each other.
+    sys.setrecursionlimit(100_000)
+    threading.stack_size(512 * 1024 * 1024)
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         return list(zip(paths, pool.map(lambda p: check(options, p, folder), paths)))
 

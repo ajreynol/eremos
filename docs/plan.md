@@ -1672,7 +1672,7 @@ What did not help:
 After `unsat`, Eremos can print a [proof](output.md#proofs) in
 [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md), and Ethos checks it against the SMT-LIB file. The
 rules are those of [Skepe](../proofs/eo/README.md), a calculus of Eremos's own. Numbers, functions,
-quantifiers, datatypes, arrays, finite sets and most operators on bit-vectors have rules. Circuits and strings do not.
+quantifiers, datatypes, arrays, finite sets, most operators on bit-vectors and all circuits have rules. Strings do not.
 
 **What that adds to the theorems.** They start from the problem that the reader produces, and rely on Lean's
 compiler. With `--reference`, Ethos reads the file itself, so an accepted proof depends on neither. It depends on
@@ -1695,7 +1695,8 @@ state, so each step has to say what it proves, and from what.
 | `Reason.linear`, `real`, `product` | rules that add inequalities with weights, or multiply two of them |
 | `Reason.equal` | steps along equations, and congruence |
 | `Axiom` | instances and witnesses of quantifiers, and a rule for each axiom of a theory |
-| circuits | nothing yet. They need definitions of gates, the clauses for them, and a resolution step for each learned clause |
+| a circuit | an equation of each term and its wires, which a program of the signature computes from those of its arguments |
+| a learned clause | one step, with the clauses as premises that leave no wire open in turn |
 
 **A sum is computed twice.** The checker cancels terms that Ethos prints in the same way, or does not. So `Explain`
 computes each sum as the rule will, and prints `todo` if the rule would not accept it. Wrong steps are errors of
@@ -1707,6 +1708,15 @@ multiples and shifts in all directions. Concatenation, extraction and division b
 remainders of integers. And a bit of an operator follows from known bits of its arguments, which the signature
 computes with a third value for a bit that is not known. What follows for an argument is shown by contradiction, so
 no operator needs a rule for each direction.
+
+**A circuit is built twice.** Naming each gate by a new variable would need a step for every gate of every operator.
+Instead a wire is the formula that it computes, and the signature has a program for each operator that builds the same
+circuit as Lean's `bv_decide` or as Eremos's own [circuits](../Eremos/Circuit). One step says what all wires of a
+product are. If the two circuits differ in one gate, then Ethos rejects the step, so
+[random scripts](../scripts/README.md#proofs) find a mistake in the program. A mistake in both would be another matter.
+For
+all arguments of 2, 3 and 4 bits, the programs compute what SMT-LIB says, which are 10,956 cases, and Ethos rejects
+2,117 wrong results.
 
 **The assertions need steps too.** The reader writes `=>`, `>` and others with fewer operators. Ethos compares an
 `assume` with the assertion in the file. So the program reads the script again to print each assertion as it was, and
@@ -1731,8 +1741,8 @@ most, which are 1.2 and 6.5 MB.
 | **b. A small signature** (done) | Booleans, equality, functions, quantifiers and the reader's translation, and an option that prints proofs | Ethos accepts proofs of files with uninterpreted functions and quantifiers, in CI, with a pinned version |
 | **c. Linear arithmetic** (done) | intervals, sums with weights, `div` and `mod` by numbers | the files above have proofs, with times of Ethos next to those of the solver |
 | **d. Theories of data** (done) | datatypes, arrays, finite sets | random scripts about them have proofs |
-| **e. Bit-vectors and circuits** | bounds, sums and known bits of bit-vectors (done), bits at a position that is a term, gates, clauses | the circuit engine's refutations have proofs |
-| **f. The rest** | products of real numbers, roots, and strings (`read` knows their operators already) | no step is left without a rule |
+| **e. Bit-vectors and circuits** (done, but for bits at a position that is a term) | bounds, sums and known bits of bit-vectors, gates, clauses | the circuit engine's refutations have proofs |
+| **f. The rest** | roots, and strings (`read` knows their operators already) | no step is left without a rule |
 | **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
 
 A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,
