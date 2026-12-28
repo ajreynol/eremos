@@ -80,8 +80,8 @@ lake -d verification build       # the soundness proofs and their audit
 
 `bash scripts/run-ci.sh` runs the checks that CI runs.
 
-The solver needs no options: all engines take turns on a problem. `--steps N` limits the work, which counts
-steps and not time, and `--engine NAME` runs one engine alone. `-o strategy` prints which engines run and what their
+By default, [Repair, Cover and Circuit take turns](docs/engines.md) on a problem. `--steps N` limits the work
+per turn, and `--engine NAME` runs one engine alone. `-o strategy` prints which engines run and what their
 parts do, and `--stats` prints statistics, such as the number of instances of quantifiers.
 [Seeing what Eremos does](docs/output.md) explains both. `--proof FILE` writes a proof of the first `unsat`, which
 [Ethos](https://github.com/cvc5/ethos) can [check](proofs/eo/README.md). Use the limits of the shell for time and
@@ -122,6 +122,7 @@ code that the compiler would replace.
 
 | Document | What it is for |
 | --- | --- |
+| [`docs/engines.md`](docs/engines.md) | how the three engines take turns, what they share and how an answer is checked |
 | [`docs/plan.md`](docs/plan.md) | the design, the milestones and the decisions behind them |
 | [`docs/output.md`](docs/output.md) | what the trace, the statistics and a proof say, next to those of other solvers |
 | [`proofs/eo/README.md`](proofs/eo/README.md) | the calculus, and how to check a proof |

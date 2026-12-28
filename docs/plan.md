@@ -145,14 +145,12 @@ structure Engine.Sound (e : Engine) : Prop where
 `Sound` is stated and proven in `verification/`, so the solver compiles without
 Mathlib.
 
-Engines run in rounds. In the first, each gets a share of steps that takes it well under a second on most
-files. Only circuits get several seconds if there are numbers, because they are the most likely to solve
-such a problem. In each later round an engine starts again with eight times as many. Steps count work and
-not time, so an answer does not depend on the machine. They have to be about equally long for that, so a cover's
-visit to an operator on bit-vectors counts as 16 of them. If only one engine [handles](../Eremos/Engine.lean) a
-problem, it gets all steps at once: starting again took about half of the time on large files with
-quantifiers. An engine also says after how many steps it is not worth going on, and the last one that is
-left gets the rest.
+Engines [take turns in rounds](engines.md#how-the-scheduler-divides-the-work). The first turn takes
+well under a second on most files. Circuit gets a longer turn on arithmetic problems where it is likely
+to win. Steps count work so that the answer is independent of the clock. For example, Cover counts a
+visit to a bit-vector operator as 16 steps. Each new turn starts the search again. On large files with
+quantifiers, starting again can take about half the time, so a single applicable engine gets the full
+step limit at once.
 
 Before the engines start, a problem is [prepared](../Eremos/Rewrite.lean): sums that say what number a
 bit-vector stands for become that operator, and nodes that no assertion needs become `true`. A theorem says
