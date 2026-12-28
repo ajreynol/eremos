@@ -37,14 +37,20 @@
 ; args:
 ; - t T: A term.
 ; - xs @List: Variables.
-; return: true iff all variables that occur in t are bound there or among xs.
+; return: >
+;   true if all variables that occur in t are bound there or among xs. Else this is
+;   false. A term that stands for a variable has to be closed by itself.
+; note: >
+;   Such a term has a formula with others inside. If xs changed on the way there, the
+;   same formula would be looked at again for each way to it, which are too many.
 (program $is_closed
   ((T Type) (U Type) (S Type) (t T) (f (-> S T)) (a S) (x U) (F Bool) (i Int)
     (xs @List :list))
   :signature (T @List) Bool
   (
   (($is_closed (forall (@list x) F) xs) ($is_closed F (@list x xs)))
-  (($is_closed (@quantifiers_skolemize F i) xs) ($is_closed F xs))
+  (($is_closed (@quantifiers_skolemize F i) xs)
+    (eo::and (eo::is_z i) ($is_closed F @list.nil)))
   (($is_closed (f a) xs)
     (eo::ite ($is_closed f xs) ($is_closed a xs) false))
   (($is_closed t xs)
@@ -61,7 +67,8 @@
 ; return: >
 ;   t with the terms for the variables. Where t binds one of them, that is another
 ;   variable, and it is kept. This does not evaluate if t binds variables in
-;   another way than one at a time with forall.
+;   another way than one at a time with forall, or if a term that stands for a
+;   variable is not closed. One that is stays the same.
 (program $substitute
   ((T Type) (U Type) (S Type) (t T) (f (-> S T)) (a S) (x U) (F Bool) (i Int)
     (env @List))
@@ -72,8 +79,8 @@
       ($substitute F
         (eo::ite ($is_put x env) (_ @list (@pair x x) env) env))))
   (($substitute (@quantifiers_skolemize F i) env)
-    (eo::requires (eo::is_z i) true
-      (@quantifiers_skolemize ($substitute F env) i)))
+    (eo::requires ($is_closed (@quantifiers_skolemize F i) @list.nil) true
+      (@quantifiers_skolemize F i)))
   (($substitute (f a) env)
     (eo::requires ($binds (f a)) false
       (_ ($substitute f env) ($substitute a env))))

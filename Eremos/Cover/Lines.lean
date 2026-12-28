@@ -103,10 +103,24 @@ partial def exactWord (nodes : Nat → Option Node) (i : Nat) : Linear := match 
   | some ⟨.concat w, [a, b]⟩ => (((exactWord nodes a).scale (2 ^ w : Nat)).add (exactWord nodes b)).orTerm i
   | _ => .term i
 
+/-- A sum of integers as one of bit-vectors modulo `2 ^ w`, as the program `$number_as_word_sum` of the signature makes
+it. For terms that are not numbers of bit-vectors, `other` says what they are as bit-vectors. -/
+def numberAsWord (nodes : Nat → Option Node) (sorts : Nat → Option Srt) (get : Nat → Linear)
+    (other : Nat → Option Linear) (sum : Quotient) (w : Nat) : Option Linear := do
+  guard (sum.den == 1)
+  let mut flat : Linear := { const := sum.sum.const }
+  for (y, k) in sum.sum.terms do
+    let part ← match sorts y with
+      | some (.word v) => some (if v == w then get y else exactWord nodes y)
+      | some .int => other y
+      | _ => none
+    flat := flat.add (part.scale k)
+  return flat
+
 /-- A bit-vector as a sum modulo a power of two, as the program `$word_sum` of the signature makes it. Two of these
 are only compared, so a term can stay as it is where the program goes on. -/
-def wordOfNode (index : Std.HashMap Node Nat) (nodes : Nat → Option Node) (get : Nat → Linear) (i : Nat) (n : Node) :
-    Linear :=
+def wordOfNode (index : Std.HashMap Node Nat) (nodes : Nat → Option Node) (sorts : Nat → Option Srt)
+    (sums : Nat → Quotient) (get : Nat → Linear) (i : Nat) (n : Node) : Linear :=
   -- `a + b` without some multiple of the bits that both have.
   let both (a b : Nat) : Option Nat := match nodes a, nodes b with
     | some ⟨.word _ k, _⟩, some ⟨.word _ l, _⟩ => some (k &&& l)
@@ -137,9 +151,8 @@ def wordOfNode (index : Std.HashMap Node Nat) (nodes : Nat → Option Node) (get
     | _ => .term i
   | .concat w, [a, b] => (((get a).scale (2 ^ w : Nat)).add (exactWord nodes b)).orTerm i
   | .extract _ 0, [a] => get a
-  | .intToWord _, [a] => match nodes a with
-    | some ⟨.int k, _⟩ => { const := k }
-    | _ => .term i
+  | .intToWord w, [a] =>
+    (numberAsWord nodes sorts get (fun y => (index[(⟨.intToWord w, [y]⟩ : Node)]?).map .term) (sums a) w).getD (.term i)
   | _, _ => exactWord nodes i
 
 /-- The index of a node, which is added if there is none. -/
@@ -149,7 +162,8 @@ def mkNode (op : Op) (args : List Nat) : M Nat := do
   let srt := (args.mapM fun a => s.sorts.getD a none).bind op.sort
   let i := s.nodes.size
   let sum := sumOfNode s.index (s.nodes[·]?) (fun a => s.sums.getD a (.term a)) i ⟨op, args⟩
-  let word := wordOfNode s.index (s.nodes[·]?) (fun a => s.words.getD a (.term a)) i ⟨op, args⟩
+  let word := wordOfNode s.index (s.nodes[·]?) (s.sorts.getD · none) (fun a => s.sums.getD a (.term a))
+    (fun a => s.words.getD a (.term a)) i ⟨op, args⟩
   modify fun s => { s with
     nodes := s.nodes.push ⟨op, args⟩, sorts := s.sorts.push srt, sums := s.sums.push sum, words := s.words.push word
     index := s.index.insert ⟨op, args⟩ i }
@@ -222,9 +236,14 @@ def asBound (f : Fact) : M Fact := do
 /-- Say a member of a cover because the others are excluded. -/
 def selecting (f : Fact) (cover : Nat) (others : List Nat) : M Nat := do
   let f ← canonical f
-  -- The rule `exclude` leaves out every member that a premise excludes.
+  -- The rule `exclude` leaves out every member that a premise excludes. If a comparison of two numbers is taken
+  -- as a bound, then it can be one of either number.
   let bound ← asBound f
-  if ← others.anyM fun i => return (← asBound (← factOf i)).excludes bound then
+  let isNumeral (t : Nat) : M Bool := return (← node t).any (·.op matches .int _ | .real _)
+  let isAmbiguous (f : Fact) : M Bool := do
+    let some ⟨op, [a, b]⟩ ← node f.term | return false
+    return (op matches .le | .realLe) && (← isNumeral a) && (← isNumeral b)
+  if ← others.anyM fun i => return (← isAmbiguous (← factOf i)) || (← asBound (← factOf i)).excludes bound then
     say "select" f (cover :: others) [.fact f]
   else say "exclude" f (cover :: others)
 
@@ -414,18 +433,35 @@ def pin (t k : Nat) (premises : List Nat) : M Nat := do
   | some (.word _) => say "pin_word" e premises [.fact e]
   | _ => say "pin" e premises
 
-/-- Say that two bit-vectors are equal because they are the same sum. -/
-def sameWord (a b : Nat) : M Nat := do
+/-- A sum of bit-vectors modulo `2 ^ w`, as `$word_modulo` of the signature makes it. If the factor of a smaller
+bit-vector allows it, then the sum has what that is modulo a power of two. -/
+def wordModulo (x : Linear) (w : Nat) : M Linear := do
+  let { sorts, words, .. } ← get
+  let x := x.wrap w
+  let split := fun (t, (k : Int)) => match sorts.getD t none with
+    | some (.word v) => v != w && k * (2 ^ v : Nat) % (2 ^ w : Nat) == 0
+    | _ => false
+  unless x.terms.any split do return x
+  let start : Linear := { const := x.const }
+  return (x.terms.foldl (init := start) fun sum (t, k) =>
+    sum.add (if split (t, k) then (words.getD t (.term t)).scale k else { terms := [(t, k)] })).wrap w
+
+/-- The difference of two bit-vectors as a sum, and their width. -/
+def wordDifference (a b : Nat) : M (Linear × Nat) := do
   let some (.word w) ← sortOf a | failure
   let words := (← get).words
-  unless ((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w == {} do failure
+  return (← wordModulo ((words.getD a (.term a)).sub (words.getD b (.term b))) w, w)
+
+/-- Say that two bit-vectors are equal because they are the same sum. -/
+def sameWord (a b : Nat) : M Nat := do
+  unless (← wordDifference a b).1 == {} do failure
   let e := Fact.holds (← mkEq a b) true
   say "same_word" e [] [.fact e]
 
 /-- The literal that a bit-vector is because it is the same sum. -/
 def constant (t : Nat) : M (Nat × Edges) := do
   let some (.word w) ← sortOf t | failure
-  let sum := ((← get).words.getD t (.term t)).wrap w
+  let sum ← wordModulo ((← get).words.getD t (.term t)) w
   unless sum.terms.isEmpty do failure
   let k ← mkNode (.word w (sum.const % (2 ^ w : Nat)).toNat) []
   let e ← mkEq t k
@@ -714,6 +750,9 @@ partial def unfolded (y : Quotient) (added : Weights := []) : M (Quotient × Wei
       let more : Option Nat ← (do
         let e ← match n with
           | ⟨.zeroExtend _, [a]⟩ => mkNode .wordToInt [a]
+          | ⟨.wordUnary .not w, [a]⟩ =>
+            mkNode .add [← mkNode (.int (2 ^ w - 1 : Nat)) [],
+              ← mkNode .mul [← mkNode (.int (-1)) [], ← mkNode .wordToInt [a]]]
           | ⟨.concat w, [a, b]⟩ =>
             mkNode .add [← mkNode .mul [← mkNode (.int (2 ^ w : Nat)) [], ← mkNode .wordToInt [a]], ← mkNode .wordToInt [b]]
           | _ => failure
@@ -724,6 +763,16 @@ partial def unfolded (y : Quotient) (added : Weights := []) : M (Quotient × Wei
         let c : Rat := mkRat c y.den
         return ← unfolded (y.add (x.sum.scale c)) ((line, c) :: added)
   return (y, added)
+
+/-- A term for an expression. -/
+def ofLinear (x : Linear) : M Nat := do
+  let mut sum ← mkNode (.int x.const) []
+  for (t, a) in x.terms do
+    let t ← match ← sortOf t with
+      | some (.word _) => mkNode .wordToInt [t]
+      | _ => pure t
+    sum ← mkNode .add [sum, ← mkNode .mul [← mkNode (.int a) [], t]]
+  return sum
 
 /-- What a line has to be multiplied with to be `w` times an inequality of the checker. -/
 def weigh (line : Nat) (checked : Linear) (w : Rat) : M Weights := do
@@ -747,6 +796,9 @@ def weigh (line : Nat) (checked : Linear) (w : Rat) : M Weights := do
   -- An equation is not rounded. If that matters, it has to be made an inequality first.
   if !isEquation || number y.sum * r == number sum then
     return (line, w * r) :: added.map fun (i, c) => (i, w * r * c)
+  if !added.isEmpty then
+    let f := Fact.least (← ofLinear checked) 0
+    return [(← linear f ((line, r) :: added.map fun (i, c) => (i, r * c)), w)]
   let .holds e _ ← factOf line | failure
   let some ⟨.eq, [a, b]⟩ ← node e | failure
   let op := if (← sortOf a) == some .real then .realLe else .le
@@ -754,16 +806,6 @@ def weigh (line : Nat) (checked : Linear) (w : Rat) : M Weights := do
   let line ← linear (.holds le true) [(line, if 0 < r then 1 else -1)]
   let (x, _) ← inequalityOf (← factOf line)
   return [(line, w * (← ratio (← x.round).sum))]
-
-/-- A term for an expression. -/
-def ofLinear (x : Linear) : M Nat := do
-  let mut sum ← mkNode (.int x.const) []
-  for (t, a) in x.terms do
-    let t ← match ← sortOf t with
-      | some (.word _) => mkNode .wordToInt [t]
-      | _ => pure t
-    sum ← mkNode .add [sum, ← mkNode .mul [← mkNode (.int a) [], t]]
-  return sum
 
 /-- The bit-vector whose number a term is, and its width. -/
 def wordOf (t : Nat) : M (Option (Nat × Nat)) := do

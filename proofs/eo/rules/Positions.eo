@@ -71,7 +71,7 @@
 (declare-rule bit_of_remainder
   ((m Int) (a (BitVec m)) (b (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (o (BitVec m)))
   :args ((or (= (extract 0 0 (bvlshr (bvurem a b) j)) v) Ls) o)
-  :requires (((eo::to_z b) (eo::pow 2 (eo::to_z o)))
+  :requires ((($word_value b) (eo::pow 2 (eo::to_z o)))
     ((eo::ite ($value_unless (bvult j o) Ls) ($bit_unless a ($word_sum j) Ls) 0) (eo::to_z v)))
   :conclusion (or (= (extract 0 0 (bvlshr (bvurem a b) j)) v) Ls)
 )

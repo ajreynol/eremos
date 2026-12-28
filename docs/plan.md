@@ -1733,6 +1733,16 @@ they are wrong. For 4,200 random expressions and strings, the signature says rig
 of steps with the rules for strings, Ethos accepts 3,103, for which no wrong case is found, and rejects 7,321 for
 which there is one. For the others no wrong case is found either, but no rule covers them.
 
+The rules for quotients, products and sums of bit-vectors are tested in the same way. Of 28,000 random steps, Ethos
+accepts 9,760, for which no wrong case is found, and rejects all 15,402 for which there is one. The cases are all
+values of the bit-vectors, and some of the integers. To test the test, mistakes are put into a copy of the signature
+on purpose, and it has to find them.
+
+**A witness contains the formula that it comes from,** and that has the witnesses of the quantifiers further out. As a
+tree, such a term grows exponentially with the depth. Ethos remembers what a program returns only for the same
+arguments, so a program must not take a list of variables along into a witness. Instead, a witness is not allowed to
+have free variables, and a program only asks for that.
+
 **A circuit is built twice.** Naming each gate by a new variable would need a step for every gate of every operator.
 Instead a wire is the formula that it computes, and the signature has a program for each operator that builds the same
 circuit as Lean's `bv_decide` or as Eremos's own [circuits](../Eremos/Circuit). One step says what all wires of a
@@ -1755,9 +1765,14 @@ were proofs.
 
 **On these 88 files,** Ethos accepts all proofs as `correct`. Solving and printing take 1.4 s in the median, and Ethos
 takes 0.5 s, and 4 s at most. A proof has 11,600 steps in the median and 127,000 at most, which are 1.3 and 16 MB. Of
-112 files of SMT-LIB with bit-vectors and arrays, 57 are refuted in 10 s, and all of these have a complete proof. The
-same goes for all 182 files that are refuted among 435 files with strings. Of 15,128 refutations of random scripts,
-15,098 have a complete proof, and no step is wrong.
+112 files of SMT-LIB with bit-vectors and arrays, 58 are refuted in 10 s, and Ethos accepts all of these proofs as
+`correct`. For one of them, with 66 MB, it needs 147 s. All 182 files that are refuted among 435 files with strings
+have a complete proof as well.
+
+**On files that the rules were not developed with,** 577 from all logics without floating point, Eremos refutes 299 in
+6 s. Ethos accepts 297 of the proofs as `correct`, 293 of them in 6 s and the others in 15 s. One has a step without a
+rule, and one script is among those that [Ethos cannot read](../proofs/eo/README.md#checking-a-proof). Of 19,676
+refutations of random scripts that it can read, 19,655 have a complete proof. No step is wrong in any of these.
 
 **Steps:**
 

@@ -26,12 +26,12 @@
 ; define: $value_unless
 ; args:
 ; - F Bool: A formula.
-; - Ls Bool: Formulas that are false.
+; - Ls Bool: Formulas that are false, without double negations.
 ; return: >
 ;   Whether F is true, because it or its opposite is in the list. Else this does not
 ;   evaluate.
 (define $value_unless ((F Bool) (Ls Bool))
-  (eo::ite ($is_among F Ls) false (eo::requires ($is_among (not F) Ls) true true)))
+  (eo::ite ($is_among ($norm F) Ls) false (eo::requires ($is_among ($not F) Ls) true true)))
 
 ; define: $is_word
 ; args:
@@ -40,7 +40,7 @@
 ; return: true if x is the number of a modulo 2 to the power of m.
 (define $is_word ((T Type :implicit) (a T) (x @Sum))
   (eo::eq
-    ($sum_modulo ($sum_add ($word_sum a) ($sum_scale_rec -1/1 x)) (eo::pow 2 ($bv_bitwidth (eo::typeof a))))
+    ($word_modulo ($sum_add ($word_sum a) ($sum_scale_rec -1/1 x)) ($bv_bitwidth (eo::typeof a)))
     (@sum.number 0/1)))
 
 ; program: $bit_unless
@@ -157,7 +157,7 @@
   (($position_bit (ite F a b) j x Ls)
     (eo::ite ($value_unless F Ls) ($bit_unless a x Ls) ($bit_unless b x Ls)))
   (($position_bit u j x Ls)
-    (eo::define ((n ($constant_word ($word_sum u) (eo::pow 2 ($bv_bitwidth (eo::typeof u))))))
+    (eo::define ((n ($word_value u)))
       ($bit_of_run n ($first_position j Ls) ($end_position j Ls))))
   )
 )
@@ -189,7 +189,7 @@
   (
   (($is_moved_down (bvlshr a o) a o) true)
   (($is_moved_down (bvudiv a b) a o)
-    (eo::requires (eo::to_z b) (eo::pow 2 (eo::to_z o)) true))
+    (eo::requires ($word_value b) (eo::pow 2 (eo::to_z o)) true))
   )
 )
 

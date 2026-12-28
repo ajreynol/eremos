@@ -139,6 +139,68 @@
   :conclusion (= (ubv_to_int w) (mod e n))
 )
 
+; program: $is_quotient_number
+; args:
+; - w (BitVec m): A bit-vector.
+; - b Int: The number of a bit-vector.
+; - e Int: An integer.
+; return: >
+;   true if w is a quotient or a remainder of bit-vectors, b is the number of the second
+;   one, and e is the same operator on their numbers. Else this does not evaluate.
+(program $is_quotient_number ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :signature ((BitVec m) Int Int) Bool
+  (
+  (($is_quotient_number (bvudiv a b) (ubv_to_int b) (div (ubv_to_int a) (ubv_to_int b))) true)
+  (($is_quotient_number (bvurem a b) (ubv_to_int b) (mod (ubv_to_int a) (ubv_to_int b))) true)
+  )
+)
+
+; rule: number_of_quotient
+; premises:
+; - G Bool: (<= k b), where k is a positive number, and b the number of a bit-vector.
+; args:
+; - E Bool: >
+;     The equation of the number of (bvudiv a b) or (bvurem a b) and the quotient or
+;     remainder of the numbers of a and b.
+; conclusion: E holds.
+; sound: This is what the operators are if b is not 0.
+(declare-rule number_of_quotient ((m Int) (w (BitVec m)) (b Int) (k Int) (e Int))
+  :premises ((<= k b))
+  :args ((= (ubv_to_int w) e))
+  :requires (((eo::gt k 0) true) (($is_quotient_number w b e) true))
+  :conclusion (= (ubv_to_int w) e)
+)
+
+; rule: divisor
+; premises:
+; - F Bool: (<= (ubv_to_int (bvudiv a b)) h), where h is less than the greatest number of this width.
+; conclusion: The number of b is positive.
+; sound: Dividing by 0 gives the greatest number.
+(declare-rule divisor ((m Int) (a (BitVec m)) (b (BitVec m)) (h Int))
+  :premises ((<= (ubv_to_int (bvudiv a b)) h))
+  :requires (((eo::gt (eo::add (eo::pow 2 ($bv_bitwidth (eo::typeof a))) -1) h) true))
+  :conclusion (<= 1 (ubv_to_int b))
+)
+
+; rule: number_of_product
+; premises:
+; - F Bool: (<= x h), where x is the number of a bit-vector a, and h is a number.
+; - G Bool: (<= y k), where y is the number of a bit-vector b, and k is a number.
+; args:
+; - E Bool: The equation of the number of (bvmul a b) and (* x y).
+; conclusion: E holds.
+; sound: >
+;   x and y are not negative, so their product is at most h * k. That is less than 2 to
+;   the power of the width.
+(declare-rule number_of_product
+  ((m Int) (a (BitVec m)) (as (BitVec m) :list) (x Int) (y Int) (h Int) (k Int))
+  :premises ((<= x h) (<= y k))
+  :args ((= (ubv_to_int (bvmul a as)) (* x y)))
+  :requires ((x (ubv_to_int a)) (y (ubv_to_int ($second as)))
+    ((eo::gt (eo::pow 2 ($bv_bitwidth (eo::typeof a))) (eo::mul h k)) true))
+  :conclusion (= (ubv_to_int (bvmul a as)) (* x y))
+)
+
 ; rule: field
 ; args:
 ; - E Bool: >

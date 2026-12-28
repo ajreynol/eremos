@@ -229,10 +229,37 @@ partial def explainArithmetic (i : Nat) (n₀ : Node) (f : Fact) : M Nat := do
         ((← line (upper == (0 < k))) ++ (← bound a !isUpper))
       linear f (equation ++ (← bound a isUpper) ++ [(quotient, (k.natAbs : Rat))])
     firstOf [do linear f (equation ++ (← line isUpper)), known]
-  | ⟨.quotient, [a, b]⟩ => byLiteral a b .div
-  | ⟨.remainder, [a, b]⟩ => byLiteral a b .mod
+  | ⟨.quotient, [a, b]⟩ => byLiteral a b .div <|> do
+    let q ← if t == i then valueOf f else failure
+    let (m, n, positive) ← divisor b
+    if isUpper then
+      let h := (← endOf a true).1.floor
+      unless 0 ≤ h && h / m ≤ q do failure
+      say "quotient_most" f [positive, ← need (.most a h)] [.fact f]
+    else
+      let l := (← endOf a false).1.floor
+      unless 0 ≤ l do failure
+      let least ← need (.least a l)
+      if q ≤ 0 then return ← say "quotient_least" f [positive, least] [.fact f]
+      let n ← n
+      unless q ≤ l / n do failure
+      say "quotient_between" f [positive, ← need (.most b n), least] [.fact f]
+  | ⟨.remainder, [a, b]⟩ => byLiteral a b .mod <|> do
+    unless t == i && isUpper do failure
+    let (_, _, positive) ← divisor b
+    let (l, h) := ((← endOf a false).1.floor, (← endOf a true).1.floor)
+    unless 0 ≤ l && h ≤ (← valueOf f) do failure
+    say "remainder_most" f [positive, ← need (.least a l), ← need (.most a h)] [.fact f]
   | _ => failure
 where
+  valueOf : Fact → M Int
+    | .least _ q | .most _ q => return q
+    | _ => failure
+  /-- The bounds of a positive divisor, and a line that says that it is one. -/
+  divisor (b : Nat) : M (Int × M Int × Nat) := do
+    let m := (← endOf b false).1.floor
+    unless 0 < m do failure
+    return (m, return (← endOf b true).1.floor, ← need (.least b m))
   /-- The term is not negative. -/
   zero : M Fact := do
     return if (← sortOf i) == some .real then .above i ⟨0, false⟩ else .least i 0
@@ -242,7 +269,9 @@ where
     let some ⟨.int k, _⟩ ← node n | failure
     let j ← mkNode (op k) [a]
     let e ← mkEq i j
-    let same ← say (if edges.isEmpty then "chain" else "cong") (.holds e true) (edges.map (·.2.2)) [.fact (.holds e true)]
+    -- The rule takes one equation for the divisor, and there can be a path of several.
+    let premises ← if edges.isEmpty then pure [] else (do return [← connect edges b n])
+    let same ← say (if edges.isEmpty then "chain" else "cong") (.holds e true) premises [.fact (.holds e true)]
     through i j f (transferLine same) (explainArithmetic j ⟨op k, [a]⟩)
   rounded (i a : Nat) (upper : Bool) : M Weights := do
     let line ← floorBound i a upper
@@ -255,7 +284,7 @@ the terms, each with its coefficient. The rule compares both modulo `2 ^ w`, and
 def wordNumber (t w : Nat) (const : Int) (terms : List (Nat × Int)) (f : Fact) : M Nat := do
   let words := (← get).words
   let flat := terms.foldl (init := ({ const } : Linear)) fun x (a, k) => x.add ((words.getD a (.term a)).scale k)
-  unless ((words.getD t (.term t)).sub flat).wrap w == {} do failure
+  unless (← wordModulo ((words.getD t (.term t)).sub flat) w) == {} do failure
   -- The ends of the sum, as an integer.
   let mut ends : Rat × Rat := (const, const)
   for (a, k) in terms do
@@ -293,6 +322,7 @@ def numberOf (n : Node) : M Nat := do
     let some (.word w) ← sortOf a | failure
     if h + 1 == w then divided a l else mkNode (.mod (2 ^ (h + 1 - l) : Nat)) [← divided a l]
   | ⟨.zeroExtend _, [a]⟩ => number a
+  | ⟨.intToWord w, [a]⟩ => mkNode (.mod (2 ^ w : Nat)) [a]
   | ⟨.wordBinary .lshr w, [a, b]⟩ =>
     let k ← literal b
     if w ≤ k then mkNode (.int 0) [] else divided a k
@@ -349,7 +379,7 @@ partial def explainNumber (i : Nat) (n : Node) (f : Fact) : M Nat := do
     | _ => failure
   -- Nothing is left of the arguments, as after a shift by the width.
   let constant : M Nat := do
-    let sum := ((← get).words.getD i (.term i)).wrap w
+    let sum ← wordModulo ((← get).words.getD i (.term i)) w
     unless t == i && sum.terms.isEmpty do failure
     let k ← mkNode (.word w (sum.const % (2 ^ w : Nat)).toNat) []
     let equation := Fact.holds (← mkEq i k) true
@@ -369,6 +399,8 @@ partial def explainNumber (i : Nat) (n : Node) (f : Fact) : M Nat := do
       else linear f ((same, sign) :: (← bound i isUpper) ++ (← bound a (!isUpper) size))
     | _, _ =>
       let some m ← node j | failure
+      if let ⟨.wordToInt, [a]⟩ := m then
+        return ← linear f ((same, sign) :: (← bound (if t == i then a else i) isUpper))
       -- What is known of a quotient of which this is the remainder.
       if let ⟨.mod _, [d]⟩ := m then
         if let some ⟨.div k, [a]⟩ ← node d then
@@ -378,7 +410,32 @@ partial def explainNumber (i : Nat) (n : Node) (f : Fact) : M Nat := do
             assume g (← explainArithmetic d ⟨.div k, [a]⟩ g)
       through i j f (fun g line => linear g [(same, 1), (line, 1)] <|> linear g [(same, -1), (line, 1)])
         (explainArithmetic j m)
-  firstOf [constant, sums, orders, byNumber]
+  -- A quotient or a remainder, if the divisor is not zero.
+  let byQuotient : M Nat := do
+    let (op, a, b) ← match n with
+      | ⟨.wordBinary .udiv _, [a, b]⟩ => pure (Op.quotient, a, b)
+      | ⟨.wordBinary .urem _, [a, b]⟩ => pure (Op.remainder, a, b)
+      | _ => failure
+    let k := (← endOf b false).1.floor
+    unless 0 < k do failure
+    let args := [← mkNode .wordToInt [a], ← mkNode .wordToInt [b]]
+    let j ← mkNode op args
+    let equation := Fact.holds (← mkEq (← mkNode .wordToInt [i]) j) true
+    let same ← say "number_of_quotient" equation [← need (.least b k)] [.fact equation]
+    through i j f (fun g line => linear g [(same, 1), (line, 1)] <|> linear g [(same, -1), (line, 1)])
+      (explainArithmetic j ⟨op, args⟩)
+  -- A product that is less than two to the power of the width.
+  let byProduct : M Nat := do
+    let ⟨.wordBinary .mul _, [a, b]⟩ := n | failure
+    let (h, k) := ((← endOf a true).1.floor, (← endOf b true).1.floor)
+    unless h * k < (2 ^ w : Nat) do failure
+    let args := [← mkNode .wordToInt [a], ← mkNode .wordToInt [b]]
+    let j ← mkNode .mul args
+    let equation := Fact.holds (← mkEq (← mkNode .wordToInt [i]) j) true
+    let same ← say "number_of_product" equation [← need (.most a h), ← need (.most b k)] [.fact equation]
+    through i j f (fun g line => linear g [(same, 1), (line, 1)] <|> linear g [(same, -1), (line, 1)])
+      (explainArithmetic j ⟨.mul, args⟩)
+  firstOf [constant, sums, orders, byNumber, byQuotient, byProduct]
 
 /-! ### Bits -/
 
@@ -465,6 +522,12 @@ def operatorBit (n : Node) (k : Nat) : M KnownBit := do
   | ⟨.wordBinary .lshr w, [a, b]⟩ =>
     let s ← shift b
     if k + s < w then bitOf a (k + s) else return no
+  | ⟨.wordBinary .udiv w, [a, b]⟩ =>
+    let some s := exponent? (← shift b) | failure
+    if k + s < w then bitOf a (k + s) else return no
+  | ⟨.wordBinary .urem _, [a, b]⟩ =>
+    let some s := exponent? (← shift b) | failure
+    if k < s then bitOf a k else return no
   | _ => failure
 
 /-- The bits of an operator that can say something about bit `k` of an argument. -/
@@ -481,6 +544,9 @@ def bitsAbove (n : Node) (t k : Nat) : M (List Nat) := do
     return if k + s < w then [k + s] else []
   | ⟨.wordBinary .lshr _, [_, b]⟩ =>
     let s ← shift b
+    return if s ≤ k then [k - s] else []
+  | ⟨.wordBinary .udiv _, [_, b]⟩ =>
+    let some s := exponent? (← shift b) | failure
     return if s ≤ k then [k - s] else []
   | _ => return [k]
 
@@ -526,6 +592,54 @@ def byOrder (f : Fact) : M Nat := attempt do
         | some (b, line) => assume (.bit t k b) line
         | none => goes := false
   let line ← need f
+  modify fun s => { s with assumed := before }
+  return line
+
+/-- Whether a number from `low` to `high` has some bits: those of `least` are one, those of `open_` can be either, and
+the others are zero. The bits of `open_` are in descending order. -/
+partial def isPossible (low high : Int) (least : Int) (open_ : List Nat) : Bool :=
+  let most := open_.foldl (fun (sum : Int) k => sum + (2 ^ k : Nat)) least
+  if most < low || high < least then false
+  else if low ≤ least then true
+  else match open_ with
+    | [] => false
+    | k :: rest => isPossible low high (least + (2 ^ k : Nat)) rest || isPossible low high least rest
+
+/-- Say a contradiction because no number between the bounds of bit-vector `t` has its known bits. The highest bit
+that is not known is tried with both values. -/
+partial def noNumber (t w : Nat) : M Nat := do
+  let known := (← factsAt t).map (·.1)
+  let low : Int := (known.findSome? fun | .least _ n => some n | _ => none).getD 0
+  let high : Int := (known.findSome? fun | .most _ n => some n | _ => none).getD (2 ^ w - 1 : Nat)
+  let mut (least, open_) := ((0 : Int), [])
+  for k in List.range w do
+    match ← bitOf t k with
+    | (some v, lines) =>
+      if let [line] := lines then assume (.bit t k v) line
+      if v then least := least + (2 ^ k : Nat)
+    | _ => open_ := k :: open_
+  if isPossible low high least open_ then failure
+  firstOf [
+    do sayFalse "clash" [← need (.most t (low - 1)), ← need (.least t low)],
+    do sayFalse "clash" [← need (.least t (high + 1)), ← need (.most t high)],
+    do
+      let k :: _ := open_ | failure
+      assume (.bit t k true) (← refuting (.bit t k true) fun start => supposing (.bit t k false) start (noNumber t w))
+      noNumber t w]
+
+/-- Say a fact about a bit-vector because no other number has the bits that are known, or that follow from node `i`,
+and is between the bounds. -/
+def byRange (i : Nat) (n : Node) (f : Fact) : M Nat := attempt do
+  let t := f.term
+  let some (.word w) ← sortOf t | failure
+  let before := (← get).assumed
+  if t == i then
+    for k in List.range w do
+      if (← bitOf t k).1.isNone then
+        if let (some v, lines) ← operatorBit n k <|> return (none, []) then
+          let g := Fact.bit t k v
+          assume g (← say "bit" g lines.eraseDups [.fact g])
+  let line ← refuting f fun start => supposing f.opposite start (noNumber t w)
   modify fun s => { s with assumed := before }
   return line
 
@@ -623,7 +737,13 @@ partial def explainWord (i : Nat) (n : Node) (f : Fact) : M Nat := do
     unless t == b && w - 1 ≤ m && (op matches .shl | .lshr) do failure
     let line ← say "shift_inside" (.most b (w - 1 : Nat)) [← need (.least i 1)]
     if m == (w - 1 : Nat) then return line else say "weaken" f [line] [.fact f]
-  firstOf [explainNumber i n f, explainBits i n f, inside, known]
+  -- Dividing by zero gives the greatest number.
+  let divisor : M Nat := do
+    let (⟨.wordBinary .udiv w, [_, b]⟩, .least t 1) := (n, f) | failure
+    let h := (← endOf i true).1.floor
+    unless t == b && h < (2 ^ w - 1 : Nat) do failure
+    say "divisor" f [← need (.most i h)]
+  firstOf [explainNumber i n f, explainBits i n f, inside, divisor, known]
 
 /-- Say what the operators for the lowest and the highest bit that is one always say about their result. -/
 def explainEnd (i : Nat) (n : Node) (f : Fact) : M Nat := do
@@ -794,7 +914,7 @@ def explain (p : Problem) (t : Tables) (get : Nat → Dom) (r : Reason) (f : Opt
   match r, f with
   | .node i, some f =>
     let some n := p.nodes[i]? | failure
-    explainAny i n f <|> byOrder f <|> ofConstant f
+    explainAny i n f <|> byOrder f <|> ofConstant f <|> byRange i n f
   | .node i, none =>
     let some n := p.nodes[i]? | failure
     firstOf [contradiction (i :: n.args) (explainNode i n), notInteger n i, notMultiple n i]
@@ -936,9 +1056,7 @@ def membersOf (c : Cover) : M (List Fact) := do
 /-- An equation of two bit-vectors that differ by a number, or its opposite. -/
 def bySums (e : Nat) (v : Bool) : M Nat := do
   let some ⟨.eq, [a, b]⟩ ← node e | failure
-  let some (.word w) ← sortOf a | failure
-  let words := (← get).words
-  let difference := ((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w
+  let (difference, _) ← wordDifference a b
   unless difference.terms.isEmpty && v == (difference.const == 0) do failure
   let f := Fact.holds e v
   say (if v then "same_word" else "different_words") f [] [.fact f]
@@ -948,9 +1066,7 @@ multiplied with. -/
 def combination (e : Nat) (v : Bool) (premises : List (Nat × Int)) : M Nat := do
   let difference (e : Nat) : M (Linear × Nat) := do
     let some ⟨.eq, [a, b]⟩ ← node e | failure
-    let some (.word w) ← sortOf a | failure
-    let words := (← get).words
-    return ((words.getD a (.term a)).sub (words.getD b (.term b)), w)
+    wordDifference a b
   let (goal, w) ← difference e
   let mut sum := goal
   for (line, k) in premises do
@@ -958,7 +1074,7 @@ def combination (e : Nat) (v : Bool) (premises : List (Nat × Int)) : M Nat := d
     let (x, v) ← difference i
     if v != w then failure
     sum := sum.sub (x.scale k)
-  let rest := sum.wrap w
+  let rest ← wordModulo sum w
   unless rest.terms.isEmpty && v == (rest.const == 0) do failure
   say "word_combination" (.holds e v) (premises.map (·.1)) [.fact (.holds e v), .numbers (premises.map fun (_, k) => (k : Rat))]
 
@@ -1000,7 +1116,8 @@ partial def refreshWord (t : Nat) : M Unit := do
   if let ⟨.wordBinary op w, [a, b]⟩ := n then
     if a != b && (op matches .or | .xor) then let _ ← mkNode (.wordBinary .and w) [a, b]
   modify fun s =>
-    let word := wordOfNode s.index (s.nodes[·]?) (fun a => s.words.getD a (.term a)) t n
+    let word := wordOfNode s.index (s.nodes[·]?) (s.sorts.getD · none) (fun a => s.sums.getD a (.term a))
+      (fun a => s.words.getD a (.term a)) t n
     { s with words := s.words.setIfInBounds t word }
 
 /-- Say an equation of two sums of bit-vectors where a disjunction adds, because no bit is one on both sides. -/
@@ -1009,10 +1126,9 @@ def disjointSums (e : Nat) : M Nat := attempt do
   let some (.word w) ← sortOf a | failure
   refreshWord a
   refreshWord b
-  let words := (← get).words
   let before := (← get).assumed
   let mut premises := []
-  for (t, k) in (((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w).terms do
+  for (t, k) in (← wordDifference a b).1.terms do
     let some ⟨.wordBinary .and _, _⟩ ← node t | failure
     let mut lines := []
     for j in List.range w do
@@ -1038,12 +1154,12 @@ def explainPosition (p : Problem) (c : Cover) (members : List Fact) (b : Positio
     let say (rule : String) (terms : List Nat) := whole rule members (.says (.cover members) :: terms.map .term)
     let words := (← get).words
     let sum (a : Nat) : Linear := words.getD a (.term a)
-    let isSum (x : Linear) : Bool := ((sum u).sub x).wrap w == {}
+    let isSum (x : Linear) : M Bool := return (← wordModulo ((sum u).sub x) w) == {}
     let argument (x : Nat) : M Nat := do
       let some (_, a, _) := bitAt p x | failure
       return a
     let isWord (k : Nat) : Bool := p.nodes[k]?.any fun n => n.op matches .word ..
-    if ((sum u).wrap w).terms.isEmpty && parts.isEmpty then return ← say "bit_at" []
+    if parts.isEmpty && (← wordModulo (sum u) w).terms.isEmpty then return ← say "bit_at" []
     match p.nodes[u]?, parts with
     | some ⟨.wordBinary .and _, _⟩, [_, _] | some ⟨.wordBinary .or _, _⟩, [_, _]
     | some ⟨.wordBinary .xor _, _⟩, [_, _] | some ⟨.ite, _⟩, [_, _] => say "bit_at" []
@@ -1053,15 +1169,15 @@ def explainPosition (p : Problem) (c : Cover) (members : List Fact) (b : Positio
     | some ⟨.wordBinary .udiv _, [a, _]⟩, [_, _, k] => if isWord k then say "bit_moved_down" [a, k] else failure
     | _, [x] =>
       let a ← argument x
-      if isSum (({ const := -1 } : Linear).sub (sum a)) then say "bit_of_inverse" [a] else failure
+      if ← isSum (({ const := -1 } : Linear).sub (sum a)) then say "bit_of_inverse" [a] else failure
     | _, [x, _, k] =>
       let a ← argument x
       let some ⟨.word _ m, _⟩ := p.nodes[k]? | failure
-      if m < w && isSum ((sum a).scale (2 ^ m : Nat)) then say "bit_moved_up" [a, k] else failure
+      if m < w && (← isSum ((sum a).scale (2 ^ m : Nat))) then say "bit_moved_up" [a, k] else failure
     | _, [x, _, _, _] =>
       let a ← argument x
-      if isSum ((sum a).sub { const := 1 }) then say "bit_of_predecessor" [a]
-      else if isSum ((sum a).scale (-1)) then say "bit_of_negative" [a]
+      if ← isSum ((sum a).sub { const := 1 }) then say "bit_of_predecessor" [a]
+      else if ← isSum ((sum a).scale (-1)) then say "bit_of_negative" [a]
       else failure
     | _, _ => failure
   | .below n .. | .above n .. =>
@@ -1185,13 +1301,12 @@ where
     let (some ⟨.wordToInt, [x]⟩, some ⟨.mod _, [s]⟩) := (← node a, ← node b) | failure
     let some (.word w) ← sortOf x | failure
     let sum ← sumOf s
-    unless sum.den == 1 do failure
-    let { nodes, words, .. } ← get
-    let mut flat : Linear := { const := sum.sum.const }
-    for (y, k) in sum.sum.terms do
-      let some (.word v) ← sortOf y | failure
-      flat := flat.add ((if v == w then words.getD y (.term y) else exactWord (nodes[·]?) y).scale k)
-    unless ((words.getD x (.term x)).sub flat).wrap w == {} do failure
+    for (y, _) in sum.sum.terms do
+      if (← sortOf y) == some .int then let _ ← mkNode (.intToWord w) [y]
+    let { nodes, sorts, index, words, .. } ← get
+    let other (y : Nat) : Option Linear := (index[(⟨.intToWord w, [y]⟩ : Node)]?).map .term
+    let some flat := numberAsWord (nodes[·]?) (sorts.getD · none) (fun y => words.getD y (.term y)) other sum w | failure
+    unless (← wordModulo ((words.getD x (.term x)).sub flat) w) == {} do failure
     return (← say "number_modulo" (.holds i true) [] [.fact (.holds i true)], members)
   /-- Two formulas that a rule says are equal. -/
   equivalent (c : Cover) (members : List Fact) (i j : Nat) (rule : Fact → M Nat) : M (Nat × List Fact) := do
@@ -1303,7 +1418,8 @@ def start (p : Problem) (t : Tables) : State := Id.run do
   let sums := p.nodes.size.fold (init := Array.mkEmpty p.nodes.size) fun i _ (sums : Array Quotient) =>
     sums.push (sumOfNode index (p.nodes[·]?) (fun a => sums.getD a (.term a)) i p.nodes[i])
   let words := p.nodes.size.fold (init := Array.mkEmpty p.nodes.size) fun i _ (words : Array Linear) =>
-    words.push (wordOfNode index (p.nodes[·]?) (fun a => words.getD a (.term a)) i p.nodes[i])
+    words.push (wordOfNode index (p.nodes[·]?) (t.sorts.getD · none) (fun a => sums.getD a (.term a))
+      (fun a => words.getD a (.term a)) i p.nodes[i])
   let mut s : State := { nodes := p.nodes, sorts := t.sorts, index, sums, words, root }
   for (a, k) in p.asserts.zipIdx do
     let (_, next) := (do

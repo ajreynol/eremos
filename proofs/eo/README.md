@@ -32,7 +32,8 @@ and Ethos needs the option `--normalize-num`.
 
 **Ethos cannot read every script that Eremos can.** It does not know testers that are called `is-C`, which are written
 `(_ is C)` in SMT-LIB 2.6, names from `:named` that are used later in the script, and arithmetic that mixes integers
-and real numbers without `to_real`. The proof can be right then, but nothing compares it with the file.
+and real numbers without `to_real`. It also needs different names for a sort and for a constant or a constructor. The
+proof can be right then, but nothing compares it with the file.
 
 ## What a proof looks like
 

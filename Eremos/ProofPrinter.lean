@@ -496,7 +496,7 @@ def showProof (source : Source) (p : Proof) : Except String (Array String) := do
     let args := if args.isEmpty then "" else s!" :args ({" ".intercalate (args.map arg)})"
     s!"({command} {line i} {what} :rule {rule} :premises ({" ".intercalate (premises.map line)}){args})"
   -- Parts of the assertions that the reader did not make can differ from the nodes that the engine had.
-  let before := Reader.problem source.builder (source.assertions.map (·.2))
+  let before := (Reader.problem source.builder (source.assertions.map (·.2))).recognize
   let same := p.nodes.size.fold (init := Array.mkEmpty p.nodes.size) fun i _ (same : Array Bool) =>
     same.push (before.nodes[i]? == some p.nodes[i] && p.nodes[i].args.all (same.getD · false))
   let mut state : Raw := {}

@@ -35,6 +35,71 @@
   :conclusion (= (mod a k) ($join + a ($join * (eo::neg k) (div a k))))
 )
 
+; rule: quotient_most
+; premises:
+; - G1 Bool: (<= m b), where m is a positive number.
+; - G2 Bool: (<= a h), where h is a number that is not negative.
+; args:
+; - E Bool: (<= (div a b) q), where q is at least the quotient of h and m.
+; conclusion: E holds.
+; sound: >
+;   b is positive. If a is not negative, then a / b is at most a / m, and so at most
+;   h / m. Else the quotient is negative, and q is not.
+(declare-rule quotient_most ((a Int) (b Int) (m Int) (h Int) (q Int))
+  :premises ((<= m b) (<= a h))
+  :args ((<= (div a b) q))
+  :requires (((eo::gt m 0) true) ((eo::is_neg h) false) ((eo::gt (eo::zdiv h m) q) false))
+  :conclusion (<= (div a b) q)
+)
+
+; rule: quotient_least
+; premises:
+; - G1 Bool: (<= m b), where m is a positive number.
+; - G2 Bool: (<= l a), where l is a number that is not negative.
+; args:
+; - E Bool: (<= q (div a b)), where q is 0 or less.
+; conclusion: E holds.
+; sound: a is not negative, and b is positive, so the quotient is not negative.
+(declare-rule quotient_least ((a Int) (b Int) (m Int) (l Int) (q Int))
+  :premises ((<= m b) (<= l a))
+  :args ((<= q (div a b)))
+  :requires (((eo::gt m 0) true) ((eo::is_neg l) false) ((eo::gt q 0) false))
+  :conclusion (<= q (div a b))
+)
+
+; rule: quotient_between
+; premises:
+; - G1 Bool: (<= m b), where m is a positive number.
+; - G2 Bool: (<= b n), where n is a number.
+; - G3 Bool: (<= l a), where l is a number that is not negative.
+; args:
+; - E Bool: (<= q (div a b)), where q is at most the quotient of l and n.
+; conclusion: E holds.
+; sound: b is positive and at most n, so a / b is at least a / n, and so at least l / n.
+(declare-rule quotient_between ((a Int) (b Int) (m Int) (n Int) (l Int) (q Int))
+  :premises ((<= m b) (<= b n) (<= l a))
+  :args ((<= q (div a b)))
+  :requires (((eo::gt m 0) true) ((eo::gt n 0) true) ((eo::is_neg l) false)
+    ((eo::gt q (eo::zdiv l n)) false))
+  :conclusion (<= q (div a b))
+)
+
+; rule: remainder_most
+; premises:
+; - G1 Bool: (<= m b), where m is a positive number.
+; - G2 Bool: (<= l a), where l is a number that is not negative.
+; - G3 Bool: (<= a h), where h is a number.
+; args:
+; - E Bool: (<= (mod a b) q), where q is at least h.
+; conclusion: E holds.
+; sound: b is positive, so the remainder of a number that is not negative is at most this number.
+(declare-rule remainder_most ((a Int) (b Int) (m Int) (l Int) (h Int) (q Int))
+  :premises ((<= m b) (<= l a) (<= a h))
+  :args ((<= (mod a b) q))
+  :requires (((eo::gt m 0) true) ((eo::is_neg l) false) ((eo::gt h q) false))
+  :conclusion (<= (mod a b) q)
+)
+
 ; rule: floor_low
 ; args:
 ; - t Int: A term (to_int a).

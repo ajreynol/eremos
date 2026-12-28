@@ -218,6 +218,38 @@
   )
 )
 
+; program: $is_sum_of_bits
+; args:
+; - t Int: A term.
+; - w (BitVec m): A bit-vector.
+; - k Int: The number of one of its bits.
+; return: true iff t is the sum of what the bits of w up to this one stand for, the lowest one first.
+(program $is_sum_of_bits ((m Int) (w (BitVec m)) (t Int) (k Int) (n Int))
+  :signature (Int (BitVec m) Int) Bool
+  (
+  (($is_sum_of_bits (ite (= (extract 0 0 w) #b0) 0 1) w 0) true)
+  (($is_sum_of_bits (+ t (ite (= (extract k k w) #b0) 0 n)) w k)
+    (eo::ite (eo::eq n (eo::pow 2 k)) ($is_sum_of_bits t w (eo::add k -1)) false))
+  (($is_sum_of_bits t w k)                                 false)
+  )
+)
+
+; program: $fold_bits
+; args:
+; - t T: A sum.
+; return: The number of a bit-vector if t is the sum of what all of its bits stand for. Else t.
+(program $fold_bits ((T Type) (t T) (m Int) (w (BitVec m)) (x Int) (k Int) (n Int))
+  :signature (T) T
+  (
+  (($fold_bits (+ x (ite (= (extract k k w) #b0) 0 n)))
+    (eo::define ((t (+ x (ite (= (extract k k w) #b0) 0 n))))
+      (eo::ite (eo::eq (eo::add k 1) ($bv_bitwidth (eo::typeof w)))
+        (eo::ite ($is_sum_of_bits t w k) (ubv_to_int w) t)
+        t)))
+  (($fold_bits t) t)
+  )
+)
+
 ; program: $read_forall
 ; args:
 ; - xs @List: Variables.
@@ -403,7 +435,8 @@
     ($nest_all and ($read_nary and (and F Fs) d env)))
   (($read (or F Fs) d env)
     ($nest_all or ($read_nary or (or F Fs) d env)))
-  (($read (+ a as) d env)      ($nest_all + ($read_nary + (+ a as) d env)))
+  (($read (+ a as) d env)
+    ($fold_bits ($nest_all + ($read_nary + (+ a as) d env))))
   (($read (* a as) d env)      ($nest_all * ($read_nary * (* a as) d env)))
   (($read (=> F G) d env)      (or (not ($read F d env)) ($read G d env)))
   (($read (xor F G) d env)     (not (= ($read F d env) ($read G d env))))

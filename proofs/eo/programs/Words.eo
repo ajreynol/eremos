@@ -93,6 +93,10 @@
   )
 )
 
+; Defined below. The programs $word_sum and $number_as_word_sum use each other.
+(program $number_as_word_sum ((m Int) (n Int) (w (BitVec n)) (t Int) (a Real) (x @Sum))
+  :signature (@Sum Int) @Sum)
+
 ; program: $word_sum
 ; args:
 ; - t (BitVec m): A bit-vector.
@@ -138,10 +142,7 @@
         ($sum_scale_rec (eo::to_q (eo::pow 2 n1)) ($word_sum a))
         ($exact_sum cs))))
   (($word_sum (extract h 0 a)) ($word_sum a))
-  (($word_sum (int_to_bv h e))
-    (eo::ite (eo::is_z e)
-      (@sum.number (eo::to_q e))
-      (@sum.term (int_to_bv h e) 1/1 (@sum.number 0/1))))
+  (($word_sum (int_to_bv h e)) ($number_as_word_sum ($sum e) h))
   (($word_sum t)               ($exact_sum t))
   )
 )
@@ -163,14 +164,68 @@
   )
 )
 
+; program: $split_words
+; args:
+; - x @Sum: A sum of bit-vectors, whose numbers are integers.
+; - m Int: A width.
+; return: >
+;   A sum that is the same modulo 2 to the power of m. It has $word_sum t for a
+;   bit-vector t with a smaller width n, if its number is a multiple of 2 to the power
+;   of m - n.
+; note: >
+;   $word_sum does that for the first part of a concatenation, and $exact_sum does not.
+;   Sums can only be compared if both have the same form.
+(program $split_words ((T Type) (t T) (a Real) (x @Sum) (m Int))
+  :signature (@Sum Int) @Sum
+  (
+  (($split_words (@sum.number a) m) (@sum.number a))
+  (($split_words (@sum.term t a x) m)
+    (eo::define ((n ($bv_bitwidth (eo::typeof t))))
+      ($sum_add
+        (eo::ite
+          (eo::ite (eo::eq n m) false (eo::eq (eo::zmod (eo::mul (eo::to_z a) (eo::pow 2 n)) (eo::pow 2 m)) 0))
+          ($sum_scale_rec a ($word_sum t))
+          (@sum.term t a (@sum.number 0/1)))
+        ($split_words x m))))
+  )
+)
+
+; define: $word_modulo
+; args:
+; - x @Sum: A sum of bit-vectors, whose numbers are integers.
+; - m Int: A width.
+; return: A sum that is the same modulo 2 to the power of m, in one form.
+(define $word_modulo ((x @Sum) (m Int))
+  ($sum_modulo ($split_words ($sum_modulo x (eo::pow 2 m)) m) (eo::pow 2 m)))
+
+; program: $constant_word
+; args:
+; - x @Sum: A sum.
+; - n Int: A positive number.
+; return: The sum modulo n, if it is a number. Else this does not evaluate.
+(program $constant_word ((c Real) (n Int))
+  :signature (@Sum Int) Int
+  (
+  (($constant_word (@sum.number c) n) (eo::zmod (eo::to_z c) n))
+  )
+)
+
+; define: $word_value
+; args:
+; - t (BitVec m): A bit-vector.
+; return: Its number, if it is a sum without terms. Else this does not evaluate.
+(define $word_value ((T Type :implicit) (t T))
+  (eo::define ((m ($bv_bitwidth (eo::typeof t))))
+    ($constant_word ($word_modulo ($word_sum t) m) (eo::pow 2 m))))
+
 ; define: $word_difference
 ; args:
 ; - a (BitVec m): A bit-vector.
 ; - b (BitVec m): A bit-vector.
 ; return: A sum that is a - b modulo 2 to the power of m.
 (define $word_difference ((T Type :implicit) (a T) (b T))
-  ($sum_modulo ($sum_add ($word_sum a) ($sum_scale_rec -1/1 ($word_sum b)))
-    (eo::pow 2 ($bv_bitwidth (eo::typeof a)))))
+  ($word_modulo ($sum_add ($word_sum a) ($sum_scale_rec -1/1 ($word_sum b)))
+    ($bv_bitwidth (eo::typeof a))))
 
 ; program: $is_other_number
 ; args:
@@ -191,11 +246,11 @@
 ; - m Int: A width.
 ; return: >
 ;   The sum with $word_sum for the number of each bit-vector with this width, and
-;   $exact_sum for the others. Modulo 2 to the power of m, it is the same. This
-;   does not evaluate if a coefficient is not an integer, or if a term is not the
-;   number of a bit-vector.
+;   $exact_sum for the others. Other integers are taken as bit-vectors with this
+;   width. Modulo 2 to the power of m, it is the same. This does not evaluate if a
+;   coefficient is not an integer.
 ; note: Ethos does not compare the width of a pattern with m, so this does.
-(program $number_as_word_sum ((m Int) (n Int) (w (BitVec n)) (a Real) (x @Sum))
+(program $number_as_word_sum ((m Int) (n Int) (w (BitVec n)) (t Int) (a Real) (x @Sum))
   :signature (@Sum Int) @Sum
   (
   (($number_as_word_sum (@sum.number a) m)
@@ -206,6 +261,9 @@
         ($sum_scale_rec a
           (eo::ite (eo::eq ($bv_bitwidth (eo::typeof w)) m) ($word_sum w) ($exact_sum w)))
         ($number_as_word_sum x m))))
+  (($number_as_word_sum (@sum.term t a x) m)
+    (eo::requires (eo::to_q (eo::to_z a)) a
+      ($sum_add (@sum.term (int_to_bv m t) a (@sum.number 0/1)) ($number_as_word_sum x m))))
   )
 )
 
@@ -219,9 +277,7 @@
 (define $is_number_modulo ((T Type :implicit) (w T) (e Int))
   (eo::define ((m ($bv_bitwidth (eo::typeof w))))
     (eo::eq
-      ($sum_modulo
-        ($sum_add ($word_sum w) ($sum_scale_rec -1/1 ($number_as_word_sum ($sum e) m)))
-        (eo::pow 2 m))
+      ($word_modulo ($sum_add ($word_sum w) ($sum_scale_rec -1/1 ($number_as_word_sum ($sum e) m))) m)
       (@sum.number 0/1))))
 
 ; define: $divided
@@ -239,7 +295,7 @@
 ;   their quotients and remainders. Else this does not evaluate.
 (program $number_sum
   ((m Int) (n Int) (a (BitVec m)) (b (BitVec m)) (c (BitVec n)) (cs (BitVec n) :list)
-    (h Int) (l Int))
+    (h Int) (l Int) (e Int))
   :signature ((BitVec m)) @Sum
   (
   (($number_sum (concat a cs))
@@ -255,6 +311,11 @@
         ($sum d)
         ($sum (mod d (eo::pow 2 (eo::add h (eo::neg l) 1)))))))
   (($number_sum (zero_extend h a)) ($sum (ubv_to_int a)))
+  (($number_sum (int_to_bv h e))   ($sum (mod e (eo::pow 2 h))))
+  (($number_sum (bvnot a))
+    ($sum_add
+      (@sum.number (eo::to_q (eo::add (eo::pow 2 ($bv_bitwidth (eo::typeof a))) -1)))
+      ($sum_scale_rec -1/1 ($sum (ubv_to_int a)))))
   (($number_sum (bvlshr a b))
     (eo::requires (eo::is_bin b) true
       (eo::ite (eo::gt (eo::len b) (eo::to_z b))
@@ -268,18 +329,6 @@
     (eo::requires (eo::is_bin b) true
       (eo::requires (eo::gt (eo::to_z b) 0) true
         ($sum (mod (ubv_to_int a) (eo::to_z b))))))
-  )
-)
-
-; program: $constant_word
-; args:
-; - x @Sum: A sum.
-; - n Int: A positive number.
-; return: The sum modulo n, if it is a number. Else this does not evaluate.
-(program $constant_word ((c Real) (n Int))
-  :signature (@Sum Int) Int
-  (
-  (($constant_word (@sum.number c) n) (eo::zmod (eo::to_z c) n))
   )
 )
 
@@ -302,7 +351,7 @@
 (define $is_mask ((T Type :implicit) (c T) (i Int) (k Int) (n Int))
   (eo::requires i k
     (eo::eq (eo::mul k (eo::add n -1))
-      ($constant_word ($word_sum c) (eo::pow 2 ($bv_bitwidth (eo::typeof c)))))))
+      ($word_value c))))
 
 ; program: $is_field_of
 ; args:
@@ -322,7 +371,7 @@
   (($is_field_of (bvand b as) a i k n) (eo::requires ($second as) a ($is_mask b i k n)))
   (($is_field_of (bvlshr a b) a 1 k n)
     (eo::define ((n1 (eo::pow 2 ($bv_bitwidth (eo::typeof a)))))
-      (eo::requires (eo::mul k n) n1 (eo::eq k (eo::pow 2 ($constant_word ($word_sum b) n1))))))
+      (eo::requires (eo::mul k n) n1 (eo::eq k (eo::pow 2 ($word_value b))))))
   (($is_field_of (extract h l a) a 1 k n)
     (eo::and (eo::eq k (eo::pow 2 l)) (eo::eq n (eo::pow 2 (eo::add 1 h (eo::neg l))))))
   )
@@ -377,15 +426,15 @@
   (
   (($is_combination (= a b) Es ws)
     (eo::eq
-      ($sum_modulo
+      ($word_modulo
         ($sum_add ($word_difference a b) ($sum_scale_rec -1/1 ($combined_words Es ws (eo::typeof a))))
-        (eo::pow 2 ($bv_bitwidth (eo::typeof a))))
+        ($bv_bitwidth (eo::typeof a)))
       (@sum.number 0/1)))
   (($is_combination (not (= a b)) Es ws)
     ($is_other_number
-      ($sum_modulo
+      ($word_modulo
         ($sum_add ($word_difference a b) ($sum_scale_rec -1/1 ($combined_words Es ws (eo::typeof a))))
-        (eo::pow 2 ($bv_bitwidth (eo::typeof a))))))
+        ($bv_bitwidth (eo::typeof a)))))
   )
 )
 
@@ -582,6 +631,13 @@
     (eo::requires (eo::is_bin b) true
       (eo::define ((j (eo::add k (eo::to_z b))))
         (eo::ite (eo::gt (eo::len b) j) ($known_bit a j Fs) 0))))
+  (($operator_bit (bvudiv a b) k Fs)
+    (eo::requires ($is_power_of_two (eo::to_z b)) true
+      (eo::define ((j (eo::add k (eo::log 2 (eo::to_z b)))))
+        (eo::ite (eo::gt (eo::len b) j) ($known_bit a j Fs) 0))))
+  (($operator_bit (bvurem a b) k Fs)
+    (eo::requires ($is_power_of_two (eo::to_z b)) true
+      (eo::ite (eo::gt (eo::log 2 (eo::to_z b)) k) ($known_bit a k Fs) 0)))
   (($operator_bit t k Fs)
     (eo::requires (eo::is_bin t) true (eo::to_z (eo::extract t k k))))
   )
