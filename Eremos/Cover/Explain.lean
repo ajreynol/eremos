@@ -1840,6 +1840,7 @@ def explain (p : Problem) (t : Tables) (get : Nat → Dom) (r : Reason) (f : Opt
   | .real weights, none => explainReal p t get weights
   | .product weights, none => explainProducts p t get weights
   | .equal ls goal, some f => explainGoal (← edgesOf ls) goal f
+  | .equal ls (.cycle terms), none => descent (← edgesOf ls) terms
   | .equal ls goal, none =>
     let edges ← edgesOf ls
     let terms ← match goal with
@@ -1856,6 +1857,16 @@ def explain (p : Problem) (t : Tables) (get : Nat → Dom) (r : Reason) (f : Opt
       sayFalse "exclude" (line :: (← members.mapM against))
   | _, _ => failure
 where
+  /-- Each term is built from the next one, and the last one from the first. -/
+  descent (edges : Edges) (terms : List (Nat × Nat)) : M Nat := do
+    let next := (terms.drop 1 ++ terms.take 1).map (·.1)
+    let mut lines := []
+    for ((k, j), t) in terms.zip next do
+      let some ⟨.construct .., args⟩ ← node k | failure
+      let some a := args[j]? | failure
+      let e := Fact.holds (← mkEq a t) true
+      lines := (← if a == t then say "chain" e [] [.fact e] else connect edges a t) :: lines
+    sayFalse "no_cycle" lines.reverse
   /-- No integer is between the bounds of a number that is one. -/
   notInteger (n : Node) (i : Nat) : M Nat := do
     let ⟨.toReal, [a]⟩ := n | failure

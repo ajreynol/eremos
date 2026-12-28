@@ -81,6 +81,8 @@ accept (declare-const z String) (assume @1 (= true (str.in_re "ac" (re.diff re.a
 reject (declare-const z String) (assume @1 (= true (str.in_re "ab" (str.to_re "ab")))) (step @2 (= true false) :rule read :premises (@1))
 reject (declare-const z String) (assume @1 (= true (str.in_re s (str.to_re "ab")))) (step @2 (= true false) :rule read :premises (@1))
 accept (declare-const z String) (assume @1 (str.in_re s (re.loop 1 2 (re.+ (str.to_re "a"))))) (step @2 (str.in_re s (re.loop 1 2 (re.++ (str.to_re "a") (re.* (str.to_re "a"))))) :rule read :premises (@1))
+accept (declare-const S (Set Int)) (declare-const R (Set Int)) (assume @1 (= S (set.union R S R))) (step @2 (= S (set.union (set.union R S) R)) :rule read :premises (@1))
+reject (declare-const S (Set Int)) (declare-const R (Set Int)) (assume @1 (= S (set.minus R S R))) (step @2 (= S (set.minus R (set.minus S R))) :rule read :premises (@1))
 
 # rules/Covers.eo
 accept (assume-push @1 (not a)) (assume @2 a) (step @3 false :rule clash :premises (@1 @2)) (step-pop @4 (or a) :rule cover :premises (@3) :args (a))
@@ -279,6 +281,19 @@ reject (assume @1 (= (f u v) (f u w))) (step @2 (= v w) :rule same_field :premis
 accept (assume @1 (is k d)) (step @2 (= d (k (h d) (t d))) :rule rebuilt :premises (@1) :args ((= d (k (h d) (t d)))))
 accept (assume @1 (is n d)) (step @2 (= d n) :rule rebuilt :premises (@1) :args ((= d n)))
 reject (assume @1 (is n d)) (step @2 (= d m) :rule rebuilt :premises (@1) :args ((= d m)))
+accept (assume @1 (= d (k 3 d))) (step @2 false :rule no_cycle :premises (@1))
+accept (assume @1 (= d (k 3 e))) (assume @2 (= e (k x d))) (step @3 false :rule no_cycle :premises (@1 @2))
+accept (assume @1 (= (k 1 d) (k 3 e))) (assume @2 (= e (k 2 (k 1 d)))) (step @3 false :rule no_cycle :premises (@1 @2))
+accept (assume @1 (= e (k 1 d))) (assume @2 (= d (k 2 e))) (step @3 false :rule no_cycle :premises (@1 @2))
+reject (assume @1 (= d (k 3 e))) (step @2 false :rule no_cycle :premises (@1))
+reject (assume @1 (= d (k 3 e))) (assume @2 (= d (k x e))) (step @3 false :rule no_cycle :premises (@1 @2))
+reject (assume @1 (= (k 3 d) d)) (step @2 false :rule no_cycle :premises (@1))
+reject (assume @1 (= d (k 3 (k 3 d)))) (step @2 false :rule no_cycle :premises (@1))
+reject (assume @1 (= d (k 3 e))) (assume @2 (= e d)) (step @3 false :rule no_cycle :premises (@1 @2))
+reject (assume @1 (= d (t d))) (step @2 false :rule no_cycle :premises (@1))
+reject (assume @1 (= x (g x))) (step @2 false :rule no_cycle :premises (@1))
+reject  (step @1 false :rule no_cycle :premises ())
+reject (assume @1 (= d (ite a (k 3 d) n))) (step @2 false :rule no_cycle :premises (@1))
 
 # rules/Arrays.eo
 accept (step @1 (or (= (select (store A x u) y) (select A y)) (= x y)) :rule read_kept :args ((= (select (store A x u) y) (select A y)) (= x y)))

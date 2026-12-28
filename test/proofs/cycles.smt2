@@ -1,0 +1,10 @@
+; No value contains itself, not even through others.
+(set-logic ALL)
+(declare-datatypes ((Tree 0) (Forest 0)) (((leaf (label Int)) (node (first Forest))) ((none) (more (tree Tree) (rest Forest)))))
+(declare-const t Tree)
+(declare-const f Forest)
+(declare-const g Forest)
+(assert (= t (node f)))
+(assert (or (= f (more (leaf 3) g)) (= f (more t g))))
+(assert (or (= g (more t none)) (= g (more (leaf 1) f))))
+(check-sat)

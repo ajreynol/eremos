@@ -15,13 +15,13 @@
 (declare-parameterized-const set.singleton ((T Type :implicit)) (-> T (Set T)))
 
 (declare-parameterized-const set.union ((T Type :implicit))
-  (-> (Set T) (Set T) (Set T)))
+  (-> (Set T) (Set T) (Set T)) :left-assoc)
 
 (declare-parameterized-const set.inter ((T Type :implicit))
-  (-> (Set T) (Set T) (Set T)))
+  (-> (Set T) (Set T) (Set T)) :left-assoc)
 
 (declare-parameterized-const set.minus ((T Type :implicit))
-  (-> (Set T) (Set T) (Set T)))
+  (-> (Set T) (Set T) (Set T)) :left-assoc)
 
 (declare-parameterized-const set.member ((T Type :implicit))
   (-> T (Set T) Bool))

@@ -1749,7 +1749,7 @@ files of SMT-LIB with bit-vectors and arrays, 57 are refuted in 10 s, and all of
 | **c. Linear arithmetic** (done) | intervals, sums with weights, `div` and `mod` by numbers | the files above have proofs, with times of Ethos next to those of the solver |
 | **d. Theories of data** (done) | datatypes, arrays, finite sets | random scripts about them have proofs |
 | **e. Bit-vectors and circuits** (done) | bounds, sums and known bits of bit-vectors, gates, clauses | the circuit engine's refutations have proofs |
-| **f. The rest** | cyclic datatypes, roots, and strings (`read` knows their operators already) | no step is left without a rule |
+| **f. The rest** | roots, and strings (`read` knows their operators already) | no step is left without a rule |
 | **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
 
 A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,

@@ -52,3 +52,55 @@
   (($select_all c (eo::List::cons s ss) t) ($select_all (_ c (_ s t)) ss t))
   )
 )
+
+; define: $is_argument
+; args:
+; - a A: A term.
+; - t T: A term.
+; return: true iff t is an application of a constructor, and a is one of its arguments.
+(define $is_argument ((A Type :implicit) (T Type :implicit) (a A) (t T))
+  (eo::and
+    ($is_constructor ($head t) (eo::typeof t))
+    (eo::not (eo::is_neg (eo::list_find eo::List::cons ($fields t eo::List::nil) a)))))
+
+; program: $last_right
+; args:
+; - Es Bool: A conjunction of equations.
+; - t T: A term.
+; return: The right side of the last equation, or t if there is none.
+(program $last_right ((T Type) (t T) (A Type) (a A) (b A) (Es Bool :list) (U Type))
+  :signature (Bool T) U
+  (
+  (($last_right true t)           t)
+  (($last_right (and (= a b) Es) t) ($last_right Es b))
+  )
+)
+
+; program: $is_descent
+; args:
+; - Es Bool: A conjunction of equations.
+; - t T: A term.
+; return: >
+;   true if the left side of the first equation is an argument of t, and that of
+;   each other one an argument of the right side of the one before it, where these
+;   are applications of constructors. Else this does not evaluate.
+(program $is_descent ((T Type) (t T) (A Type) (a A) (b A) (Es Bool :list))
+  :signature (Bool T) Bool
+  (
+  (($is_descent true t)             true)
+  (($is_descent (and (= a b) Es) t) (eo::requires ($is_argument a t) true ($is_descent Es b)))
+  )
+)
+
+; program: $is_cycle
+; args:
+; - Es Bool: A conjunction of equations.
+; return: >
+;   true if there is at least one, and they descend from the right side of the last
+;   one. Else this does not evaluate.
+(program $is_cycle ((A Type) (a A) (b A) (Es Bool :list))
+  :signature (Bool) Bool
+  (
+  (($is_cycle (and (= a b) Es)) ($is_descent (and (= a b) Es) ($last_right Es b)))
+  )
+)

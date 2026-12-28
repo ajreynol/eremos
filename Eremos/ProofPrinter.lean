@@ -173,7 +173,7 @@ def readIndexed : List String :=
   ["is", "divisible", "extract", "zero_extend", "sign_extend", "repeat", "rotate_left", "rotate_right", "int_to_bv",
     "int2bv", "re.^", "re.loop"]
 
-/-- Operators that the reader does not change if they have two arguments, or one. -/
+/-- Operators that the reader does not change. -/
 def keptOperators : List String := ["set.union", "set.inter", "set.minus"]
 
 /-- The names of values that the reader does not change. -/
@@ -273,7 +273,7 @@ partial def raw (source : Source) (names : Names) (locals : Std.HashMap String S
     | none =>
       if f.startsWith "is-" && source.builder.globals.contains (f.drop 3).toString then
         return app "is" (Sexp.quote (f.drop 3).toString :: args)
-      unless readOperators.contains f || (keptOperators.contains f && args.length ≤ 2) do strange
+      unless readOperators.contains f || keptOperators.contains f do strange
       -- The reader can find out whether two regular expressions match the same strings.
       if (f == "=" || f == "distinct") && args.any (isRegex (← get).lines) then strange
       return app f args

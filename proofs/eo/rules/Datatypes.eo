@@ -79,3 +79,18 @@
      (($select_all c (eo::dt_selectors c) t) s))
   :conclusion (= t s)
 )
+
+; rule: no_cycle
+; premises:
+; - Es [:list]: >
+;   Equations (= a1 t1), ..., (= an tn), at least one. Each ti is an application of a
+;   constructor. It has the left side of the next equation as an argument, and tn has a1.
+; conclusion: false
+; sound: >
+;   The value of an argument is a part of the value of the application, and is smaller.
+;   So the value of a1 would be smaller than itself.
+(declare-rule no_cycle ((Es Bool))
+  :premise-list Es and
+  :requires ((($is_cycle Es) true))
+  :conclusion false
+)

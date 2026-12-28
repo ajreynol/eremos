@@ -153,9 +153,8 @@ $ cat bits.proof
 | [`Positions`](rules/Positions.eo) | a bit whose position is a term, and the positions of the lowest and the highest one |
 | [`Circuits`](rules/Circuits.eo) | the wires of each operator, the clauses of gates, and what follows from clauses |
 
-There are no rules yet for terms of a datatype that would contain themselves, for bounds of real numbers that come from
-their products with others, and for strings. Only `read` knows the operators on strings, and computes them
-if their arguments are given. The
+There are no rules yet for bounds of real numbers that come from their products with others, and for strings. Only
+`read` knows the operators on strings, and computes them if their arguments are given. The
 [plan](../../docs/plan.md#milestone-7-proof-output) says what comes next.
 
 **Each rule has to be sound in the semantics of [Logos](https://github.com/cvc5/logos),** and has a note that says why
@@ -177,10 +176,12 @@ of cvc5 (2026-12-26), with `Arith.eo`, `Nary.eo` and `Utils.eo` in `programs/`, 
 [cvc5's license](../../licenses/cvc5-COPYING) applies to them.
 
 **Eremos maintains its copy separately.** It may change in any way that its own rules need. Nothing compares it
-with CPC, so somebody has to bring over a correction that is made there. So far there is one difference:
+with CPC, so somebody has to bring over a correction that is made there. These are the differences:
 
 - `theories/Quantifiers.eo` includes `theories/Strings.eo`, because it uses the sort `String`. Every file loads on
   its own that way.
+- In `theories/Sets.eo`, `set.union`, `set.inter` and `set.minus` can have more than two arguments, as in cvc5's
+  input language.
 
 They declare every operator that the reader accepts, and some that it does not, such as those on tuples
 and sequences. The rules are Eremos's own.
