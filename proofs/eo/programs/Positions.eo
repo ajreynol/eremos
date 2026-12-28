@@ -1,0 +1,241 @@
+(include "../programs/Words.eo")
+
+; =============================================
+;  Bits at a position
+;
+; Bit j of a bit-vector a is the lowest bit of (bvlshr a j), where j can be any
+; term. It is 0 if j is the width or more. The programs compute such a bit of an
+; operator from those of its arguments. What is known of them is given as a list
+; (or L1 ... Ln) of formulas that are all false.
+; =============================================
+
+; define: $bit_at
+; args:
+; - a (BitVec m): A bit-vector.
+; - j (BitVec m): A position.
+; return: The bit of a there.
+(define $bit_at ((T Type :implicit) (a T) (j T)) (extract 0 0 (bvlshr a j)))
+
+; define: $is_among
+; args:
+; - F Bool: A formula.
+; - Ls Bool: A list of formulas.
+; return: true iff the formula is in the list.
+(define $is_among ((F Bool) (Ls Bool)) (eo::not (eo::is_neg (eo::list_find or Ls F))))
+
+; define: $value_unless
+; args:
+; - F Bool: A formula.
+; - Ls Bool: Formulas that are false.
+; return: >
+;   Whether F is true, because it or its opposite is in the list. Else this does not
+;   evaluate.
+(define $value_unless ((F Bool) (Ls Bool))
+  (eo::ite ($is_among F Ls) false (eo::requires ($is_among (not F) Ls) true true)))
+
+; define: $is_word
+; args:
+; - a (BitVec m): A bit-vector.
+; - x @Sum: A sum.
+; return: true if x is the number of a modulo 2 to the power of m.
+(define $is_word ((T Type :implicit) (a T) (x @Sum))
+  (eo::eq
+    ($sum_modulo ($sum_add ($word_sum a) ($sum_scale_rec -1/1 x)) (eo::pow 2 ($bv_bitwidth (eo::typeof a))))
+    (@sum.number 0/1)))
+
+; program: $bit_unless
+; args:
+; - a (BitVec m): A bit-vector.
+; - x @Sum: A position.
+; - Ls Bool: Formulas that are false.
+; return: The bit of a there, 0 or 1, if one of these is about it. Else 2.
+(program $bit_unless
+  ((m Int) (a (BitVec m)) (d (BitVec m)) (x @Sum) (v (BitVec 1)) (F Bool) (Ls Bool :list))
+  :signature ((BitVec m) @Sum Bool) Int
+  (
+  (($bit_unless a x (or (= (extract 0 0 (bvlshr a d)) v) Ls))
+    (eo::ite ($is_word d x) ($not_bit (eo::to_z v)) ($bit_unless a x Ls)))
+  (($bit_unless a x (or F Ls)) ($bit_unless a x Ls))
+  (($bit_unless a x false)     2)
+  )
+)
+
+; program: $is_overflow
+; args:
+; - j (BitVec m): A position.
+; - x @Sum: The sum of j and another position.
+; - Ls Bool: Formulas that are false.
+; return: >
+;   Whether the sum is less than j modulo 2 to the power of m, because one of these
+;   is about that. Else this does not evaluate.
+(program $is_overflow ((m Int) (j (BitVec m)) (d (BitVec m)) (x @Sum) (F Bool) (Ls Bool :list))
+  :signature ((BitVec m) @Sum Bool) Bool
+  (
+  (($is_overflow j x (or (bvult d j) Ls))
+    (eo::ite ($is_word d x) false ($is_overflow j x Ls)))
+  (($is_overflow j x (or (not (bvult d j)) Ls))
+    (eo::ite ($is_word d x) true ($is_overflow j x Ls)))
+  (($is_overflow j x (or F Ls)) ($is_overflow j x Ls))
+  )
+)
+
+; define: $bit_inside
+; args:
+; - v Int: 0, 1 or 2.
+; - j (BitVec m): A position.
+; - Ls Bool: Formulas that are false.
+; return: >
+;   The same. If this is not 0, then one of the formulas has to say that j is the width or
+;   more. Else this does not evaluate.
+(define $bit_inside ((T Type :implicit) (v Int) (j T) (Ls Bool))
+  (eo::ite (eo::eq v 0) 0
+    (eo::requires ($is_among (<= ($bv_bitwidth (eo::typeof j)) (ubv_to_int j)) Ls) true v)))
+
+; program: $first_position
+; args:
+; - j (BitVec m): A position.
+; - Ls Bool: Formulas that are false.
+; return: A number that j is not less than, because of these.
+(program $first_position ((m Int) (j (BitVec m)) (k Int) (F Bool) (Ls Bool :list))
+  :signature ((BitVec m) Bool) Int
+  (
+  (($first_position j (or (<= (ubv_to_int j) k) Ls)) (eo::add k 1))
+  (($first_position j (or F Ls))                     ($first_position j Ls))
+  (($first_position j false)                         0)
+  )
+)
+
+; program: $end_position
+; args:
+; - j (BitVec m): A position.
+; - Ls Bool: Formulas that are false.
+; return: A number that j is less than, because of these, or -1.
+(program $end_position ((m Int) (j (BitVec m)) (k Int) (F Bool) (Ls Bool :list))
+  :signature ((BitVec m) Bool) Int
+  (
+  (($end_position j (or (<= k (ubv_to_int j)) Ls)) k)
+  (($end_position j (or F Ls))                     ($end_position j Ls))
+  (($end_position j false)                         -1)
+  )
+)
+
+; define: $bit_of_run
+; args:
+; - n Int: A number that is not negative.
+; - l Int: The first position.
+; - h Int: The position after the last one, or -1 if there is none.
+; return: The bit of n at all of these positions. If they differ, then this does not evaluate.
+(define $bit_of_run ((n Int) (l Int) (h Int))
+  (eo::define ((x (eo::zdiv n (eo::pow 2 l))))
+    (eo::ite (eo::eq h -1)
+      (eo::requires x 0 0)
+      (eo::define ((k (eo::pow 2 (eo::add h (eo::neg l)))))
+        (eo::define ((y (eo::zmod x k)))
+          (eo::ite (eo::eq y 0) 0 (eo::requires (eo::add y 1) k 1)))))))
+
+; program: $position_bit
+; args:
+; - u (BitVec m): A bit-vector: an operator, or a constant.
+; - j (BitVec m): A position.
+; - x @Sum: The same as a sum.
+; - Ls Bool: Formulas that are false.
+; return: >
+;   The bit of u there, 0 or 1. If it does not follow from these, then this is 2, or
+;   does not evaluate.
+(program $position_bit
+  ((m Int) (u (BitVec m)) (a (BitVec m)) (b (BitVec m)) (as (BitVec m) :list) (j (BitVec m)) (x @Sum) (Ls Bool)
+    (F Bool))
+  :signature ((BitVec m) (BitVec m) @Sum Bool) Int
+  (
+  (($position_bit (bvand a as) j x Ls)
+    ($and_bits ($bit_unless a x Ls) ($bit_unless ($second as) x Ls)))
+  (($position_bit (bvor a as) j x Ls)
+    ($not_bit
+      ($and_bits ($not_bit ($bit_unless a x Ls)) ($not_bit ($bit_unless ($second as) x Ls)))))
+  (($position_bit (bvxor a as) j x Ls)
+    ($xor_bits ($bit_unless a x Ls) ($bit_unless ($second as) x Ls)))
+  (($position_bit (ite F a b) j x Ls)
+    (eo::ite ($value_unless F Ls) ($bit_unless a x Ls) ($bit_unless b x Ls)))
+  (($position_bit u j x Ls)
+    (eo::define ((n ($constant_word ($word_sum u) (eo::pow 2 ($bv_bitwidth (eo::typeof u))))))
+      ($bit_of_run n ($first_position j Ls) ($end_position j Ls))))
+  )
+)
+
+; program: $is_moved_up
+; args:
+; - u (BitVec m): A bit-vector.
+; - a (BitVec m): A bit-vector.
+; - o (BitVec m): A distance.
+; return: true if u is a with all bits moved up by it. Else this is false, or does not evaluate.
+(program $is_moved_up ((m Int) (u (BitVec m)) (a (BitVec m)) (o (BitVec m)))
+  :signature ((BitVec m) (BitVec m) (BitVec m)) Bool
+  (
+  (($is_moved_up (bvshl a o) a o) true)
+  (($is_moved_up u a o)
+    (eo::requires (eo::gt (eo::len o) (eo::to_z o)) true
+      ($is_word u ($sum_scale_rec (eo::to_q (eo::pow 2 (eo::to_z o))) ($word_sum a)))))
+  )
+)
+
+; program: $is_moved_down
+; args:
+; - u (BitVec m): A bit-vector.
+; - a (BitVec m): A bit-vector.
+; - o (BitVec m): A distance.
+; return: true if u is a with all bits moved down by it. Else this does not evaluate.
+(program $is_moved_down ((m Int) (a (BitVec m)) (o (BitVec m)) (b (BitVec m)))
+  :signature ((BitVec m) (BitVec m) (BitVec m)) Bool
+  (
+  (($is_moved_down (bvlshr a o) a o) true)
+  (($is_moved_down (bvudiv a b) a o)
+    (eo::requires (eo::to_z b) (eo::pow 2 (eo::to_z o)) true))
+  )
+)
+
+; program: $order_bit
+; args:
+; - C Bool: See the rule bit_order.
+; - a (BitVec m): A bit-vector.
+; - b (BitVec m): A bit-vector.
+; - d (BitVec m): Their exclusive or.
+; - c (BitVec m): The position of its highest bit that is one.
+; return: true if C holds. Else this does not evaluate.
+(program $order_bit ((m Int) (a (BitVec m)) (b (BitVec m)) (d (BitVec m)) (c (BitVec m)))
+  :signature (Bool (BitVec m) (BitVec m) (BitVec m) (BitVec m)) Bool
+  (
+  (($order_bit (or (not (bvult a b)) (= (extract 0 0 (bvlshr b c)) #b1)) a b d c) true)
+  (($order_bit (or (not (bvult a b)) (= (extract 0 0 (bvlshr a c)) #b0)) a b d c) true)
+  (($order_bit (or (bvult a b) (= (extract 0 0 (bvlshr a c)) #b1) (<= (ubv_to_int d) 0)) a b d c) true)
+  (($order_bit (or (bvult a b) (= (extract 0 0 (bvlshr b c)) #b0) (<= (ubv_to_int d) 0)) a b d c) true)
+  )
+)
+
+; program: $lowest_of
+; args:
+; - n Int: A number that is not negative.
+; - k Int: How many of its lowest bits are known to be 0.
+; - m Int: The width.
+; return: The position of its lowest bit that is one, or m if there is none.
+(program $lowest_of ((n Int) (k Int) (m Int))
+  :signature (Int Int Int) Int
+  (
+  (($lowest_of n m m) m)
+  (($lowest_of n k m)
+    (eo::ite (eo::eq (eo::zmod (eo::zdiv n (eo::pow 2 k)) 2) 1) k ($lowest_of n (eo::add k 1) m)))
+  )
+)
+
+; program: $highest_of
+; args:
+; - n Int: A number that is not negative.
+; - k Int: A position with no bit that is one above it.
+; return: The position of its highest bit that is one, or 0 if there is none.
+(program $highest_of ((n Int) (k Int))
+  :signature (Int Int) Int
+  (
+  (($highest_of n 0) 0)
+  (($highest_of n k)
+    (eo::ite (eo::eq (eo::zmod (eo::zdiv n (eo::pow 2 k)) 2) 1) k ($highest_of n (eo::add k -1))))
+  )
+)

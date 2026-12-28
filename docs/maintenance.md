@@ -133,7 +133,8 @@ facts when a solution violates them, as [`Products.lean`](../Eremos/Circuit/Prod
 If an operator does something simple to each bit, also say what its bit at a position is, for
 positions that are terms: a case of `bitOf` in [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean)
 adds the nodes, and one of `bitCovers` in [`Cover/Axioms.lean`](../Eremos/Cover/Axioms.lean) has the
-cover, which [`Cover/Position.lean`](../verification/EremosProofs/Cover/Position.lean) proves.
+cover, which [`Cover/Position.lean`](../verification/EremosProofs/Cover/Position.lean) proves. Proofs need
+the same case in `$position_bit` in [`Positions.eo`](../proofs/eo/programs/Positions.eo), or a rule of its own.
 
 For an operator on strings, add a case to `Meaning` in
 [`Cover/TextAxioms.lean`](../Eremos/Cover/TextAxioms.lean) that says what the result is in terms of

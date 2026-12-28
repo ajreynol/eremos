@@ -1,0 +1,288 @@
+(include "../programs/Positions.eo")
+
+; =============================================
+;  Rules for bits at a position
+;
+; A position is a bit-vector, and can be any term. Each rule has a cover
+; (or E L1 ... Ln) as its conclusion, which holds because E follows if all of
+; L1 ... Ln are false. programs/Positions.eo explains how this is computed.
+; =============================================
+
+; rule: bit_at
+; args:
+; - C Bool: >
+;   A cover (or (= ($bit_at u j) v) L1 ... Ln), where u is a constant, a choice,
+;   or a conjunction, a disjunction or an exclusive or of two bit-vectors.
+; conclusion: C holds.
+; sound: >
+;   These operators work on each bit, and also for positions from the width on, where
+;   all bits are 0. A constant has the same bit at all positions that are left.
+(declare-rule bit_at ((m Int) (u (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list))
+  :args ((or (= (extract 0 0 (bvlshr u j)) v) Ls))
+  :requires ((($position_bit u j ($word_sum j) Ls) (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr u j)) v) Ls)
+)
+
+; rule: bit_moved_up
+; args:
+; - C Bool: A cover (or (= ($bit_at u j) v) L1 ... Ln).
+; - a (BitVec m): A bit-vector.
+; - o (BitVec m): A distance.
+; conclusion: C holds.
+; sound: >
+;   u is a times 2 to the power of o. So its bit j is that of a at j - o if j is not
+;   less than o and less than the width, and else it is 0.
+(declare-rule bit_moved_up
+  ((m Int) (u (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (a (BitVec m)) (o (BitVec m)))
+  :args ((or (= (extract 0 0 (bvlshr u j)) v) Ls) a o)
+  :requires ((($is_moved_up u a o) true)
+    ((eo::ite ($value_unless (bvult j o) Ls) 0
+       ($bit_inside ($bit_unless a ($sum_add ($word_sum j) ($sum_scale_rec -1/1 ($word_sum o))) Ls) j Ls))
+      (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr u j)) v) Ls)
+)
+
+; rule: bit_moved_down
+; args:
+; - C Bool: A cover (or (= ($bit_at u j) v) L1 ... Ln).
+; - a (BitVec m): A bit-vector.
+; - o (BitVec m): A distance.
+; conclusion: C holds.
+; sound: >
+;   u is the quotient of a and 2 to the power of o. So its bit j is that of a at j + o.
+;   If this sum is less than j as a bit-vector, then j + o is at least 2 to the power of
+;   the width as an integer, and the bit is 0.
+(declare-rule bit_moved_down
+  ((m Int) (u (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (a (BitVec m)) (o (BitVec m)))
+  :args ((or (= (extract 0 0 (bvlshr u j)) v) Ls) a o)
+  :requires ((($is_moved_down u a o) true)
+    ((eo::define ((x ($sum_add ($word_sum j) ($word_sum o))))
+       (eo::ite ($is_overflow j x Ls) 0 ($bit_unless a x Ls)))
+      (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr u j)) v) Ls)
+)
+
+; rule: bit_of_remainder
+; args:
+; - C Bool: A cover (or (= ($bit_at (bvurem a b) j) v) L1 ... Ln).
+; - o (BitVec m): A position.
+; conclusion: C holds.
+; sound: b is 2 to the power of o, so the remainder has the bits of a below o.
+(declare-rule bit_of_remainder
+  ((m Int) (a (BitVec m)) (b (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (o (BitVec m)))
+  :args ((or (= (extract 0 0 (bvlshr (bvurem a b) j)) v) Ls) o)
+  :requires (((eo::to_z b) (eo::pow 2 (eo::to_z o)))
+    ((eo::ite ($value_unless (bvult j o) Ls) ($bit_unless a ($word_sum j) Ls) 0) (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr (bvurem a b) j)) v) Ls)
+)
+
+; rule: bit_of_inverse
+; args:
+; - C Bool: A cover (or (= ($bit_at u j) v) L1 ... Ln).
+; - a (BitVec m): A bit-vector.
+; conclusion: C holds.
+; sound: >
+;   u is - a - 1, which is a with all bits inverted. From the width on, all bits of both
+;   are 0.
+(declare-rule bit_of_inverse
+  ((m Int) (u (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (a (BitVec m)))
+  :args ((or (= (extract 0 0 (bvlshr u j)) v) Ls) a)
+  :requires ((($is_word u ($sum_add ($sum_scale_rec -1/1 ($word_sum a)) (@sum.number -1/1))) true)
+    (($bit_inside ($not_bit ($bit_unless a ($word_sum j) Ls)) j Ls) (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr u j)) v) Ls)
+)
+
+; rule: bit_of_predecessor
+; args:
+; - C Bool: A cover (or (= ($bit_at u j) v) L1 ... Ln).
+; - a (BitVec m): A bit-vector.
+; conclusion: C holds.
+; sound: >
+;   u is a - 1. That has ones below the lowest one of a, a zero there, and the bits of a
+;   above it. If a is 0, then its lowest one is at the width, and u has only ones.
+(declare-rule bit_of_predecessor
+  ((m Int) (u (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (a (BitVec m)))
+  :args ((or (= (extract 0 0 (bvlshr u j)) v) Ls) a)
+  :requires ((($is_word u ($sum_add ($word_sum a) (@sum.number -1/1))) true)
+    ((eo::define ((c ($lowest_from a 0 ($bv_bitwidth (eo::typeof a)))))
+       (eo::ite ($is_among (not (bvult j c)) Ls) 1
+         (eo::ite ($is_among (not (bvult c j)) Ls) ($bit_unless a ($word_sum j) Ls)
+           (eo::requires (eo::and ($is_among (bvult j c) Ls) ($is_among (bvult c j) Ls)) true 0))))
+      (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr u j)) v) Ls)
+)
+
+; rule: bit_of_negative
+; args:
+; - C Bool: A cover (or (= ($bit_at u j) v) L1 ... Ln).
+; - a (BitVec m): A bit-vector.
+; conclusion: C holds.
+; sound: >
+;   u is - a. That has zeros below the lowest one of a, a one there, and the inverted bits
+;   of a above it. If a is 0, then its lowest one is at the width, and u is 0 too.
+(declare-rule bit_of_negative
+  ((m Int) (u (BitVec m)) (j (BitVec m)) (v (BitVec 1)) (Ls Bool :list) (a (BitVec m)))
+  :args ((or (= (extract 0 0 (bvlshr u j)) v) Ls) a)
+  :requires ((($is_word u ($sum_scale_rec -1/1 ($word_sum a))) true)
+    ((eo::define ((c ($lowest_from a 0 ($bv_bitwidth (eo::typeof a)))))
+       (eo::ite ($is_among (not (bvult j c)) Ls) 0
+         (eo::ite ($is_among (not (bvult c j)) Ls)
+           ($bit_inside ($not_bit ($bit_unless a ($word_sum j) Ls)) j Ls)
+           (eo::requires (eo::and ($is_among (bvult j c) Ls) ($is_among (bvult c j) Ls)) true
+             ($bit_inside 1 j Ls)))))
+      (eo::to_z v)))
+  :conclusion (or (= (extract 0 0 (bvlshr u j)) v) Ls)
+)
+
+; rule: bit_lowest
+; args:
+; - a (BitVec m): A bit-vector.
+; conclusion: It is 0, or it has a one at the position of its lowest one.
+; sound: This is what that position is.
+(declare-rule bit_lowest ((m Int) (a (BitVec m)))
+  :args (a)
+  :conclusion
+    (or (<= (ubv_to_int a) 0) (= ($bit_at a ($lowest_from a 0 ($bv_bitwidth (eo::typeof a)))) #b1))
+)
+
+; rule: bit_highest
+; args:
+; - a (BitVec m): A bit-vector.
+; conclusion: It is 0, or it has a one at the position of its highest one.
+; sound: This is what that position is.
+(declare-rule bit_highest ((m Int) (a (BitVec m)))
+  :args (a)
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a))))
+      (or (<= (ubv_to_int a) 0) (= ($bit_at a ($highest_from a (eo::add n -1) n)) #b1)))
+)
+
+; rule: bit_below
+; args:
+; - a (BitVec m): A bit-vector.
+; - j (BitVec m): A position.
+; conclusion: j is not below the lowest one of a, or the bit there is 0.
+; sound: There is no one below the lowest one.
+(declare-rule bit_below ((m Int) (a (BitVec m)) (j (BitVec m)))
+  :args (a j)
+  :conclusion
+    (or (not (bvult j ($lowest_from a 0 ($bv_bitwidth (eo::typeof a))))) (= ($bit_at a j) #b0))
+)
+
+; rule: bit_above
+; args:
+; - a (BitVec m): A bit-vector.
+; - j (BitVec m): A position.
+; conclusion: j is not above the highest one of a, or the bit there is 0.
+; sound: >
+;   There is no one above the highest one. If a is 0, then all bits are 0. From the width
+;   on, they are too.
+(declare-rule bit_above ((m Int) (a (BitVec m)) (j (BitVec m)))
+  :args (a j)
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a))))
+      (or (not (bvult ($highest_from a (eo::add n -1) n) j)) (= ($bit_at a j) #b0)))
+)
+
+; rule: bit_order
+; args:
+; - C Bool: >
+;   One of four covers about the highest position at which a and b differ. If a is less
+;   than b, then b has a one there, and a has a zero. If not, then it is the other way
+;   round, or there is no such position.
+; - a (BitVec m): A bit-vector.
+; - b (BitVec m): A bit-vector.
+; conclusion: C holds.
+; sound: The bits above that position are the same, so this one decides which is less.
+(declare-rule bit_order ((m Int) (C Bool) (a (BitVec m)) (b (BitVec m)))
+  :args (C a b)
+  :requires
+    (((eo::define ((n ($bv_bitwidth (eo::typeof a))))
+        ($order_bit C a b (bvxor a b) ($highest_from (bvxor a b) (eo::add n -1) n)))
+      true))
+  :conclusion C
+)
+
+; rule: same_lowest
+; premises:
+; - F Bool: Two bit-vectors are equal.
+; conclusion: So are the positions of their lowest ones.
+; sound: The position depends only on the value.
+(declare-rule same_lowest ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :premises ((= a b))
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a)))) (= ($lowest_from a 0 n) ($lowest_from b 0 n)))
+)
+
+; rule: same_highest
+; premises:
+; - F Bool: Two bit-vectors are equal.
+; conclusion: So are the positions of their highest ones.
+; sound: The position depends only on the value.
+(declare-rule same_highest ((m Int) (a (BitVec m)) (b (BitVec m)))
+  :premises ((= a b))
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a))))
+      (= ($highest_from a (eo::add n -1) n) ($highest_from b (eo::add n -1) n)))
+)
+
+; rule: lowest_high
+; args:
+; - a (BitVec m): A bit-vector.
+; conclusion: The position of its lowest one is at most the width.
+; sound: It is less than that, or the width if there is no one.
+(declare-rule lowest_high ((m Int) (a (BitVec m)))
+  :args (a)
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a)))) (<= (ubv_to_int ($lowest_from a 0 n)) n))
+)
+
+; rule: lowest_inside
+; premises:
+; - F Bool: A bit-vector is not 0.
+; conclusion: The position of its lowest one is less than the width, as a bound.
+; sound: It has one.
+(declare-rule lowest_inside ((m Int) (a (BitVec m)))
+  :premises ((<= 1 (ubv_to_int a)))
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a))))
+      (<= (ubv_to_int ($lowest_from a 0 n)) (eo::add n -1)))
+)
+
+; rule: highest_inside
+; args:
+; - a (BitVec m): A bit-vector.
+; conclusion: The position of its highest one is less than the width, as a bound.
+; sound: It is less than that, or 0 if there is no one.
+(declare-rule highest_inside ((m Int) (a (BitVec m)))
+  :args (a)
+  :conclusion
+    (eo::define ((n ($bv_bitwidth (eo::typeof a))))
+      (<= (ubv_to_int ($highest_from a (eo::add n -1) n)) (eo::add n -1)))
+)
+
+; rule: lowest_value
+; args:
+; - a (BitVec m): A literal.
+; conclusion: What the position of its lowest one is.
+; sound: This looks at each bit.
+(declare-rule lowest_value ((m Int) (a (BitVec m)))
+  :args (a)
+  :conclusion
+    (eo::requires (eo::is_bin a) true
+      (eo::define ((n (eo::len a)))
+        (= ($lowest_from a 0 n) (eo::to_bin n ($lowest_of (eo::to_z a) 0 n)))))
+)
+
+; rule: highest_value
+; args:
+; - a (BitVec m): A literal.
+; conclusion: What the position of its highest one is.
+; sound: This looks at each bit.
+(declare-rule highest_value ((m Int) (a (BitVec m)))
+  :args (a)
+  :conclusion
+    (eo::requires (eo::is_bin a) true
+      (eo::define ((n (eo::len a)))
+        (= ($highest_from a (eo::add n -1) n) (eo::to_bin n ($highest_of (eo::to_z a) (eo::add n -1))))))
+)

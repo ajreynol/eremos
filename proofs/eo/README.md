@@ -149,11 +149,12 @@ $ cat bits.proof
 | [`Integers`](rules/Integers.eo) | `div`, `mod` and `to_int` |
 | [`Products`](rules/Products.eo) | products from bounds of their factors, squares, polynomials that are the same, and sums of products of inequalities |
 | [`Datatypes`](rules/Datatypes.eo), [`Arrays`](rules/Arrays.eo), [`Sets`](rules/Sets.eo) | the axioms of these theories |
-| [`Words`](rules/Words.eo) | bit-vectors as numbers, as sums modulo a power of two, and as bits, and operators whose arguments are given |
+| [`Words`](rules/Words.eo) | bit-vectors as numbers, as sums modulo a power of two, and as bits, sums of equations of them, and operators whose arguments are given |
+| [`Positions`](rules/Positions.eo) | a bit whose position is a term, and the positions of the lowest and the highest one |
 | [`Circuits`](rules/Circuits.eo) | the wires of each operator, the clauses of gates, and what follows from clauses |
 
-There are no rules yet for a bit whose position is a term, for bounds of real numbers that come from their products
-with others, and for strings. Only `read` knows the operators on strings, and computes them
+There are no rules yet for terms of a datatype that would contain themselves, for bounds of real numbers that come from
+their products with others, and for strings. Only `read` knows the operators on strings, and computes them
 if their arguments are given. The
 [plan](../../docs/plan.md#milestone-7-proof-output) says what comes next.
 

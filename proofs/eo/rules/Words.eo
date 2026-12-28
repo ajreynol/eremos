@@ -156,6 +156,65 @@
   :conclusion (= (ubv_to_int w) e)
 )
 
+; rule: number_modulo
+; args:
+; - E Bool: The equation of the number of a bit-vector and (mod e n).
+; conclusion: E holds.
+; sound: >
+;   n is 2 to the power of the width, and both are the same sum modulo this. The number
+;   of a bit-vector is not negative and less than n.
+(declare-rule number_modulo ((m Int) (w (BitVec m)) (e Int) (n Int))
+  :args ((= (ubv_to_int w) (mod e n)))
+  :requires ((n (eo::pow 2 ($bv_bitwidth (eo::typeof w)))) (($is_number_modulo w e) true))
+  :conclusion (= (ubv_to_int w) (mod e n))
+)
+
+; rule: field
+; args:
+; - E Bool: >
+;   The equation of the number of a bit-vector and (* i q) or (* i (mod q n)), where q
+;   is (div (ubv_to_int a) k). The bit-vector is a conjunction with a constant, a shift
+;   by a constant, or an extraction.
+; conclusion: E holds.
+; sound: >
+;   A mask with n - 1 at the bits from k on leaves a / k modulo n there. Shifting by a
+;   constant to the right gives a / k, and an extraction gives that modulo n.
+(declare-rule field ((m Int) (w (BitVec m)) (e Int))
+  :args ((= (ubv_to_int w) e))
+  :requires ((($is_field w e) true))
+  :conclusion (= (ubv_to_int w) e)
+)
+
+; rule: word_combination
+; premises:
+; - Es [:list]: Equations of bit-vectors.
+; args:
+; - G Bool: Another equation of bit-vectors of the same width, or the opposite of one.
+; - ws @List: An integer for each premise.
+; conclusion: G holds.
+; sound: >
+;   Each equation says that a difference is 0 modulo 2 to the power of the width. The
+;   difference of the sides of G is the sum of these, each times its number, and a number
+;   that is 0 for an equation and not 0 for the opposite of one.
+(declare-rule word_combination ((Es Bool) (G Bool) (ws @List))
+  :premise-list Es and
+  :args (G ws)
+  :requires ((($is_combination G Es ws) true))
+  :conclusion G
+)
+
+; rule: difference_of_bits
+; args:
+; - a (BitVec m): A bit-vector.
+; - c (BitVec m): A bit-vector.
+; conclusion: a - c is what only a has, minus what only c has.
+; sound: a is the sum of (bvand a c) and (bvand a (bvnot c)), and c the same the other way round.
+(declare-rule difference_of_bits ((m Int) (a (BitVec m)) (c (BitVec m)))
+  :args (a c)
+  :conclusion
+    (= (bvadd a (bvneg c)) (bvadd (bvand a (bvnot c)) (bvneg (bvand c (bvnot a)))))
+)
+
 ; rule: operator_number
 ; args:
 ; - E Bool: The equation of the number of a bit-vector and an integer.
@@ -197,6 +256,36 @@
   :args ((= (extract k k t) v))
   :requires ((($is_bit_number k t) true) (($operator_bit t k Fs) (eo::to_z v)))
   :conclusion (= (extract k k t) v)
+)
+
+; rule: bit_of_product
+; premises:
+; - Fs [:list]: What some of the lowest bits of a and b are.
+; args:
+; - E Bool: What a bit of the product is, (= (extract k k (bvmul a b)) v).
+; conclusion: E holds.
+; sound: >
+;   Let a be x modulo 2 to the power of i, and b be y modulo 2 to the power of j. If x ends
+;   with s zeros and y with t zeros, then the product is x * y modulo 2 to the power of
+;   the smaller one of i + t and j + s, and k is less than that.
+(declare-rule bit_of_product
+  ((Fs Bool) (m Int) (a (BitVec m)) (as (BitVec m) :list) (k Int) (v (BitVec 1)))
+  :premise-list Fs and
+  :args ((= (extract k k (bvmul a as)) v))
+  :requires ((($is_bit_number k a) true)
+    (($product_bit a ($second as) k Fs) (eo::to_z v)))
+  :conclusion (= (extract k k (bvmul a as)) v)
+)
+
+; rule: shift_inside
+; premises:
+; - F Bool: A shifted bit-vector is not 0.
+; conclusion: The distance is less than the width, as a bound.
+; sound: Shifting by the width or more leaves nothing.
+(declare-rule shift_inside ((m Int) (t (BitVec m)))
+  :premises ((<= 1 (ubv_to_int t)))
+  :conclusion
+    (<= (ubv_to_int ($distance t)) (eo::add ($bv_bitwidth (eo::typeof t)) -1))
 )
 
 ; rule: bit_of_number

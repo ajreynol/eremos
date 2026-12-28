@@ -133,11 +133,16 @@ def wordOfNode (index : Std.HashMap Node Nat) (nodes : Nat → Option Node) (get
   | .wordBinary .mul _, [a, b] =>
     let (x, y) := (get a, get b)
     if x.terms.isEmpty then y.scale x.const else if y.terms.isEmpty then x.scale y.const else .term i
-  | .wordBinary .shl w, [a, b] => match nodes b with
-    | some ⟨.word _ k, _⟩ => if k < w then (get a).scale (2 ^ k : Nat) else {}
+  | .wordBinary .shl w, [a, b] => match (get b).wrap w with
+    | ⟨k, []⟩ =>
+      let k := (k % (2 ^ w : Nat)).toNat
+      if k < w then (get a).scale (2 ^ k : Nat) else {}
     | _ => .term i
   | .concat w, [a, b] => (((get a).scale (2 ^ w : Nat)).add (exactWord nodes b)).orTerm i
   | .extract _ 0, [a] => get a
+  | .intToWord _, [a] => match nodes a with
+    | some ⟨.int k, _⟩ => { const := k }
+    | _ => .term i
   | _, _ => exactWord nodes i
 
 /-- The index of a node, which is added if there is none. -/
@@ -383,6 +388,12 @@ def congruence (edges : Edges) (a b : Nat) : M Nat := do
   for (x, y) in if m.op == .member then pairs.reverse else pairs do
     -- The same pair is only needed once in a row, because the rule looks for it where terms differ.
     if x != y then premises := (← connect edges x y) :: premises
+  -- These two are not operators of SMT-LIB. They are printed as terms that are too large for the rule.
+  let own : Option String := match m.op with
+    | .wordUnary .lowest _ => some "same_lowest"
+    | .wordUnary .highest _ => some "same_highest"
+    | _ => none
+  if let some rule := own then return ← say rule (.holds (← mkEq a b) true) premises
   say "cong" (.holds (← mkEq a b) true) premises [.fact (.holds (← mkEq a b) true)]
 
 /-- Say that a term is a literal, because it is at most and at least that. -/
@@ -404,9 +415,27 @@ def pin (t k : Nat) (premises : List Nat) : M Nat := do
   | some (.word _) => say "pin_word" e premises [.fact e]
   | _ => say "pin" e premises
 
+/-- Say that two bit-vectors are equal because they are the same sum. -/
+def sameWord (a b : Nat) : M Nat := do
+  let some (.word w) ← sortOf a | failure
+  let words := (← get).words
+  unless ((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w == {} do failure
+  let e := Fact.holds (← mkEq a b) true
+  say "same_word" e [] [.fact e]
+
+/-- The literal that a bit-vector is because it is the same sum. -/
+def constant (t : Nat) : M (Nat × Edges) := do
+  let some (.word w) ← sortOf t | failure
+  let sum := ((← get).words.getD t (.term t)).wrap w
+  unless sum.terms.isEmpty do failure
+  let k ← mkNode (.word w (sum.const % (2 ^ w : Nat)).toNat) []
+  let e ← mkEq t k
+  return (k, [(t, k, ← say "same_word" (.holds e true) [] [.fact (.holds e true)])])
+
 /-- The literal that a term is known to be, and an equation with that, unless the term is one. -/
 def pinned (t : Nat) : M (Nat × Edges) := do
   if ← isLiteral t then return (t, [])
+  if let some found ← (some <$> constant t) <|> return none then return found
   let known := (← factsAt t).map (·.1)
   let equal (op : Op) (rule : String) (premises : List Nat) (args : Nat → List Arg) : M (Nat × Edges) := do
     let k ← mkNode op []
@@ -664,11 +693,33 @@ def numbers (line : Nat) : M Nat := do
   let e := Fact.holds (← mkEq (← mkNode .wordToInt [a]) (← mkNode .wordToInt [b])) true
   say "cong" e [line] [.fact e]
 
+/-- Put the numbers of the arguments for those of operators on bit-vectors that the checker sees as sums. Each
+equation comes with the number that it is multiplied with. -/
+partial def unfolded (y : Quotient) (added : Weights := []) : M (Quotient × Weights) := do
+  if added.length > 100 then return (y, added)
+  for (t, c) in y.sum.terms do
+    if let some n ← node t then
+      let more : Option Nat ← (do
+        let e ← match n with
+          | ⟨.zeroExtend _, [a]⟩ => mkNode .wordToInt [a]
+          | ⟨.concat w, [a, b]⟩ =>
+            mkNode .add [← mkNode .mul [← mkNode (.int (2 ^ w : Nat)) [], ← mkNode .wordToInt [a]], ← mkNode .wordToInt [b]]
+          | _ => failure
+        let same := Fact.holds (← mkEq (← mkNode .wordToInt [t]) e) true
+        return some (← say "operator_number" same [] [.fact same])) <|> return none
+      if let some line := more then
+        let (x, _) ← inequalityOf (← factOf line)
+        let c : Rat := mkRat c y.den
+        return ← unfolded (y.add (x.sum.scale c)) ((line, c) :: added)
+  return (y, added)
+
 /-- What a line has to be multiplied with to be `w` times an inequality of the checker. -/
 def weigh (line : Nat) (checked : Linear) (w : Rat) : M Weights := do
   let line ← numbers line
   let (x, isEquation) ← inequalityOf (← factOf line)
   let y ← if isEquation then pure x else x.round
+  let (z, added) ← unfolded y.sum
+  let y := { y with sum := z }
   -- Terms can be the same here that are different for the checker.
   let mut sum : Quotient := .const checked.const
   for (i, a) in checked.terms do sum := sum.add ((← sumOf i).scale a)
@@ -682,7 +733,8 @@ def weigh (line : Nat) (checked : Linear) (w : Rat) : M Weights := do
       return mkRat a sum.den / mkRat b x.den
   let r ← ratio y.sum
   -- An equation is not rounded. If that matters, it has to be made an inequality first.
-  if !isEquation || number y.sum * r == number sum then return [(line, w * r)]
+  if !isEquation || number y.sum * r == number sum then
+    return (line, w * r) :: added.map fun (i, c) => (i, w * r * c)
   let .holds e _ ← factOf line | failure
   let some ⟨.eq, [a, b]⟩ ← node e | failure
   let op := if (← sortOf a) == some .real then .realLe else .le
@@ -781,6 +833,10 @@ partial def source (p : Problem) (t : Tables) (get : Nat → Dom) (w : Rat) (s :
     | some ⟨.eq, _⟩ => weigh (← need (.holds i true)) x w
     | some ⟨.ite, [c, _, _]⟩ => weigh (← branch i ((get c).itv.isTrue)).2 x w
     | some ⟨.div k, [a]⟩ => weigh (← divided i a k upper) x w
+    | some ⟨.wordLt, _⟩ => weigh (← need (.holds i ((get i).itv.isTrue))) x w
+    | some ⟨.wordBinary .and _, [a, b]⟩ => weigh (← ordered i (if upper then a else b)) x w
+    | some ⟨.wordBinary .or _, [a, b]⟩ => weigh (← ordered (if upper then a else b) i) x w
+    | some ⟨.wordBinary .urem _, [a, _]⟩ | some ⟨.wordBinary .lshr _, [a, _]⟩ => weigh (← ordered i a) x w
     | _ => failure
   | .multiple i k first _ => do
     let some ⟨.mul, [a, b]⟩ ← node i | failure
@@ -815,6 +871,10 @@ partial def source (p : Problem) (t : Tables) (get : Nat → Dom) (w : Rat) (s :
     weigh line x.tighten w
   | .zero => return []
 where
+  /-- The number of a bit-vector is at most that of another one because of the operator. -/
+  ordered (a b : Nat) : M Nat := do
+    let le := Fact.holds (← mkNode .le [← mkNode .wordToInt [a], ← mkNode .wordToInt [b]]) true
+    say "word_order" le [] [.fact le]
   /-- A line that says the inequality of a source, and not that of an equation. -/
   single (s : Source) : M Nat := do
     let some x := inequality p t.sorts t.linears get s | failure
@@ -1389,7 +1449,31 @@ end KnownBit
 def bitOf (t k : Nat) : M KnownBit := do
   if let some ⟨.word _ n, _⟩ ← node t then return (some (n.testBit k), [])
   let known (b : Bool) : M KnownBit := attempt do return (some b, [← need (.bit t k b)])
-  known true <|> known false <|> return (none, [])
+  let ofConstant : M KnownBit := attempt do
+    let (c, edges) ← constant t
+    let some ⟨.word _ n, _⟩ ← node c | failure
+    return (some (n.testBit k), [← transferBit (← connect edges t c) t c k (n.testBit k)])
+  known true <|> known false <|> ofConstant <|> return (none, [])
+where
+  transferBit (equation t c k : Nat) (b : Bool) : M Nat := do
+    let source ← need (.bit c k b)
+    say "move" (.bit t k b) [equation, source] [.fact (.bit t k b)]
+
+/-- What the rule `bit_of_product` says of a bit of a product. -/
+def productBit (a b k : Nat) : M (Bool × List Nat) := do
+  let low (t : Nat) : M (Nat × Nat × List Nat) := do
+    let mut (count, number, lines) := (0, 0, [])
+    for j in List.range (k + 1) do
+      if count == j then
+        let (v, more) ← bitOf t j
+        if let some v := v then
+          count := j + 1
+          number := number + if v then 2 ^ j else 0
+          lines := lines ++ more
+    return (count, number, lines)
+  let ((i, x, first), (j, y, second)) := (← low a, ← low b)
+  unless k < i + Bits.trailing j y && k < j + Bits.trailing i x do failure
+  return ((x * y).testBit k, first ++ second)
 
 /-- What the program `$operator_bit` of the signature says of a bit of an operator. -/
 def operatorBit (n : Node) (k : Nat) : M KnownBit := do
@@ -1441,21 +1525,96 @@ def bitsAbove (n : Node) (t k : Nat) : M (List Nat) := do
     return if s ≤ k then [k - s] else []
   | _ => return [k]
 
+/-- Say what bit `k` of `x` is because of bits of `y` and of the sum `i` of both: `x` is `~(~i + y)`. -/
+def differenceBit (i x y w k : Nat) (b : Bool) : M Nat := attempt do
+  let before := (← get).assumed
+  let inverse ← mkNode (.wordUnary .not w) [i]
+  let sum := Node.mk (.wordBinary .add w) [inverse, y]
+  let s ← mkNode sum.op sum.args
+  let result ← mkNode (.wordUnary .not w) [s]
+  let same ← sameWord x result
+  for j in List.range (k + 1) do
+    if let (some v, lines) ← bitOf i j then
+      let g := Fact.bit inverse j !v
+      assume g (← say "bit" g lines [.fact g])
+  let (some v, lines) ← operatorBit sum k | failure
+  unless v != b do failure
+  let (g, h) := (Fact.bit s k v, Fact.bit result k b)
+  let line ← say "bit" h [← say "bit" g lines.eraseDups [.fact g]] [.fact h]
+  modify fun s => { s with assumed := before }
+  transferLine same (.bit x k b) line
+
+/-- Say a fact because of the lowest or highest number that a bit-vector can be: a bit has a value if all numbers
+with the other one are too large or too small, and so on for the lower bits. -/
+def byOrder (f : Fact) : M Nat := attempt do
+  let some (.word w) ← sortOf f.term | failure
+  let t := f.term
+  let before := (← get).assumed
+  let known (b : Bool) (k : Nat) : M Bool := return (← (some <$> attempt (need (.bit t k b))) <|> return none).isSome
+  let bounds := (← factsAt t).map (·.1)
+  let low : Int := (bounds.findSome? fun | .least _ n => some n | _ => none).getD 0
+  let high : Int := (bounds.findSome? fun | .most _ n => some n | _ => none).getD (2 ^ w - 1 : Nat)
+  let mut goes := true
+  for k in (List.range w).reverse do
+    if goes then
+      unless (← known true k) || (← known false k) do
+        let decide (b : Bool) : M Nat := refuting (.bit t k b) fun start => supposing (.bit t k !b) start do
+          if b then sayFalse "clash" [← need (.most t (low - 1)), ← need (.least t low)]
+          else sayFalse "clash" [← need (.least t (high + 1)), ← need (.most t high)]
+        let one (b : Bool) : M (Option (Bool × Nat)) := attempt (return some (b, ← decide b))
+        let found ← one true <|> one false <|> return none
+        match found with
+        | some (b, line) => assume (.bit t k b) line
+        | none => goes := false
+  let line ← need f
+  modify fun s => { s with assumed := before }
+  return line
+
+/-- Say a fact about a bit-vector that is the same sum as a literal. -/
+def ofConstant (f : Fact) : M Nat := attempt do
+  let (k, edges) ← constant f.term
+  transferLine (← connect edges f.term k) f (← need (f.on k))
+
 /-- Say what a bit is, or a bound of the number that follows from bits. -/
 partial def explainBits (i : Nat) (n : Node) (f : Fact) : M Nat := do
   match f with
   | .bit t k b =>
     if t == i then
-      let (some v, lines) ← operatorBit n k | failure
-      unless v == b do failure
-      say "bit" f lines.eraseDups [.fact f]
+      if let ⟨.wordBinary .mul _, [x, y]⟩ := n then
+        let ofLowest : M Nat := attempt do
+          let (v, lines) ← productBit x y k
+          unless v == b do failure
+          say "bit_of_product" f lines.eraseDups [.fact f]
+        return ← ofLowest <|> asShift n
+      let ofArguments : M Nat := do
+        let (some v, lines) ← operatorBit n k | failure
+        unless v == b do failure
+        say "bit" f lines.eraseDups [.fact f]
+      ofArguments <|> do
+        -- Many bits of the result are the same bit of the argument.
+        let ⟨.signExtend w _, [a]⟩ := n | failure
+        if ← isLiteral a then failure
+        let g := Fact.bit a (min k (w - 1)) b
+        say "bit" f [← explainBits i n g] [.fact f]
     else
-      refuting f fun start => supposing f.opposite start do
+      if let ⟨.wordBinary .mul w, [x, y]⟩ := n then
+        -- An odd factor can be undone.
+        let undone : M Nat := attempt do
+          let some ⟨.word _ c, _⟩ ← node (if t == x then y else x) | failure
+          let d ← mkNode (.word w (inverse w c)) []
+          let m := Node.mk (.wordBinary .mul w) [i, d]
+          let j ← mkNode m.op m.args
+          transferLine (← sameWord t j) f (← explainBits j m (f.on j))
+        return ← asShift n <|> undone
+      let ofResult : M Nat := attempt <| refuting f fun start => supposing f.opposite start do
         firstOf <| (← bitsAbove n t k).map fun j => do
           let (some v, lines) ← operatorBit n j | failure
           let g := Fact.bit i j v
           let other ← need g.opposite
           sayFalse "clash" [← say "bit" g lines.eraseDups [.fact g], other]
+      ofResult <|> do
+        let ⟨.wordBinary .add w, [x, y]⟩ := n | failure
+        differenceBit i t (if t == x then y else x) w k b
   | .least t _ | .most t _ =>
     let some (.word w) ← sortOf t | failure
     let one := f matches .least ..
@@ -1473,6 +1632,18 @@ partial def explainBits (i : Nat) (n : Node) (f : Fact) : M Nat := do
     unless bound ≤ sum do failure
     say "number_of_bits" f lines.reverse [.fact f]
   | _ => failure
+where
+  /-- A product with a power of two moves all bits. -/
+  asShift (n : Node) : M Nat := attempt do
+    let ⟨.wordBinary .mul w, [x, y]⟩ := n | failure
+    let shifted (a b : Nat) : M Nat := attempt do
+      let some ⟨.word _ c, _⟩ ← node b | failure
+      let some s := exponent? c | failure
+      let m := Node.mk (.wordBinary .shl w) [a, ← mkNode (.word w s) []]
+      let j ← mkNode m.op m.args
+      let same ← sameWord i j
+      through i j f (transferLine same) (explainBits j m)
+    shifted x y <|> shifted y x
 
 /-- Say something about an operator on bit-vectors, or about its arguments. -/
 partial def explainWord (i : Nat) (n : Node) (f : Fact) : M Nat := do
@@ -1487,7 +1658,42 @@ partial def explainWord (i : Nat) (n : Node) (f : Fact) : M Nat := do
       let same ← congruence edges i j
       through i j f (transferLine same) (explainWord j m)
     firstOf (replaced false :: if op matches .mul then [replaced true] else [])
-  firstOf [explainNumber i n f, explainBits i n f, known]
+  -- Nothing is left after shifting by the width.
+  let inside : M Nat := do
+    let (⟨.wordBinary op w, [_, b]⟩, .most t m) := (n, f) | failure
+    unless t == b && w - 1 ≤ m && (op matches .shl | .lshr) do failure
+    let line ← say "shift_inside" (.most b (w - 1 : Nat)) [← need (.least i 1)]
+    if m == (w - 1 : Nat) then return line else say "weaken" f [line] [.fact f]
+  firstOf [explainNumber i n f, explainBits i n f, inside, known]
+
+/-- Say what the operators for the lowest and the highest bit that is one always say about their result. -/
+def explainEnd (i : Nat) (n : Node) (f : Fact) : M Nat := do
+  let (op, w, a) ← match n with
+    | ⟨.wordUnary .lowest w, [a]⟩ => pure ("lowest", w, a)
+    | ⟨.wordUnary .highest w, [a]⟩ => pure ("highest", w, a)
+    | _ => failure
+  unless f.term == i do failure
+  let bound (k : Nat) (rule : String) (premises : List Nat) (args : List Arg) : M Nat := do
+    if let .most _ m := f then
+      let line ← say rule (.most i k) premises args
+      if m == k then return line
+      if (k : Int) < m then return ← say "weaken" f [line] [.fact f]
+    failure
+  let value : M Nat := do
+    let (k, edges) ← pinned a
+    let some ⟨.word _ x, _⟩ ← node k | failure
+    let j ← mkNode n.op [k]
+    let position := if op == "lowest" then lowestFrom x 0 w else x.log2
+    let v ← mkNode (.word w position) []
+    let e := Fact.holds (← mkEq j v) true
+    let line ← say (op ++ "_value") e [] [.term k]
+    let mut same : Edges := [(j, v, line)]
+    if i != j then same := (i, j, ← congruence edges i j) :: same
+    transfer (← connect same i v) f v
+  let inside : M Nat := do
+    if op == "highest" then bound (w - 1) "highest_inside" [] [.term a]
+    else bound (w - 1) "lowest_inside" [← need (.least a 1)] []
+  firstOf [value, inside, if op == "lowest" then bound w "lowest_high" [] [.term a] else failure]
 
 /-- The literal for a value. -/
 def literalOf : Val → Option Op
@@ -1543,7 +1749,7 @@ def explainNode (i : Nat) (n : Node) (f : Fact) : M Nat := do
   | ⟨.or, [a, b]⟩ => explainJunction false i a b f
   | ⟨.eq, [a, b]⟩ => explainEquation i a b f
   | ⟨.ite, [c, a, b]⟩ => explainChoice i c a b f
-  | n => firstOf [need f, explainArithmetic i n f, evaluated i n f, explainWord i n f]
+  | n => firstOf [need f, explainArithmetic i n f, evaluated i n f, explainEnd i n f, explainWord i n f]
 
 /-- Why some terms cannot have the values that they are known to have: something that is known of one of them is
 wrong because of the others. -/
@@ -1626,10 +1832,10 @@ def explain (p : Problem) (t : Tables) (get : Nat → Dom) (r : Reason) (f : Opt
   match r, f with
   | .node i, some f =>
     let some n := p.nodes[i]? | failure
-    explainAny i n f
+    explainAny i n f <|> byOrder f <|> ofConstant f
   | .node i, none =>
     let some n := p.nodes[i]? | failure
-    contradiction (i :: n.args) (explainNode i n) <|> notInteger n i
+    firstOf [contradiction (i :: n.args) (explainNode i n), notInteger n i, notMultiple n i]
   | .linear weights, f => explainLinear p t get weights f
   | .real weights, none => explainReal p t get weights
   | .product weights, none => explainProducts p t get weights
@@ -1659,10 +1865,37 @@ where
     unless last < first do failure
     sayFalse "clash" [← linear (.least a first) (← bound i false), ← linear (.most a (first - 1)) (← bound i true)]
 
+  /-- No multiple of a number is between the bounds of a product. -/
+  notMultiple (n : Node) (i : Nat) : M Nat := do
+    let ⟨.mul, [a, b]⟩ := n | failure
+    let without (x y : Nat) : M Nat := attempt do
+      let (c, _) ← pinned x
+      let some ⟨.int k, _⟩ ← node c | failure
+      if k == 0 then failure
+      let (low, high) := ((← endOf i false).1 / (k : Rat), (← endOf i true).1 / (k : Rat))
+      let (first, last) := if 0 < k then (low.ceil, high.floor) else (high.ceil, low.floor)
+      unless last < first do failure
+      sayFalse "clash" [← explainNode i n (.least y first), ← explainNode i n (.most y (first - 1))]
+    without a b <|> without b a
+
 /-- Whether there is a contradiction in what is known now. -/
 def isRefuted : M Bool := return (← get).refuted.isSome
 
 def refute (line : Nat) : M Unit := modify fun s => { s with refuted := s.refuted <|> some line }
+
+/-- End the refutation if a fact about a literal, or about a sum of literals, is wrong. No fact says what these are. -/
+def clashWithValue (f : Fact) : M Unit := attempt do
+  let t := f.term
+  let value : M Nat ← if ← isLiteral t then pure (need f.opposite) else
+    match ← sortOf t with
+    | some (.word _) => pure (ofConstant f.opposite)
+    | some .int | some .real =>
+      if (← sumOf t).const?.isNone then failure
+      pure (linear f.opposite [])
+    | _ => failure
+  let known ← factsAt t
+  let some (_, line) := known.find? (·.1 == f) | failure
+  refute (← sayFalse "clash" [line, ← value])
 
 /-- Apply a cover: leave out the members that cannot hold. -/
 def applyCover (j : Nat) : M Unit := do
@@ -1716,6 +1949,7 @@ def shrink (p : Problem) (t : Tables) (r : Reason) : M Unit := do
         let g ← canonical f
         unless (← factsAt g.term).any (·.1.implies g) do
           learn f (← explain p t doms r (some f) <|> missing (.fact (← canonical f)) why)
+        if !(← isRefuted) then clashWithValue g <|> pure ()
         if ← isRefuted then return
       meet i d
   -- Two facts can exclude each other in a way that only the domains show.
@@ -1771,6 +2005,140 @@ def bySums (e : Nat) (v : Bool) : M Nat := do
   unless difference.terms.isEmpty && v == (difference.const == 0) do failure
   let f := Fact.holds e v
   say (if v then "same_word" else "different_words") f [] [.fact f]
+
+/-- Say an equation of two bit-vectors, or its opposite, because of others. Each line has the number that it is
+multiplied with. -/
+def combination (e : Nat) (v : Bool) (premises : List (Nat × Int)) : M Nat := do
+  let difference (e : Nat) : M (Linear × Nat) := do
+    let some ⟨.eq, [a, b]⟩ ← node e | failure
+    let some (.word w) ← sortOf a | failure
+    let words := (← get).words
+    return ((words.getD a (.term a)).sub (words.getD b (.term b)), w)
+  let (goal, w) ← difference e
+  let mut sum := goal
+  for (line, k) in premises do
+    let .holds i true ← factOf line | failure
+    let (x, v) ← difference i
+    if v != w then failure
+    sum := sum.sub (x.scale k)
+  let rest := sum.wrap w
+  unless rest.terms.isEmpty && v == (rest.const == 0) do failure
+  say "word_combination" (.holds e v) (premises.map (·.1)) [.fact (.holds e v), .numbers (premises.map fun (_, k) => (k : Rat))]
+
+/-- Say the bits of a bit-vector that its operators and the literals below them determine, from the lowest one on. -/
+partial def structuralBit (t k : Nat) : M KnownBit := do
+  if let (some v, lines) ← bitOf t k then return (some v, lines)
+  let some n ← node t | failure
+  let shift (b : Nat) : M Nat := do
+    let some ⟨.word _ s, _⟩ ← node b | failure
+    return s
+  let below : List (Nat × Nat) ← match n with
+    | ⟨.wordUnary .not _, [a]⟩ => pure [(a, k)]
+    | ⟨.wordBinary .and _, [a, b]⟩ | ⟨.wordBinary .or _, [a, b]⟩ | ⟨.wordBinary .xor _, [a, b]⟩ => pure [(a, k), (b, k)]
+    | ⟨.concat w, [a, b]⟩ => pure [if k < w then (b, k) else (a, k - w)]
+    | ⟨.extract _ l, [a]⟩ => pure [(a, k + l)]
+    | ⟨.zeroExtend _, [a]⟩ =>
+      let some (.word w) ← sortOf a | failure
+      pure (if k < w then [(a, k)] else [])
+    | ⟨.wordBinary .shl _, [a, b]⟩ => do
+      let s ← shift b
+      pure (if k < s then [] else [(a, k - s)])
+    | ⟨.wordBinary .lshr w, [a, b]⟩ => do
+      let s ← shift b
+      pure (if k + s < w then [(a, k + s)] else [])
+    | _ => failure
+  for (a, j) in below do
+    let _ ← (some <$> structuralBit a j) <|> return none
+  let (some v, lines) ← operatorBit n k | return (none, [])
+  let f := Fact.bit t k v
+  let line ← say "bit" f lines.eraseDups [.fact f]
+  assume f line
+  return (some v, [line])
+
+/-- Compute again which sum a bit-vector is, with all conjunctions that the signature has in it. -/
+partial def refreshWord (t : Nat) : M Unit := do
+  let some n ← node t | return
+  unless n.op matches .wordUnary .. | .wordBinary .. | .concat .. | .extract .. do return
+  for a in n.args do refreshWord a
+  if let ⟨.wordBinary op w, [a, b]⟩ := n then
+    if a != b && (op matches .or | .xor) then let _ ← mkNode (.wordBinary .and w) [a, b]
+  modify fun s =>
+    let word := wordOfNode s.index (s.nodes[·]?) (fun a => s.words.getD a (.term a)) t n
+    { s with words := s.words.setIfInBounds t word }
+
+/-- Say an equation of two sums of bit-vectors where a disjunction adds, because no bit is one on both sides. -/
+def disjointSums (e : Nat) : M Nat := attempt do
+  let some ⟨.eq, [a, b]⟩ ← node e | failure
+  let some (.word w) ← sortOf a | failure
+  refreshWord a
+  refreshWord b
+  let words := (← get).words
+  let before := (← get).assumed
+  let mut premises := []
+  for (t, k) in (((words.getD a (.term a)).sub (words.getD b (.term b))).wrap w).terms do
+    let some ⟨.wordBinary .and _, _⟩ ← node t | failure
+    let mut lines := []
+    for j in List.range w do
+      let (some false, more) ← structuralBit t j | failure
+      lines := more ++ lines
+    let zero := Fact.most t 0
+    assume zero (← say "number_of_bits" zero lines [.fact zero])
+    let (_, [(_, _, line)]) ← pinned t | failure
+    premises := (line, k) :: premises
+  modify fun s => { s with assumed := before }
+  combination e true premises
+
+/-- Why a cover about the bit of an operator holds: a rule, with the cover and more arguments. The fact about this
+bit comes first in it. -/
+def explainPosition (p : Problem) (c : Cover) (members : List Fact) (b : Position) : M (Nat × List Fact) := do
+  let whole (rule : String) (members : List Fact) (args : List Arg) : M (Nat × List Fact) :=
+    return (← push (.step rule (.cover members) [] args), members)
+  match b with
+  | .bit n parts =>
+    let some (w, u, _) := bitAt p n | failure
+    let some f := members.find? (·.term == n) | failure
+    let members := f :: members.filter (· != f)
+    let say (rule : String) (terms : List Nat) := whole rule members (.says (.cover members) :: terms.map .term)
+    let words := (← get).words
+    let sum (a : Nat) : Linear := words.getD a (.term a)
+    let isSum (x : Linear) : Bool := ((sum u).sub x).wrap w == {}
+    let argument (x : Nat) : M Nat := do
+      let some (_, a, _) := bitAt p x | failure
+      return a
+    let isWord (k : Nat) : Bool := p.nodes[k]?.any fun n => n.op matches .word ..
+    if ((sum u).wrap w).terms.isEmpty && parts.isEmpty then return ← say "bit_at" []
+    match p.nodes[u]?, parts with
+    | some ⟨.wordBinary .and _, _⟩, [_, _] | some ⟨.wordBinary .or _, _⟩, [_, _]
+    | some ⟨.wordBinary .xor _, _⟩, [_, _] | some ⟨.ite, _⟩, [_, _] => say "bit_at" []
+    | some ⟨.wordBinary .shl _, [a, o]⟩, [_, _] => say "bit_moved_up" [a, o]
+    | some ⟨.wordBinary .lshr _, [a, o]⟩, [_, _] => say "bit_moved_down" [a, o]
+    | some ⟨.wordBinary .urem _, _⟩, [_, _, k] => if isWord k then say "bit_of_remainder" [k] else failure
+    | some ⟨.wordBinary .udiv _, [a, _]⟩, [_, _, k] => if isWord k then say "bit_moved_down" [a, k] else failure
+    | _, [x] =>
+      let a ← argument x
+      if isSum (({ const := -1 } : Linear).sub (sum a)) then say "bit_of_inverse" [a] else failure
+    | _, [x, _, k] =>
+      let a ← argument x
+      let some ⟨.word _ m, _⟩ := p.nodes[k]? | failure
+      if m < w && isSum ((sum a).scale (2 ^ m : Nat)) then say "bit_moved_up" [a, k] else failure
+    | _, [x, _, _, _] =>
+      let a ← argument x
+      if isSum ((sum a).sub { const := 1 }) then say "bit_of_predecessor" [a]
+      else if isSum ((sum a).scale (-1)) then say "bit_of_negative" [a]
+      else failure
+    | _, _ => failure
+  | .below n .. | .above n .. =>
+    let some (_, u, j) := bitAt p n | failure
+    whole (if b matches .below .. then "bit_below" else "bit_above") members [.term u, .term j]
+  | .order _ n m =>
+    let (some (_, a, _), some (_, b, _)) := (bitAt p n, bitAt p m) | failure
+    whole "bit_order" members [.says (.cover members), .term a, .term b]
+  | .agree n m e =>
+    let some ⟨.eq, [a, b]⟩ := p.nodes[e]? | failure
+    sayCover c members do
+      let same ← congruence [(a, b, ← need (.holds e true))] n m
+      let some f := members.find? (·.term == n) | failure
+      refute (← sayFalse "clash" [← transfer same f m, ← need f.opposite])
 
 /-- Say why an axiom holds. -/
 def explainAxiom (p : Problem) (t : Tables) (c : Cover) (a : Axiom) (members : List Fact) : M (Nat × List Fact) := do
@@ -1840,13 +2208,53 @@ def explainAxiom (p : Problem) (t : Tables) (c : Cover) (a : Axiom) (members : L
       let line ← say "all_distinct" d premises.reverse [.fact d]
       refute (← sayFalse "clash" [line, ← need d.opposite])
     | ⟨.eq, [a, b]⟩, _ => firstOf [words c i a b members, order c i a b, constants i a b, rebuilt c i a b,
-        polynomials i a b members, wordSums i members]
-    | ⟨.le, _⟩, [f] | ⟨.realLe, _⟩, [f] | ⟨.wordLt, _⟩, [f] => single (linear f [])
-    | ⟨.wordBinary _ _, _⟩, [.holds e true] =>
-      wordSums e members
+        polynomials i a b members, wordSums i members, modulo i a b members, disjoint i members]
+    | ⟨.le, _⟩, [f] | ⟨.realLe, _⟩, [f] => single (linear f [])
+    | ⟨.wordLt, _⟩, [f] => single (linear f [] <|> explainNode i n f)
+    | ⟨.wordBinary _ _, _⟩, [.holds e true] => firstOf [wordSums e members, field n members]
+    | ⟨.extract .., _⟩, _ => field n members
+    | ⟨.wordUnary .lowest _, [a]⟩, _ => whole "bit_lowest" [.term a]
+    | ⟨.wordUnary .highest _, [a]⟩, _ => whole "bit_highest" [.term a]
+    | ⟨.wordBinary .add _, _⟩, [.holds test false, .holds e true] => sayCover c members do
+      let line ← need (.holds test true)
+      let direct := [1, -1].map fun k => combination e true [(line, k)]
+      -- The bits that only one of the two has.
+      let split : M Nat := do
+        let some ⟨.eq, [i, _]⟩ := p.nodes[e]? | failure
+        let some ⟨.wordBinary .add w, [a, m]⟩ := p.nodes[i]? | failure
+        let some ⟨.wordUnary .neg _, [c]⟩ := p.nodes[m]? | failure
+        let only (a c : Nat) : M Nat := do mkNode (.wordBinary .and w) [a, ← mkNode (.wordUnary .not w) [c]]
+        let rest ← mkNode (.wordBinary .add w) [← only a c, ← mkNode (.wordUnary .neg w) [← only c a]]
+        let both ← say "difference_of_bits" (.holds (← mkEq i rest) true) [] [.term a, .term c]
+        combination e true [(both, 1), (line, -1)]
+      refute (← sayFalse "clash" [← firstOf (direct ++ [split]), ← need (.holds e false)])
     | _, _ => failure
+  | .position b, _ => explainPosition p c members b
+  | .combine _ e others, _ => sayCover c members do
+    let v := members.contains (.holds e true)
+    let premises ← others.mapM fun (i, k) => return (← need (.holds i true), k)
+    refute (← sayFalse "clash" [← combination e v premises, ← need (.holds e !v)])
   | _, _ => failure
 where
+  /-- Consecutive bits as a quotient and a remainder. -/
+  field (n : Node) (members : List Fact) : M (Nat × List Fact) := do
+    let [f] := members | failure
+    if (fieldOf (← get).words n).isNone then failure
+    return (← say "field" f [] [.fact f], members)
+  /-- The number of a bit-vector as a remainder. -/
+  modulo (i a b : Nat) (members : List Fact) : M (Nat × List Fact) := do
+    unless members == [.holds i true] do failure
+    let (some ⟨.wordToInt, [x]⟩, some ⟨.mod _, [s]⟩) := (← node a, ← node b) | failure
+    let some (.word w) ← sortOf x | failure
+    let sum ← sumOf s
+    unless sum.den == 1 do failure
+    let { nodes, words, .. } ← get
+    let mut flat : Linear := { const := sum.sum.const }
+    for (y, k) in sum.sum.terms do
+      let some (.word v) ← sortOf y | failure
+      flat := flat.add ((if v == w then words.getD y (.term y) else exactWord (nodes[·]?) y).scale k)
+    unless ((words.getD x (.term x)).sub flat).wrap w == {} do failure
+    return (← say "number_modulo" (.holds i true) [] [.fact (.holds i true)], members)
   /-- Two formulas that a rule says are equal. -/
   equivalent (c : Cover) (members : List Fact) (i j : Nat) (rule : Fact → M Nat) : M (Nat × List Fact) := do
     let line ← rule (.holds (← mkEq i j) true)
@@ -1891,7 +2299,7 @@ where
         let isFirst := members.any (·.term == j)
         let e ← numbers (← need (.holds i true))
         let line ← need (.holds (if isFirst then j else k) isWord)
-        refute (← sumFalse [(line, scale), (e, if isFirst then 1 else -1)])
+        refute (← sumFalse [(line, scale), (e, if isFirst != isWord then 1 else -1)])
   /-- An equation of two sums that have the same terms. -/
   constants (i a b : Nat) : M (Nat × List Fact) := do
     let [f] := members | failure
@@ -1917,6 +2325,9 @@ where
     return (← say "same_polynomial" (.holds i true) [] [.fact (.holds i true)], members)
 
   /-- An equation of two bit-vectors that differ by a number. -/
+  disjoint (i : Nat) (members : List Fact) : M (Nat × List Fact) := do
+    unless members == [.holds i true] do failure
+    return (← disjointSums i, members)
   wordSums (i : Nat) (members : List Fact) : M (Nat × List Fact) := do
     let [.holds e v] := members | failure
     if e != i then failure

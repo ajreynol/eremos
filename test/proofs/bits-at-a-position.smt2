@@ -1,0 +1,11 @@
+; The position of a bit is a term here, and the width is too large to try all of them.
+(set-logic QF_BV)
+(declare-const x (_ BitVec 64))
+(declare-const y (_ BitVec 64))
+(declare-const j (_ BitVec 64))
+(declare-const s (_ BitVec 64))
+(define-fun bit ((a (_ BitVec 64)) (i (_ BitVec 64))) (_ BitVec 1) ((_ extract 0 0) (bvlshr a i)))
+(assert (bvult j s))
+(assert (= (bit (bvor (bvshl x s) (bvand y (bvsub (bvshl #x0000000000000001 s) #x0000000000000001))) j) (bvnot (bit y j))))
+(assert (bvult s #x0000000000000040))
+(check-sat)
