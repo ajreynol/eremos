@@ -8,11 +8,54 @@ The [driver](../Eremos/Solve.lean) checks the sorts and [prepares the problem](.
 once. For example, it recognizes a sum of weighted bits as the integer value of a bit-vector. All three
 engines see the same graph of terms and assertions.
 
-| Engine | How it searches | What it can return |
-| --- | --- | --- |
-| [Repair](../Eremos/Repair.lean) | Starts with values for the constants and changes one at a time to satisfy more assertions. | A candidate model |
-| [Cover](../Eremos/Cover/Engine.lean) | Narrows the possible values of terms, splits into cases and learns which combinations of facts lead to a contradiction. | A candidate model, a certified model or a refutation |
-| [Circuit](../Eremos/Circuit/Engine.lean) | Builds Boolean circuits and uses conflict-driven clause learning (CDCL) with theory reasoning. | A candidate model or a refutation |
+```text
+SMT-LIB → Reader → Prepared problem
+                         │
+                         ▼
+                      Repair ──── accepted model ───────────► sat
+                         │ no answer
+                         ▼
+                      Cover ───── accepted evidence ────────► sat or unsat
+                         │ no answer
+                         ▼
+                      Circuit ─── accepted evidence ────────► sat or unsat
+                         │ no answer
+                         ▼
+                 Any engines left? ── no ───────────────────► unknown
+                         │ yes
+                         ▼
+              Next round or one final turn
+```
+
+The downward arrows show **control flow**. When Repair gives up, Cover gets the prepared problem
+without any of Repair's guesses. Later rounds skip engines that have dropped out.
+
+## Which engine handles what?
+
+The table describes what each engine can try. A dash means the capability is unavailable.
+For a mixed problem, an engine needs to handle the whole combination.
+
+| Capability | [Repair](../Eremos/Repair.lean) | [Cover](../Eremos/Cover/Engine.lean) | [Circuit](../Eremos/Circuit/Engine.lean) |
+| --- | --- | --- | --- |
+| Search | Local changes to an assignment | Narrow domains, split cases and learn covers | Conflict-driven clause learning (CDCL) |
+| Establish `sat` | Candidate model | Candidate model or checked certificate | Candidate model |
+| Establish `unsat` | — | Checked refutation by covers | Theory clauses and an LRAT refutation |
+| Booleans | With integers | Propagation and splitting | Boolean gates and clauses |
+| Bit-vectors | With integers | Word-level bounds and known bits | Bit-blasting |
+| Linear integer arithmetic | Yes | Yes | Yes |
+| Nonlinear integer arithmetic | Yes | Yes | Product refinement and sums of products |
+| Linear real arithmetic | — | Yes | Yes |
+| Nonlinear real arithmetic | — | Yes, including some irrational models | — |
+| Uninterpreted functions and sorts | — | Yes | Yes, for supported signatures |
+| Arrays | — | Includes nested arrays | Boolean or bit-vector indices and elements |
+| Datatypes | — | Yes | — |
+| Strings and regular expressions | — | Yes | — |
+| Finite sets | — | Yes | — |
+| Quantifiers | — | Matching, model-based instances and games | — |
+
+Repair needs at least one declared integer constant. It also declines a `distinct` constraint that
+remains in the prepared graph. See [scope](../README.md#scope) for limits that apply to the solver
+as a whole.
 
 ## Follow one problem through the engines
 
@@ -58,14 +101,18 @@ Each engine counts work in its own units. `--steps N` sets the maximum budget th
 **each call**. One turn leaves the next turn's budget intact. An engine can check its limit after
 a batch of work or use the same limit for several attempts, so the trace can show more than `N` steps.
 
-- Each new numbered round gives an engine eight times its previous budget, up to the smaller of
-  `--steps` (10 billion by default) and the engine's `most`. Repair reaches its own ceiling in round 2.
-- Circuit starts with 100 million steps if there are no integer or real terms, or if the problem applies
-  an uninterpreted function. Otherwise it starts with 300 million for integer products with no literal factor
-  and 800 million for the other problems it handles.
-- After an inconclusive round, engines at their ceiling drop out. An engine can also return `hopeless`
-  to decline further turns. If just one remains, the driver gives it the full `--steps` limit at once.
-  If none remains, the answer is `unknown`.
+Circuit chooses its first budget by taking the first matching row.
+
+| Problem | Initial Circuit budget |
+| --- | ---: |
+| No integer or real terms, or at least one uninterpreted function application | 100,000,000 |
+| An integer product with no literal factor | 300,000,000 |
+| Other supported problems | 800,000,000 |
+
+Each new numbered round gives an engine eight times its previous budget, up to the smaller of
+`--steps` (10 billion by default) and the engine's `most`. Engines at their ceiling drop out, as
+Repair does after round 2 above. If just one remains, the driver gives it the full `--steps` limit
+at once. If none remains, the answer is `unknown`.
 
 The driver uses `handles` to decide whether to run numbered rounds at all. If at most one selected
 engine handles the problem, the driver makes a single pass at the full limit. For example, on a
@@ -74,39 +121,70 @@ With `--engine cover`, the driver calls only Cover.
 
 ## What the engines share
 
-**Circuit reuses Cover's arithmetic and its checker.** Suppose Circuit's Boolean search makes three
-comparisons true together, `x ≤ y`, `y ≤ z` and `z < x`. Its [arithmetic solver](../Eremos/Circuit/Numbers.lean)
-uses `Cover.Bounds` to find the contradiction. Circuit learns the clause
+| Resource | Who uses it? |
+| --- | --- |
+| Prepared term graph and assertions | All three engines receive the same input. |
+| Model evaluator | The driver checks candidates from all three engines. |
+| Simplex, difference constraints and arithmetic explanations | Cover and Circuit use the same code with separate state. |
+| Partial assignments, simplex tableau and equality classes | Each search keeps its own state. |
+| Learned clauses, covers and quantifier instances | Only the turn that produces them can use them. |
+
+### How Circuit uses Cover's arithmetic
+
+Suppose Circuit's Boolean search assigns true to `x ≤ y`, `y ≤ z` and `z < x` together.
+Its [arithmetic solver](../Eremos/Circuit/Numbers.lean) uses `Cover.Bounds` to find the contradiction.
+The explanation gives Circuit a clause that rules out this combination in later branches.
 
 ```text
-¬(x ≤ y) ∨ ¬(y ≤ z) ∨ ¬(z < x)
+                Circuit's CDCL search ◄────────┐
+                         │                     │
+                         │ x ≤ y, y ≤ z, z < x │
+                         ▼                     │
+                    Cover.Bounds               │
+                         │                     │
+                         │ conflict            │ learned clause
+                         ▼                     │
+            ¬(x ≤ y) ∨ ¬(y ≤ z) ∨ ¬(z < x) ────┘
 ```
 
 If the refutation needs this clause, the [clause checker](../Eremos/Circuit/Clauses.lean) replays the
 arithmetic explanation with `Cover.replay`. All of this happens inside Circuit's turn, even when
-running with `--engine circuit`.
+running with `--engine circuit`. Circuit also [adds facts](../Eremos/Circuit/Refine.lean) when
+a proposed model violates the rules for arrays or functions.
 
-**Cover handles quantifiers itself.** Its [search](../Eremos/Cover/Search.lean) can match patterns
-against terms, look for counterexamples in a proposed model, or use a [game](../Eremos/Cover/Game.lean)
-to choose instances in linear real arithmetic. Cover adds those instances to its own search. Even
-when the instances contain only bit-vectors and Booleans, the driver never sends them to Circuit.
+### How Cover handles quantifiers
 
-Cover also handles strings, sets, datatypes and nonlinear real arithmetic. Both Cover and Circuit
-can reason about arrays. Circuit requires both the index and element sorts to be Booleans or
-bit-vectors. Within its turn it [adds facts](../Eremos/Circuit/Refine.lean) when a proposed model
-violates the rules for arrays or functions.
+Cover's [search](../Eremos/Cover/Search.lean) can generate instances in several ways. The arrows
+show how three sources of instances feed the same search.
 
-**Repair only looks for models.** It needs an integer constant and works with Booleans, integers and
-bit-vectors. It declines problems with quantifiers or uninterpreted function applications. If its
-search runs out of steps, Cover starts with the prepared problem and supplies its own values.
+```text
+   E-matching          Model-based search        Real arithmetic game
+  Match patterns      Find a counterexample       Follow a strategy
+        │                      │                        │
+        └──────────────────────┼────────────────────────┘
+                               ▼
+                      Quantifier instances
+                               │
+                               ▼
+                  Cover's ground reasoning
+                 (equality, arithmetic, ...)
+```
+
+New ground terms can in turn trigger more matches. The [game](../Eremos/Cover/Game.lean) supplies
+strategies for quantified linear real arithmetic. Even when the resulting instances contain only
+bit-vectors and Booleans, Cover handles them itself. The driver never sends them to Circuit.
 
 ## How Eremos checks an answer
 
-The driver calls `Claim.settle` after each turn. For a `candidate`, it evaluates the assertions in the
-proposed model with [`Problem.holds`](../Eremos/Problem.lean). A failed check counts as `unknown`,
-so another engine can try.
-Cover can also establish `sat` by checking a certificate. For a quantified assertion it can prove
-that no counterexample exists in the model.
+The driver calls `Claim.settle` after each turn.
+
+| [Engine claim](../Eremos/Engine.lean) | What the driver does |
+| --- | --- |
+| `candidate` | Evaluates the assertions with [`Problem.holds`](../Eremos/Problem.lean). Returns `sat` on success and treats failure as `unknown`. |
+| `sat` | Accepts the certified model. Cover can prove that no counterexample to a quantified assertion exists in the model. |
+| `unsat` | Accepts the engine's refutation. |
+| `unknown` | Tries the next engine. The current one can get a later turn. |
+| `hopeless` | Tries the next engine and drops the current one from later rounds. |
 
 For `unsat`, Cover checks its deduction steps. Circuit validates the theory clauses and uses Lean's
 LRAT checker for the Boolean refutation. Each engine has its own
