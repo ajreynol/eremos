@@ -1,0 +1,38 @@
+(include "../programs/Literals.eo")
+
+; program: $is_true
+; args:
+; - F Bool: A formula about literals, with at most one operator on each of them.
+; return: true if it holds. Else this is false, or does not evaluate.
+(program $is_true
+  ((T Type) (a T) (b T) (m Int) (v (BitVec m)) (w (BitVec m)) (F Bool) (s String) (u String) (r RegLan))
+  :signature (Bool) Bool
+  (
+  (($is_true (bvult v w))       (eo::gt w v))
+  (($is_true (not (bvult v w))) (eo::not (eo::gt w v)))
+  (($is_true (= a b))
+    (eo::define ((c ($result a))) (eo::and ($is_literal c) (eo::is_eq c b))))
+  (($is_true (not (= a b)))     ($are_different_literals ($result a) b))
+  (($is_true (str.contains s u))        ($string_contains s u))
+  (($is_true (not (str.contains s u)))  (eo::not ($string_contains s u)))
+  (($is_true (str.< s u))               ($string_less s u))
+  (($is_true (not (str.< s u)))         (eo::not ($string_less s u)))
+  (($is_true (str.in_re s r))           ($string_matches s r))
+  (($is_true (not (str.in_re s r)))     (eo::not ($string_matches s r)))
+  (($is_true F)                         false)
+  )
+)
+
+; rule: evaluate
+; args:
+; - F Bool: >
+;   An equation or its opposite, where the left side is an operator whose
+;   arguments are literals and the right side a literal. Or a comparison of two
+;   literals, a string in another one or an expression that matches one, or the opposite.
+; conclusion: F holds.
+; sound: Eunoia's operators on literals do what SMT-LIB says for these. See $result.
+(declare-rule evaluate ((F Bool))
+  :args (F)
+  :requires ((($is_true F) true))
+  :conclusion F
+)

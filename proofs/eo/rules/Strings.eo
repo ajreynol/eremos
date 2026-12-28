@@ -1,0 +1,699 @@
+(include "../programs/Facts.eo")
+(include "../programs/Linear.eo")
+(include "../programs/Regexes.eo")
+(include "../programs/Texts.eo")
+
+; =============================================
+;  Lengths and parts
+; =============================================
+
+; rule: text_range
+; args:
+; - F Bool: A bound of an operator on strings that gives an integer.
+; conclusion: F holds.
+; sound: See $in_range.
+(declare-rule text_range ((F Bool))
+  :args (F)
+  :requires ((($in_range F) true))
+  :conclusion F
+)
+
+; rule: part_short
+; args:
+; - r String: A part of a string a.
+; conclusion: It is not longer than a.
+; sound: All of its characters are characters of a, one after the other.
+(declare-rule part_short ((a String) (i Int) (n Int))
+  :args ((str.substr a i n))
+  :conclusion (<= (str.len (str.substr a i n)) (str.len a))
+)
+
+; rule: part_start
+; premises:
+; - F Bool: The part of a string from i on with up to n characters is not empty.
+; conclusion: i is not negative.
+; sound: SMT-LIB says that such a part is empty.
+(declare-rule part_start ((a String) (i Int) (n Int))
+  :premises ((not (<= (str.len (str.substr a i n)) 0)))
+  :conclusion (<= 0 i)
+)
+
+; rule: part_end
+; premises:
+; - F Bool: The part of a string a from i on with up to n characters is not empty.
+; conclusion: It ends in a.
+; sound: It starts at the position i, and all of its characters are in a.
+(declare-rule part_end ((a String) (i Int) (n Int))
+  :premises ((not (<= (str.len (str.substr a i n)) 0)))
+  :conclusion (<= (+ i (str.len (str.substr a i n))) (str.len a))
+)
+
+; rule: part_count
+; premises:
+; - F Bool: The part of a string from i on with up to n characters is not empty.
+; conclusion: It has at most n characters.
+; sound: n is positive, since otherwise the part would be empty. Then SMT-LIB says so.
+(declare-rule part_count ((a String) (i Int) (n Int))
+  :premises ((not (<= (str.len (str.substr a i n)) 0)))
+  :conclusion (<= (str.len (str.substr a i n)) n)
+)
+
+; rule: part_full
+; premises:
+; - F Bool: i is not negative.
+; - G Bool: The part of a string a from i on with up to n characters has fewer of them.
+; conclusion: It goes on up to the end of a.
+; sound: >
+;   n is positive. The part has fewer than n characters only if a has no more of them. If i is
+;   after the end of a, then the part is empty, and what this says holds too.
+(declare-rule part_full ((a String) (i Int) (n Int))
+  :premises ((<= 0 i) (not (<= n (str.len (str.substr a i n)))))
+  :conclusion (<= (str.len a) (+ i (str.len (str.substr a i n))))
+)
+
+; rule: strings_differ
+; premises:
+; - F Bool: The strings a and b are not equal.
+; conclusion: The position at which they differ is not negative.
+; sound: >
+;   If they are not equal, the term stands for a position at which they do not have the same
+;   character. One of them can end before this position, but not both.
+(declare-rule strings_differ ((a String) (b String))
+  :premises ((not (= a b)))
+  :conclusion (<= 0 (@strings_deq_diff a b))
+)
+
+; rule: differ_inside
+; premises:
+; - F Bool: The strings a and b are not equal.
+; - G Bool: The position at which they differ is not one of a.
+; conclusion: It is a position of b.
+; sound: See the rule strings_differ.
+(declare-rule differ_inside ((a String) (b String))
+  :premises ((not (= a b)) (<= (str.len a) (@strings_deq_diff a b)))
+  :conclusion (not (<= (str.len b) (@strings_deq_diff a b)))
+)
+
+; rule: characters_differ
+; premises:
+; - F Bool: The strings a and b are not equal.
+; conclusion: >
+;   At the position at which they differ, their characters are not the same. After the end of a
+;   string, there is an empty one.
+; sound: See the rule strings_differ.
+(declare-rule characters_differ ((a String) (b String))
+  :premises ((not (= a b)))
+  :conclusion
+    (not
+      (= (str.substr a (@strings_deq_diff a b) 1)
+        (str.substr b (@strings_deq_diff a b) 1)))
+)
+
+; rule: same_string
+; args:
+; - E Bool: An equation of two strings.
+; conclusion: It holds.
+; sound: See $is_same_string.
+(declare-rule same_string ((a String) (b String))
+  :args ((= a b))
+  :requires ((($is_same_string a b) true))
+  :conclusion (= a b)
+)
+
+; rule: count
+; args:
+; - E Bool: An equation of two strings.
+; - c String: A literal of one character.
+; - last Bool: true or false.
+; - m Int: A number of pieces of the first string.
+; - n Int: A number of pieces of the second one.
+; conclusion: They are not equal.
+; sound: >
+;   If they were equal, then the ends that start with these pieces, or what is before them, would
+;   be equal, because they have the same length. But they do not have this character equally
+;   often: that number is the sum of those for the pieces, and the terms are the same ones on both
+;   sides. See $have_other_count.
+(declare-rule count ((a String) (b String) (c String) (last Bool) (m Int) (n Int))
+  :args ((= a b) c last m n)
+  :requires
+    ((($have_other_count
+        ($cut last m ($pieces a "")) ($cut last n ($pieces b "")) c
+        (eo::and last (eo::and (eo::eq m 0) (eo::eq n 0))))
+      true))
+  :conclusion (not (= a b))
+)
+
+; =============================================
+;  Characters at a position
+;
+; The character of a string a at the position p is (str.substr a p 1). If there is none, then
+; this is the empty string.
+; =============================================
+
+; rule: character_first
+; premises:
+; - F Bool: p is less than the length of a string a.
+; args:
+; - r String: This string, and a string b after it.
+; conclusion: Its character at p is that of a.
+; sound: If p is negative, both are empty.
+(declare-rule character_first ((a String) (b String) (p Int))
+  :premises ((not (<= (str.len a) p)))
+  :args ((str.++ a b))
+  :conclusion (= (str.substr (str.++ a b) p 1) (str.substr a p 1))
+)
+
+; rule: character_second
+; premises:
+; - F Bool: p is at least the length of a string a.
+; args:
+; - r String: This string, and a string b after it.
+; - q Int: p without the length of a.
+; conclusion: Its character at p is that of b at q.
+; sound: If q is not a position of b, both are empty.
+(declare-rule character_second ((a String) (b String) (p Int) (q Int))
+  :premises ((<= (str.len a) p))
+  :args ((str.++ a b) q)
+  :requires ((($are_same_sum p (+ (str.len a) q)) true))
+  :conclusion (= (str.substr (str.++ a b) p 1) (str.substr b q 1))
+)
+
+; rule: character_of_part
+; premises:
+; - F Bool: p is not negative.
+; - G Bool: p is less than the length of a part of a string a that starts at i.
+; args:
+; - q Int: The sum of i and p.
+; conclusion: The character of the part at p is that of a at q.
+; sound: The part is not empty, so it starts at the position i of a.
+(declare-rule character_of_part ((a String) (i Int) (n Int) (p Int) (q Int))
+  :premises ((<= 0 p) (not (<= (str.len (str.substr a i n)) p)))
+  :args (q)
+  :requires ((($are_same_sum q (+ i p)) true))
+  :conclusion (= (str.substr (str.substr a i n) p 1) (str.substr a q 1))
+)
+
+; rule: character_in_run
+; premises:
+; - F Bool: p is at least lo.
+; - G Bool: p is at most hi.
+; args:
+; - a String: A literal.
+; - c String: A literal of one character.
+; conclusion: The character of a at p is c.
+; sound: The characters of a at all positions from lo to hi are c.
+(declare-rule character_in_run ((a String) (c String) (p Int) (lo Int) (hi Int))
+  :premises ((<= lo p) (<= p hi))
+  :args (a c)
+  :requires ((($is_run a c lo hi) true))
+  :conclusion (= (str.substr a p 1) c)
+)
+
+; rule: character_outside
+; premises:
+; - F Bool: The character of a literal a at p is c.
+; args:
+; - lo Int: A number that is not negative.
+; - hi Int: A number.
+; conclusion: p is less than lo or greater than hi.
+; sound: c has one character, and is not a character of a at any position from lo to hi.
+(declare-rule character_outside ((a String) (c String) (p Int) (lo Int) (hi Int))
+  :premises ((= (str.substr a p 1) c))
+  :args (lo hi)
+  :requires (((eo::len c) 1) (($is_without a c lo hi) true))
+  :conclusion (or (not (<= lo p)) (not (<= p hi)))
+)
+
+; rule: character_whole
+; premises:
+; - F Bool: The length of a string a is 1.
+; conclusion: Its character at the position 0 is a.
+; sound: There is no other character in it.
+(declare-rule character_whole ((a String))
+  :premises ((= (str.len a) 1))
+  :conclusion (= (str.substr a 0 1) a)
+)
+
+; =============================================
+;  Codes
+; =============================================
+
+; rule: code_length
+; premises:
+; - F Bool: The code of a string a is not negative.
+; conclusion: The length of a is 1.
+; sound: SMT-LIB says that the code of all other strings is -1.
+(declare-rule code_length ((a String))
+  :premises ((<= 0 (str.to_code a)))
+  :conclusion (= (str.len a) 1)
+)
+
+; rule: code_of_one
+; premises:
+; - F Bool: The length of a string a is 1.
+; conclusion: Its code is not negative.
+; sound: It is that of a character.
+(declare-rule code_of_one ((a String))
+  :premises ((= (str.len a) 1))
+  :conclusion (<= 0 (str.to_code a))
+)
+
+; rule: code_string
+; premises:
+; - F Bool: The code of a string a is not negative.
+; conclusion: a is the string for this code.
+; sound: a has one character, and that is the one with this code.
+(declare-rule code_string ((a String))
+  :premises ((<= 0 (str.to_code a)))
+  :conclusion (= (str.from_code (str.to_code a)) a)
+)
+
+; rule: code_known
+; premises:
+; - F Bool: The code of a string a is a number n.
+; conclusion: a is the character with this code.
+; sound: As for the rule code_string. n is the code of a character.
+(declare-rule code_known ((a String) (n Int))
+  :premises ((= (str.to_code a) n))
+  :requires ((($is_character n) true))
+  :conclusion (= a (eo::to_str n))
+)
+
+; rule: same_code
+; premises:
+; - F Bool: The code of a string a is not negative.
+; - G Bool: It is the code of b.
+; conclusion: a and b are equal.
+; sound: Both have one character, and it is the same one.
+(declare-rule same_code ((a String) (b String))
+  :premises ((<= 0 (str.to_code a)) (= (str.to_code a) (str.to_code b)))
+  :conclusion (= a b)
+)
+
+; rule: string_short
+; args:
+; - r String: The string for a code n.
+; conclusion: It has at most one character.
+; sound: It is one character, or empty if there is none with this code.
+(declare-rule string_short ((n Int))
+  :args ((str.from_code n))
+  :conclusion (<= (str.len (str.from_code n)) 1)
+)
+
+; rule: string_of_code
+; premises:
+; - F Bool: n is not negative.
+; - G Bool: n is at most the greatest code of a character.
+; conclusion: The code of the string for n is n.
+; sound: That string is the character with this code.
+(declare-rule string_of_code ((n Int) (k Int))
+  :premises ((<= 0 n) (<= n k))
+  :requires ((k eo::max_code_point))
+  :conclusion (= (str.to_code (str.from_code n)) n)
+)
+
+; rule: string_code_low
+; premises:
+; - F Bool: The string for a code n is not empty.
+; conclusion: n is not negative.
+; sound: No character has a negative code.
+(declare-rule string_code_low ((n Int))
+  :premises ((not (<= (str.len (str.from_code n)) 0)))
+  :conclusion (<= 0 n)
+)
+
+; rule: string_code_high
+; premises:
+; - F Bool: The string for a code n is not empty.
+; conclusion: n is at most the greatest code of a character.
+; sound: No character has a greater code.
+(declare-rule string_code_high ((n Int))
+  :premises ((not (<= (str.len (str.from_code n)) 0)))
+  :conclusion (<= n eo::max_code_point)
+)
+
+; =============================================
+;  The place of a string in another one
+; =============================================
+
+; rule: contained
+; args:
+; - a String: A string.
+; - b String: A string.
+; conclusion: a contains b iff the index of b in a, from 0 on, is not negative.
+; sound: >
+;   This is what SMT-LIB says of str.contains and str.indexof. The empty string is at the
+;   index 0.
+(declare-rule contained ((a String) (b String))
+  :args (a b)
+  :conclusion (= (str.contains a b) (<= 0 (str.indexof a b 0)))
+)
+
+; rule: index_start
+; premises:
+; - F Bool: The index of b in a from i on is not negative.
+; conclusion: It is not less than i.
+; sound: SMT-LIB says that it is the first place from i on.
+(declare-rule index_start ((a String) (b String) (i Int))
+  :premises ((<= 0 (str.indexof a b i)))
+  :conclusion (<= i (str.indexof a b i))
+)
+
+; rule: index_low
+; premises:
+; - F Bool: The index of b in a from i on is not negative.
+; conclusion: i is not negative.
+; sound: SMT-LIB says that the index is -1 otherwise.
+(declare-rule index_low ((a String) (b String) (i Int))
+  :premises ((<= 0 (str.indexof a b i)))
+  :conclusion (<= 0 i)
+)
+
+; rule: index_end
+; premises:
+; - F Bool: The index of b in a from i on is not negative.
+; conclusion: b ends in a if it starts there.
+; sound: b is at this place in a.
+(declare-rule index_end ((a String) (b String) (i Int))
+  :premises ((<= 0 (str.indexof a b i)))
+  :conclusion (<= (+ (str.indexof a b i) (str.len b)) (str.len a))
+)
+
+; rule: index_part
+; premises:
+; - F Bool: The index of b in a from i on is not negative.
+; args:
+; - r String: The part of a that starts at the index and is as long as b.
+; conclusion: It is b.
+; sound: b is at this place in a. If b is empty, then this part is empty too.
+(declare-rule index_part ((a String) (b String) (i Int) (j Int) (n Int))
+  :premises ((<= 0 (str.indexof a b i)))
+  :args ((str.substr a j n))
+  :requires
+    ((($are_same_sum j (str.indexof a b i)) true)
+     (($are_same_sum n (str.len b)) true))
+  :conclusion (= (str.substr a j n) b)
+)
+
+; rule: index_found
+; premises:
+; - F Bool: The part of a string a from j on that is as long as b is b.
+; - G Bool: i is not negative.
+; - H Bool: j is not less than i.
+; - I Bool: This part ends in a.
+; conclusion: The index of b in a from i on is not negative.
+; sound: b is in a at the place j, so the first place from i on is one too.
+(declare-rule index_found ((a String) (b String) (i Int) (j Int) (n Int))
+  :premises
+    ((= (str.substr a j n) b)
+     (<= 0 i)
+     (<= i j)
+     (<= (+ j (str.len b)) (str.len a)))
+  :requires ((($are_same_sum n (str.len b)) true))
+  :conclusion (<= 0 (str.indexof a b i))
+)
+
+; rule: index_first
+; premises:
+; - F Bool: The part of a string a from j on that is as long as b is b.
+; - G Bool: i is not negative.
+; - H Bool: j is not less than i.
+; - I Bool: This part ends in a.
+; conclusion: The index of b in a from i on is not greater than j.
+; sound: b is in a at the place j, and the index is the first place from i on.
+(declare-rule index_first ((a String) (b String) (i Int) (j Int) (n Int))
+  :premises
+    ((= (str.substr a j n) b)
+     (<= 0 i)
+     (<= i j)
+     (<= (+ j (str.len b)) (str.len a)))
+  :requires ((($are_same_sum n (str.len b)) true))
+  :conclusion (<= (str.indexof a b i) j)
+)
+
+; =============================================
+;  Replacing
+; =============================================
+
+; rule: replace_none
+; premises:
+; - F Bool: b is not in a.
+; args:
+; - c String: A string.
+; conclusion: a with c for the first place of b is a.
+; sound: This is what SMT-LIB says of str.replace.
+(declare-rule replace_none ((a String) (b String) (c String))
+  :premises ((not (<= 0 (str.indexof a b 0))))
+  :args (c)
+  :conclusion (= (str.replace a b c) a)
+)
+
+; rule: replace_first
+; premises:
+; - F Bool: b is in a.
+; args:
+; - E Bool: >
+;   An equation of (str.replace a b c) and what is before b in a, then c, and then what is after
+;   b in a.
+; conclusion: It holds.
+; sound: >
+;   This is what SMT-LIB says of str.replace. The index is that of the first place. If b is
+;   empty, it is 0, and c is put before a.
+(declare-rule replace_first
+  ((a String) (b String) (c String) (i Int) (n Int) (j Int) (m Int))
+  :premises ((<= 0 (str.indexof a b 0)))
+  :args
+    ((= (str.replace a b c)
+       (str.++ (str.substr a i n) (str.++ c (str.substr a j m)))))
+  :requires ((($are_around a b i n j m) true))
+  :conclusion
+    (= (str.replace a b c)
+      (str.++ (str.substr a i n) (str.++ c (str.substr a j m))))
+)
+
+; rule: replace_all_none
+; premises:
+; - F Bool: b is not in a.
+; args:
+; - c String: A string.
+; conclusion: a with c for all places of b is a.
+; sound: This is what SMT-LIB says of str.replace_all.
+(declare-rule replace_all_none ((a String) (b String) (c String))
+  :premises ((not (<= 0 (str.indexof a b 0))))
+  :args (c)
+  :conclusion (= (str.replace_all a b c) a)
+)
+
+; rule: replace_all_empty
+; premises:
+; - F Bool: The string b is empty.
+; args:
+; - r String: A string a with some string for all places of b.
+; conclusion: It is a.
+; sound: This is what SMT-LIB says of str.replace_all.
+(declare-rule replace_all_empty ((a String) (b String) (c String))
+  :premises ((<= (str.len b) 0))
+  :args ((str.replace_all a b c))
+  :conclusion (= (str.replace_all a b c) a)
+)
+
+; rule: replace_all_first
+; premises:
+; - F Bool: b is in a.
+; - G Bool: b is not empty.
+; args:
+; - E Bool: >
+;   An equation of (str.replace_all a b c) and what is before b in a, then c, and then
+;   what is after b in a, with c for all places of b.
+; conclusion: It holds.
+; sound: >
+;   This is what SMT-LIB says of str.replace_all: the places are looked for from left to right,
+;   each one after the end of the last one.
+(declare-rule replace_all_first
+  ((a String) (b String) (c String) (i Int) (n Int) (j Int) (m Int))
+  :premises ((<= 0 (str.indexof a b 0)) (not (<= (str.len b) 0)))
+  :args
+    ((= (str.replace_all a b c)
+       (str.++ (str.substr a i n)
+         (str.++ c (str.replace_all (str.substr a j m) b c)))))
+  :requires ((($are_around a b i n j m) true))
+  :conclusion
+    (= (str.replace_all a b c)
+      (str.++ (str.substr a i n)
+        (str.++ c (str.replace_all (str.substr a j m) b c))))
+)
+
+; =============================================
+;  Numbers and their digits
+; =============================================
+
+; rule: number_digits
+; args:
+; - a String: A string.
+; conclusion: It has only digits, and at least one, iff the number that it stands for is not negative.
+; sound: SMT-LIB says that str.to_int is -1 for all other strings.
+(declare-rule number_digits ((a String))
+  :args (a)
+  :conclusion
+    (= (str.in_re a (re.++ (re.range "0" "9") (re.* (re.range "0" "9"))))
+      (<= 0 (str.to_int a)))
+)
+
+; rule: number_length
+; premises:
+; - F Bool: The number that a string a stands for is not negative.
+; conclusion: a is not empty.
+; sound: It has a digit.
+(declare-rule number_length ((a String))
+  :premises ((<= 0 (str.to_int a)))
+  :conclusion (<= 1 (str.len a))
+)
+
+; rule: number_below
+; premises:
+; - F Bool: A string a has at most n characters.
+; args:
+; - k Int: 10 to the power of n.
+; conclusion: The number that a stands for is less than that.
+; sound: It is -1 or has at most n digits.
+(declare-rule number_below ((a String) (n Int) (k Int))
+  :premises ((<= (str.len a) n))
+  :args (k)
+  :requires (((eo::pow 10 n) k))
+  :conclusion (not (<= k (str.to_int a)))
+)
+
+; rule: digit_code
+; premises:
+; - F Bool: The length of a string a is 1.
+; - G Bool: The number that it stands for is not negative.
+; conclusion: Its code is 48 more than this number.
+; sound: It is a digit, and the codes of the digits start with 48.
+(declare-rule digit_code ((a String))
+  :premises ((= (str.len a) 1) (<= 0 (str.to_int a)))
+  :conclusion (= (str.to_code a) (+ (str.to_int a) 48))
+)
+
+; rule: digit_number
+; premises:
+; - F Bool: The code of a string a is at least 48.
+; - G Bool: It is at most 57.
+; conclusion: The number that a stands for is not negative.
+; sound: a is a digit.
+(declare-rule digit_number ((a String))
+  :premises ((<= 48 (str.to_code a)) (<= (str.to_code a) 57))
+  :conclusion (<= 0 (str.to_int a))
+)
+
+; rule: number_parts
+; premises:
+; - F Bool: The number h for all characters of a string a but the last one is not negative.
+; - G Bool: The number l for its last character is not negative.
+; args:
+; - a String: The string.
+; conclusion: a stands for the number 10 * h + l.
+; sound: Both parts have only digits, and at least one.
+(declare-rule number_parts ((a String) (i Int) (n Int) (j Int) (m Int))
+  :premises
+    ((<= 0 (str.to_int (str.substr a i n)))
+     (<= 0 (str.to_int (str.substr a j m))))
+  :args (a)
+  :requires
+    ((($are_same_sum i 0) true)
+     (($are_same_sum (+ n 1) (str.len a)) true)
+     (($are_same_sum (+ j 1) (str.len a)) true)
+     (($are_same_sum m 1) true))
+  :conclusion
+    (= (str.to_int a)
+      (+ (* 10 (str.to_int (str.substr a i n))) (str.to_int (str.substr a j m))))
+)
+
+; rule: number_start
+; premises:
+; - F Bool: The number that a string a stands for is not negative.
+; - G Bool: a has at least two characters.
+; args:
+; - r String: All characters of a but the last one.
+; conclusion: The number that this stands for is not negative.
+; sound: It has only digits, and at least one.
+(declare-rule number_start ((a String) (i Int) (n Int))
+  :premises ((<= 0 (str.to_int a)) (<= 2 (str.len a)))
+  :args ((str.substr a i n))
+  :requires
+    ((($are_same_sum i 0) true)
+     (($are_same_sum (+ n 1) (str.len a)) true))
+  :conclusion (<= 0 (str.to_int (str.substr a i n)))
+)
+
+; rule: number_last
+; premises:
+; - F Bool: The number that a string a stands for is not negative.
+; args:
+; - r String: The last character of a.
+; conclusion: The number that this stands for is not negative.
+; sound: It is a digit. a is not empty, so it has a last character.
+(declare-rule number_last ((a String) (j Int) (m Int))
+  :premises ((<= 0 (str.to_int a)))
+  :args ((str.substr a j m))
+  :requires
+    ((($are_same_sum (+ j 1) (str.len a)) true)
+     (($are_same_sum m 1) true))
+  :conclusion (<= 0 (str.to_int (str.substr a j m)))
+)
+
+; rule: numeral_length
+; premises:
+; - F Bool: n is not negative.
+; conclusion: The string for n is not empty.
+; sound: Every number has a digit.
+(declare-rule numeral_length ((n Int))
+  :premises ((<= 0 n))
+  :conclusion (<= 1 (str.len (str.from_int n)))
+)
+
+; rule: numeral_empty
+; premises:
+; - F Bool: n is negative.
+; conclusion: The string for n is empty.
+; sound: SMT-LIB says so.
+(declare-rule numeral_empty ((n Int))
+  :premises ((not (<= 0 n)))
+  :conclusion (<= (str.len (str.from_int n)) 0)
+)
+
+; rule: numeral_form
+; premises:
+; - F Bool: n is not negative.
+; conclusion: The string for n is 0, or digits of which the first one is not 0.
+; sound: SMT-LIB says that it is the shortest string that stands for n.
+(declare-rule numeral_form ((n Int))
+  :premises ((<= 0 n))
+  :conclusion
+    (str.in_re (str.from_int n)
+      (re.union (str.to_re "0")
+        (re.++ (re.range "1" "9") (re.* (re.range "0" "9")))))
+)
+
+; rule: numeral_number
+; premises:
+; - F Bool: n is not negative.
+; conclusion: The string for n stands for n.
+; sound: As for the rule numeral_form.
+(declare-rule numeral_number ((n Int))
+  :premises ((<= 0 n))
+  :conclusion (= (str.to_int (str.from_int n)) n)
+)
+
+; rule: numeral_below
+; premises:
+; - F Bool: n is less than k.
+; args:
+; - m Int: A positive number for which k is 10 to the power of m.
+; conclusion: The string for n has at most m characters.
+; sound: It has no zeros in front, unless it is 0. If n is negative, it is empty.
+(declare-rule numeral_below ((n Int) (k Int) (m Int))
+  :premises ((not (<= k n)))
+  :args (m)
+  :requires (((eo::gt m 0) true) ((eo::pow 10 m) k))
+  :conclusion (<= (str.len (str.from_int n)) m)
+)

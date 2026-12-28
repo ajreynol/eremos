@@ -1,0 +1,206 @@
+(include "../programs/Facts.eo")
+(include "../programs/Regexes.eo")
+(include "../programs/Texts.eo")
+
+; =============================================
+;  What matches a string
+;
+; These rules say that an expression matches a string because of something else that is
+; known of it. The rule no_word says that an expression matches nothing with some lengths.
+;
+; The reader makes (re.* re.allchar) of re.all, so this is how the rules say it.
+; =============================================
+
+; rule: match_any
+; args:
+; - a String: A string.
+; conclusion: The expression for any string matches it.
+; sound: Each character of it matches re.allchar.
+(declare-rule match_any ((a String))
+  :args (a)
+  :conclusion (str.in_re a (re.* re.allchar))
+)
+
+; rule: match_append
+; premises:
+; - F Bool: r matches the string a.
+; - G Bool: s matches the string b.
+; conclusion: r and s one after the other match a and b one after the other.
+; sound: This is what re.++ means.
+(declare-rule match_append ((a String) (b String) (r RegLan) (s RegLan))
+  :premises ((str.in_re a r) (str.in_re b s))
+  :conclusion (str.in_re (str.++ a b) (re.++ r s))
+)
+
+; rule: match_both
+; premises:
+; - F Bool: r matches the string a.
+; - G Bool: s matches it too.
+; conclusion: The intersection of r and s matches it.
+; sound: This is what re.inter means.
+(declare-rule match_both ((a String) (r RegLan) (s RegLan))
+  :premises ((str.in_re a r) (str.in_re a s))
+  :conclusion (str.in_re a (re.inter r s))
+)
+
+; rule: match_not
+; premises:
+; - F Bool: r does not match the string a.
+; conclusion: The complement of r matches it.
+; sound: This is what re.comp means.
+(declare-rule match_not ((a String) (r RegLan))
+  :premises ((not (str.in_re a r)))
+  :conclusion (str.in_re a (re.comp r))
+)
+
+; rule: match_equal
+; args:
+; - a String: A string.
+; - b String: A literal.
+; conclusion: a is this literal iff str.to_re of the literal matches a.
+; sound: str.to_re of a string matches this string only.
+(declare-rule match_equal ((a String) (b String))
+  :args (a b)
+  :requires (((eo::is_str b) true))
+  :conclusion (= (= a b) (str.in_re a (str.to_re b)))
+)
+
+; rule: match_containing
+; args:
+; - a String: A string.
+; - b String: A literal.
+; conclusion: >
+;   a contains this literal iff the expression for any string, then the literal,
+;   and then any string matches it.
+; sound: This is what str.contains means.
+(declare-rule match_containing ((a String) (b String))
+  :args (a b)
+  :requires (((eo::is_str b) true))
+  :conclusion
+    (= (str.contains a b)
+      (str.in_re a (re.++ (re.* re.allchar) (re.++ (str.to_re b) (re.* re.allchar)))))
+)
+
+; rule: match_code
+; premises:
+; - F Bool: The code of a string a is at least lo.
+; - G Bool: It is at most hi.
+; conclusion: The expression for the characters from lo to hi matches a.
+; sound: >
+;   Both are codes of characters. If str.to_code is not negative, then the string has just
+;   one character, and this is its code.
+(declare-rule match_code ((a String) (lo Int) (hi Int))
+  :premises ((<= lo (str.to_code a)) (<= (str.to_code a) hi))
+  :requires ((($is_character lo) true) (($is_character hi) true))
+  :conclusion
+    (str.in_re a
+      (eo::ite (eo::and (eo::eq lo 0) (eo::eq hi eo::max_code_point))
+        re.allchar
+        (re.range (eo::to_str lo) (eo::to_str hi))))
+)
+
+; rule: match_number
+; premises:
+; - F Bool: The number that a string a stands for is n.
+; conclusion: The expression for zeros and then the digits of n matches a.
+; sound: >
+;   n is not negative, so a consists of digits. Without the zeros in front, there is only one
+;   string for each number. That of 0 is one zero, so a matches this with one zero less in
+;   front.
+(declare-rule match_number ((a String) (n Int))
+  :premises ((= (str.to_int a) n))
+  :requires (((eo::is_z n) true) ((eo::is_neg n) false))
+  :conclusion (str.in_re a (re.++ (re.* (re.range "0" "0")) (str.to_re ($digits n))))
+)
+
+; rule: match_length
+; premises:
+; - F Bool: The length of a string a is at least lo.
+; - G Bool: It is at most hi.
+; conclusion: The expression for lo to hi characters matches a.
+; sound: This is what re.loop means.
+(declare-rule match_length ((a String) (lo Int) (hi Int))
+  :premises ((<= lo (str.len a)) (<= (str.len a) hi))
+  :requires (((eo::is_z hi) true) ((eo::is_z lo) true) ((eo::is_neg lo) false))
+  :conclusion (str.in_re a (re.loop lo hi re.allchar))
+)
+
+; rule: match_longer
+; premises:
+; - F Bool: The length of a string a is at least lo.
+; conclusion: The expression for lo characters and then any string matches a.
+; sound: The first lo characters match the first part, and the others match re.all.
+(declare-rule match_longer ((a String) (lo Int))
+  :premises ((<= lo (str.len a)))
+  :requires (((eo::is_z lo) true) ((eo::is_neg lo) false))
+  :conclusion (str.in_re a (re.++ (re.loop lo lo re.allchar) (re.* re.allchar)))
+)
+
+; rule: match_inside
+; premises:
+; - F Bool: r matches the part of a string a from i on with up to n characters.
+; - G Bool: This part is not empty.
+; conclusion: The expression for any string, then r and then any string matches a.
+; sound: >
+;   A part that is not empty is in a. It has characters before and after it, or none.
+(declare-rule match_inside ((a String) (i Int) (n Int) (r RegLan))
+  :premises
+    ((str.in_re (str.substr a i n) r)
+     (<= 1 (str.len (str.substr a i n))))
+  :conclusion (str.in_re a (re.++ (re.* re.allchar) (re.++ r (re.* re.allchar))))
+)
+
+; rule: match_first
+; premises:
+; - F Bool: r matches the part of a string a from i on with up to n characters.
+; - G Bool: This part is not empty.
+; - H Bool: i is the number k.
+; conclusion: The expression for k characters, then r and then any string matches a.
+; sound: As for the rule match_inside. The characters before the part are the first i ones.
+(declare-rule match_first ((a String) (i Int) (n Int) (r RegLan) (k Int))
+  :premises
+    ((str.in_re (str.substr a i n) r)
+     (<= 1 (str.len (str.substr a i n)))
+     (= i k))
+  :requires (((eo::is_z k) true) ((eo::is_neg k) false))
+  :conclusion
+    (str.in_re a (re.++ (re.loop k k re.allchar) (re.++ r (re.* re.allchar))))
+)
+
+; rule: match_last
+; premises:
+; - F Bool: r matches the part of a string a from i on with up to n characters.
+; - G Bool: This part is not empty.
+; - H Bool: The length of a is that of the part and of what is before it, and k more.
+; conclusion: The expression for any string, then r and then k characters matches a.
+; sound: >
+;   As for the rule match_inside. The part starts at the position i, so k characters are
+;   after it.
+(declare-rule match_last ((a String) (i Int) (n Int) (r RegLan) (k Int))
+  :premises
+    ((str.in_re (str.substr a i n) r)
+     (<= 1 (str.len (str.substr a i n)))
+     (= (str.len a) (+ i (+ (str.len (str.substr a i n)) k))))
+  :requires (((eo::is_z k) true) ((eo::is_neg k) false))
+  :conclusion
+    (str.in_re a (re.++ (re.* re.allchar) (re.++ r (re.loop k k re.allchar))))
+)
+
+; rule: no_word
+; args:
+; - F Bool: This says that r matches a string a.
+; - lo Int: A number that is not negative.
+; - hi Int: A number, or -1.
+; conclusion: >
+;   r does not match a, or the length of a is below lo or above hi. If lo is 0, then
+;   the length is not below it, and if hi is -1, there is no upper bound.
+; sound: r matches no string with one of these lengths. See $has_no_word.
+(declare-rule no_word ((a String) (r RegLan) (lo Int) (hi Int))
+  :args ((str.in_re a r) lo hi)
+  :requires (((eo::is_neg lo) false) (($has_no_word r lo hi) true))
+  :conclusion
+    (_ or (not (str.in_re a r))
+      (eo::list_concat or
+        (eo::ite (eo::eq lo 0) false (or (<= (str.len a) (eo::add lo -1))))
+        (eo::ite (eo::eq hi -1) false (or (<= (eo::add hi 1) (str.len a))))))
+)

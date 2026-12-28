@@ -1,7 +1,7 @@
 (include "../programs/Binders.eo")
 (include "../programs/Facts.eo")
 (include "../programs/Quantifiers.eo")
-(include "../programs/Strings.eo")
+(include "../programs/Regexes.eo")
 (include "../theories/Ints.eo")
 (include "../theories/Reals.eo")
 (include "../theories/Arrays.eo")

@@ -1,0 +1,338 @@
+(include "../programs/Strings.eo")
+(include "../programs/Utils.eo")
+
+; =============================================
+;  Regular expressions
+;
+; What is left of a string after its first character is matched by one of some
+; expressions, which are the partial derivatives of Antimirov. Such a set is a list
+; (re.union r1 ... rn), where no member is a union. It is empty if no string goes on with
+; this character. A character is given by its code.
+; =============================================
+
+; program: $matches_empty
+; args:
+; - r RegLan: A regular expression.
+; return: true iff it matches the empty string.
+(program $matches_empty
+  ((a String) (b String) (r RegLan) (rs RegLan :list) (i Int) (j Int))
+  :signature (RegLan) Bool
+  (
+  (($matches_empty re.none)         false)
+  (($matches_empty re.allchar)      false)
+  (($matches_empty re.all)          true)
+  (($matches_empty (str.to_re a))   (eo::eq a ""))
+  (($matches_empty (re.range a b))  false)
+  (($matches_empty (re.++ r rs))    (eo::and ($matches_empty r) ($matches_empty rs)))
+  (($matches_empty (re.inter r rs)) (eo::and ($matches_empty r) ($matches_empty rs)))
+  (($matches_empty (re.union r rs)) (eo::or ($matches_empty r) ($matches_empty rs)))
+  (($matches_empty (re.* r))        true)
+  (($matches_empty (re.comp r))     (eo::not ($matches_empty r)))
+  (($matches_empty (re.loop i j r))
+    (eo::and (eo::not (eo::gt i j)) (eo::or (eo::eq i 0) ($matches_empty r))))
+  )
+)
+
+; define: $either_of
+; args:
+; - rs RegLan: A set of expressions.
+; - ss RegLan: A set of expressions.
+; return: All of them.
+(define $either_of ((rs RegLan) (ss RegLan))
+  (eo::list_setof re.union (eo::list_concat re.union rs ss)))
+
+; program: $each_then
+; args:
+; - rs RegLan: A set of expressions.
+; - s RegLan: Expressions (re.++ s1 ... sn).
+; return: Each member of the set with these after it.
+(program $each_then ((r RegLan) (rs RegLan :list) (s RegLan))
+  :signature (RegLan RegLan) RegLan
+  (
+  (($each_then re.none s) re.none)
+  (($each_then (re.union r rs) s)
+    (_ re.union
+      (eo::list_singleton_elim re.++
+        (eo::list_concat re.++ (eo::list_singleton_intro re.++ r) s))
+      ($each_then rs s)))
+  )
+)
+
+; program: $with_each
+; args:
+; - r RegLan: An expression.
+; - ss RegLan: A set of expressions, each of which is a list (re.inter s1 ... sn).
+; return: >
+;   For each member of the set, an expression for the strings that both r and the
+;   member match.
+(program $with_each ((r RegLan) (s RegLan) (ss RegLan :list))
+  :signature (RegLan RegLan) RegLan
+  (
+  (($with_each re.all ss)          ss)
+  (($with_each r re.none)          re.none)
+  (($with_each r (re.union s ss))  (_ re.union (_ re.inter r s) ($with_each r ss)))
+  )
+)
+
+; program: $each_both
+; args:
+; - rs RegLan: A set of expressions.
+; - ss RegLan: A set of expressions, each of which is a list (re.inter s1 ... sn).
+; return: >
+;   For each member r of the first set and each member s of the other one, an
+;   expression for the strings that both match.
+(program $each_both ((r RegLan) (rs RegLan :list) (ss RegLan))
+  :signature (RegLan RegLan) RegLan
+  (
+  (($each_both re.none ss)          re.none)
+  (($each_both (re.union r rs) ss)
+    (eo::list_concat re.union ($with_each r ss) ($each_both rs ss)))
+  )
+)
+
+; program: $put_in_order
+; args:
+; - r RegLan: An expression.
+; - rs RegLan: A set of expressions that $in_order gave.
+; return: The set with this expression as another member.
+(program $put_in_order ((r RegLan) (s RegLan) (ss RegLan :list))
+  :signature (RegLan RegLan) RegLan
+  (
+  (($put_in_order r (re.union s ss))
+    (eo::ite (eo::cmp r s)
+      (_ re.union s ($put_in_order r ss))
+      (_ re.union r (_ re.union s ss))))
+  (($put_in_order r re.none)          (re.union r))
+  )
+)
+
+; program: $in_order
+; args:
+; - rs RegLan: A set of expressions.
+; return: >
+;   The same set. Two sets with the same members give the same list. It does not matter for
+;   a proof if they do not.
+(program $in_order ((r RegLan) (rs RegLan :list))
+  :signature (RegLan) RegLan
+  (
+  (($in_order re.none)          re.none)
+  (($in_order (re.union r rs))  ($put_in_order r ($in_order rs)))
+  )
+)
+
+; define: $none_of
+; args:
+; - rs RegLan: A set of expressions.
+; return: >
+;   A set with one expression, for the strings that none of these matches. If one of them
+;   matches all strings, it is empty.
+(define $none_of ((rs RegLan))
+  (eo::ite (eo::eq rs re.none)
+    (re.union re.all)
+    (eo::ite (eo::is_neg (eo::list_find re.union rs re.all))
+      (re.union (re.comp ($in_order rs)))
+      re.none)))
+
+; program: $rests
+; args:
+; - r RegLan: A regular expression.
+; - c Int: A character.
+; return: >
+;   A set of expressions. A string s is matched by one of them iff r matches the
+;   string of c and s.
+(program $rests
+  ((a String) (b String) (c Int) (r RegLan) (rs RegLan :list) (i Int) (j Int))
+  :signature (RegLan Int) RegLan
+  (
+  (($rests re.none c)       re.none)
+  (($rests re.allchar c)    (re.union (str.to_re "")))
+  (($rests re.all c)        (re.union re.all))
+  (($rests (str.to_re a) c)
+    (eo::ite (eo::eq a "")
+      re.none
+      (eo::ite (eo::eq (eo::to_z (eo::extract a 0 0)) c)
+        (re.union (str.to_re ($string_from a 1)))
+        re.none)))
+  (($rests (re.range a b) c)
+    (eo::ite (eo::or (eo::gt (eo::to_z a) c) (eo::gt c (eo::to_z b)))
+      re.none
+      (re.union (str.to_re ""))))
+  (($rests (re.++ r rs) c)
+    (eo::ite ($matches_empty r)
+      ($either_of ($each_then ($rests r c) rs) ($rests rs c))
+      ($each_then ($rests r c) rs)))
+  (($rests (re.union r rs) c)  ($either_of ($rests r c) ($rests rs c)))
+  (($rests (re.inter r rs) c)  ($each_both ($rests r c) ($rests rs c)))
+  (($rests (re.* re.allchar) c) (re.union re.all))
+  (($rests (re.* r) c)         ($each_then ($rests r c) (re.++ (re.* r))))
+  (($rests (re.comp r) c)      ($none_of ($rests r c)))
+  (($rests (re.loop i j r) c)
+    (eo::ite (eo::or (eo::gt i j) (eo::eq j 0))
+      re.none
+      ($each_then ($rests r c)
+        (eo::ite (eo::eq j 1)
+          (str.to_re "")
+          (re.++ (re.loop (eo::ite (eo::eq i 0) 0 (eo::add i -1)) (eo::add j -1) r))))))
+  )
+)
+
+; program: $rests_of_all
+; args:
+; - rs RegLan: A set of expressions.
+; - c Int: A character.
+; return: The union of $rests for each of them.
+(program $rests_of_all ((r RegLan) (rs RegLan :list) (c Int))
+  :signature (RegLan Int) RegLan
+  (
+  (($rests_of_all re.none c)         re.none)
+  (($rests_of_all (re.union r rs) c) ($either_of ($rests r c) ($rests_of_all rs c)))
+  )
+)
+
+; program: $any_matches
+; args:
+; - a String: A literal.
+; - rs RegLan: A set of expressions.
+; return: true iff one of them matches the string.
+(program $any_matches ((a String) (rs RegLan))
+  :signature (String RegLan) Bool
+  (
+  (($any_matches "" rs) ($matches_empty rs))
+  (($any_matches a rs)
+    ($any_matches ($string_from a 1) ($rests_of_all rs (eo::to_z (eo::extract a 0 0)))))
+  )
+)
+
+; define: $is_matched
+; args:
+; - a String: A literal.
+; - r RegLan: A regular expression.
+; return: true iff the expression matches the string.
+(define $is_matched ((a String) (r RegLan)) ($any_matches a (re.union r)))
+
+; define: $string_matches
+; args:
+; - a String: A term.
+; - r RegLan: A regular expression.
+; return: What (str.in_re a r) is.
+(define $string_matches ((a String) (r RegLan))
+  (eo::ite (eo::is_str a) ($is_matched a r) (str.in_re a r)))
+
+; =============================================
+;  Expressions that match nothing
+; =============================================
+
+; program: $starts
+; args:
+; - r RegLan: A regular expression.
+; return: >
+;   Codes of characters (@list c1 ... cn). For two characters with none of them above the
+;   first one and at most the second one, $rests is the same.
+(program $starts
+  ((a String) (b String) (r RegLan) (rs RegLan :list) (i Int) (j Int))
+  :signature (RegLan) @List
+  (
+  (($starts re.none)          @list.nil)
+  (($starts re.allchar)       @list.nil)
+  (($starts re.all)           @list.nil)
+  (($starts (str.to_re a))
+    (eo::ite (eo::eq a "")
+      @list.nil
+      (eo::define ((c (eo::to_z (eo::extract a 0 0)))) (@list c (eo::add c 1)))))
+  (($starts (re.range a b))   (@list (eo::to_z a) (eo::add (eo::to_z b) 1)))
+  (($starts (re.++ r rs))
+    (eo::ite ($matches_empty r)
+      (eo::list_concat @list ($starts r) ($starts rs))
+      ($starts r)))
+  (($starts (re.union r rs))  (eo::list_concat @list ($starts r) ($starts rs)))
+  (($starts (re.inter r rs))  (eo::list_concat @list ($starts r) ($starts rs)))
+  (($starts (re.* r))         ($starts r))
+  (($starts (re.comp r))      ($starts r))
+  (($starts (re.loop i j r))  ($starts r))
+  )
+)
+
+; program: $rests_for
+; args:
+; - r RegLan: A regular expression.
+; - cs @List: Codes of characters. Those that are too large are not used.
+; return: The union of $rests for each of them.
+(program $rests_for ((r RegLan) (c Int) (cs @List :list))
+  :signature (RegLan @List) RegLan
+  (
+  (($rests_for r @list.nil) re.none)
+  (($rests_for r (@list c cs))
+    (eo::ite (eo::gt c eo::max_code_point)
+      ($rests_for r cs)
+      (eo::list_concat re.union ($rests r c) ($rests_for r cs))))
+  )
+)
+
+; program: $next
+; args:
+; - rs RegLan: A set of expressions.
+; return: The union of $rests for each of them and each character.
+(program $next ((r RegLan) (rs RegLan :list))
+  :signature (RegLan) RegLan
+  (
+  (($next re.none) re.none)
+  (($next (re.union r rs))
+    ($either_of ($rests_for r (eo::list_setof @list (_ @list 0 ($starts r)))) ($next rs)))
+  )
+)
+
+; program: $after
+; args:
+; - n Int: A number that is not negative.
+; - rs RegLan: A set of expressions.
+; return: >
+;   A set of expressions. A string is matched by one of them iff there are n characters so
+;   that one of rs matches the string of these and it.
+(program $after ((n Int) (rs RegLan))
+  :signature (Int RegLan) RegLan
+  (
+  (($after 0 rs)      rs)
+  (($after n re.none) re.none)
+  (($after n rs)      ($after (eo::add n -1) ($next rs)))
+  )
+)
+
+; program: $match_nothing
+; args:
+; - seen RegLan: A set of expressions. None of them matches the empty string.
+; - rs RegLan: >
+;   A set of expressions. All members of $next for the first set are in this one
+;   or in the first one.
+; - n Int: A number, or -1.
+; return: >
+;   true if none of all these matches a string with up to n characters. If n is -1, none
+;   of them matches any string.
+(program $match_nothing ((seen RegLan) (rs RegLan) (n Int))
+  :signature (RegLan RegLan Int) Bool
+  (
+  (($match_nothing seen re.none n) true)
+  (($match_nothing seen rs n)
+    (eo::ite ($matches_empty rs)
+      false
+      (eo::ite (eo::eq n 0)
+        true
+        (eo::define ((all (eo::list_concat re.union rs seen)))
+          ($match_nothing all (eo::list_diff re.union ($next rs) all)
+            (eo::ite (eo::eq n -1) -1 (eo::add n -1)))))))
+  )
+)
+
+; define: $has_no_word
+; args:
+; - r RegLan: A regular expression.
+; - lo Int: A number that is not negative.
+; - hi Int: A number, or -1.
+; return: >
+;   true if r matches no string with lo to hi characters. If hi is -1, it
+;   matches no string with lo or more characters.
+(define $has_no_word ((r RegLan) (lo Int) (hi Int))
+  (eo::ite (eo::eq hi -1)
+    ($match_nothing re.none ($after lo (re.union r)) -1)
+    (eo::ite (eo::gt lo hi)
+      true
+      ($match_nothing re.none ($after lo (re.union r)) (eo::add hi (eo::neg lo))))))

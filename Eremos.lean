@@ -24,8 +24,10 @@ import Eremos.Cover.Core
 import Eremos.Cover.Differences
 import Eremos.Cover.Engine
 import Eremos.Cover.Explain
+import Eremos.Cover.ExplainText
 import Eremos.Cover.Graph
 import Eremos.Cover.Heap
+import Eremos.Cover.Lines
 import Eremos.Cover.Match
 import Eremos.Cover.Model
 import Eremos.Cover.Near

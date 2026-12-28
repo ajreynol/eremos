@@ -149,12 +149,15 @@ $ cat bits.proof
 | [`Integers`](rules/Integers.eo) | `div`, `mod` and `to_int` |
 | [`Products`](rules/Products.eo) | products from bounds of their factors, squares, polynomials that are the same, and sums of products of inequalities |
 | [`Datatypes`](rules/Datatypes.eo), [`Arrays`](rules/Arrays.eo), [`Sets`](rules/Sets.eo) | the axioms of these theories |
-| [`Words`](rules/Words.eo) | bit-vectors as numbers, as sums modulo a power of two, and as bits, sums of equations of them, and operators whose arguments are given |
+| [`Literals`](rules/Literals.eo) | operators on bit-vectors and strings whose arguments are given |
+| [`Words`](rules/Words.eo) | bit-vectors as numbers, as sums modulo a power of two, and as bits, and sums of equations of them |
 | [`Positions`](rules/Positions.eo) | a bit whose position is a term, and the positions of the lowest and the highest one |
+| [`Strings`](rules/Strings.eo) | what the operators on strings say of lengths, parts, places, codes and numbers, and characters at a position |
+| [`Regexes`](rules/Regexes.eo) | expressions that match a string, and ones that match nothing with some lengths |
 | [`Circuits`](rules/Circuits.eo) | the wires of each operator, the clauses of gates, and what follows from clauses |
 
-There are no rules yet for bounds of real numbers that come from their products with others, and for strings. Only
-`read` knows the operators on strings, and computes them if their arguments are given. The
+There are no rules yet for bounds of real numbers that come from their products with others, for some bounds of
+bit-vectors, and for `str.indexof_re`, `str.replace_re` and `str.replace_re_all`. The
 [plan](../../docs/plan.md#milestone-7-proof-output) says what comes next.
 
 **Each rule has to be sound in the semantics of [Logos](https://github.com/cvc5/logos),** and has a note that says why

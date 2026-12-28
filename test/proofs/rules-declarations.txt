@@ -1,5 +1,5 @@
 (declare-sort U 0)
-(declare-const a Bool) (declare-const b Bool) (declare-const c Bool) (declare-const x Int) (declare-const y Int) (declare-const s String)
+(declare-const a Bool) (declare-const b Bool) (declare-const c Bool) (declare-const x Int) (declare-const y Int) (declare-const s String) (declare-const z String) (declare-const l String)
 (declare-datatypes ((T 0)) (((n) (k (h Int) (t T)) (m))))
 (declare-const d T) (declare-const e T) (declare-const u U) (declare-const v U) (declare-const w U)
 (declare-const f (-> U U U)) (declare-const g (-> Int Int)) (declare-const r Real) (declare-const q Real)

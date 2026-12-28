@@ -141,7 +141,9 @@ For an operator on strings, add a case to `Meaning` in
 lengths, parts and first occurrences, and prove it in
 [its counterpart](../verification/EremosProofs/Cover/TextAxioms.lean). `define` in
 [`Cover/Graph.lean`](../Eremos/Cover/Graph.lean) adds the terms that it needs. If that takes more
-terms without an end, `expand` adds them one step at a time, when the search asks for it.
+terms without an end, `expand` adds them one step at a time, when the search asks for it. Proofs need a rule in
+[`Strings.eo`](../proofs/eo/rules/Strings.eo) for each clause, and a case of `explainMeaning` in
+[`ExplainText`](../Eremos/Cover/ExplainText.lean) that uses it.
 
 Quantifiers hold in a model if a search for a counterexample is refuted, so that search needs to know
 all that the model says. If a value of a new sort or operator can be in a model, then add an axiom
@@ -175,8 +177,8 @@ A new rule in [`proofs/eo/rules/`](../proofs/eo/README.md#the-rules) needs four 
 2. Steps in [`test/proofs/rules.txt`](../test/proofs/rules.txt) that it accepts, and ones that it rejects. Take one
    for each condition of the rule.
 3. The code in [`Explain`](../Eremos/Cover/Explain.lean) that prints it, or in the one for
-   [circuits](../Eremos/Circuit/Explain.lean). This must not guess. If it cannot tell whether
-   the rule accepts a step, it fails, and the step becomes `todo`.
+   [strings](../Eremos/Cover/ExplainText.lean) or [circuits](../Eremos/Circuit/Explain.lean). This must not
+   guess. If it cannot tell whether the rule accepts a step, it fails, and the step becomes `todo`.
 4. A check of the proofs of many random scripts, where no step may be wrong:
 
 ```sh

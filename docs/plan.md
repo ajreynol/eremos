@@ -1672,7 +1672,7 @@ What did not help:
 After `unsat`, Eremos can print a [proof](output.md#proofs) in
 [Eunoia](https://github.com/cvc5/ethos/blob/main/user_manual.md), and Ethos checks it against the SMT-LIB file. The
 rules are those of [Skepe](../proofs/eo/README.md), a calculus of Eremos's own. Numbers, functions,
-quantifiers, datatypes, arrays, finite sets, bit-vectors and all circuits have rules. Strings do not.
+quantifiers, datatypes, arrays, finite sets, bit-vectors, strings and all circuits have rules.
 
 **What that adds to the theorems.** They start from the problem that the reader produces, and rely on Lean's
 compiler. With `--reference`, Ethos reads the file itself, so an accepted proof depends on neither. It depends on
@@ -1716,6 +1716,23 @@ from the operator while it takes `L1 ... Ln` as false. To test the rules for pos
 for 24,000 random steps with 1 to 4 bits whether what they say holds. Ethos accepts 6,159 of these, which all hold, and
 rejects all 11,568 that do not.
 
+**A string is a length, and characters at positions.** `linear` takes the length of `x ++ y` as the sum of both
+lengths, so lengths need no rules of their own. For each operator, there is one small rule for each thing that it
+says, such as "if the index of `y` in `x` is not negative, then `y` ends in `x` if it starts there". The engine
+refutes an equation of strings by following one character from a literal to another one where it would have to be a
+different one. A proof does so with equations between terms `(str.substr x p 1)`, where `p` can be any sum.
+
+**A regular expression is explored again.** The engine shows that an expression matches nothing with some lengths by
+looking at all of its derivatives. Printing them would be long. So the rule `no_word` only names the expression and
+the lengths, and a program of the signature looks at the partial derivatives itself. That takes Ethos 0.02 s in the
+median, with the time for loading the signature.
+
+**To test these rules,** a program writes random expressions and steps, and looks for strings and numbers for which
+they are wrong. For 4,200 random expressions and strings, the signature says rightly whether they match. It accepts
+1,357 right claims that nothing matches with lengths up to 5, and rejects 2,526 wrong ones. Of 16,400 random changes
+of steps with the rules for strings, Ethos accepts 3,103, for which no wrong case is found, and rejects 7,321 for
+which there is one. For the others no wrong case is found either, but no rule covers them.
+
 **A circuit is built twice.** Naming each gate by a new variable would need a step for every gate of every operator.
 Instead a wire is the formula that it computes, and the signature has a program for each operator that builds the same
 circuit as Lean's `bv_decide` or as Eremos's own [circuits](../Eremos/Circuit). One step says what all wires of a
@@ -1737,8 +1754,10 @@ On 88 verification conditions of Verus, solving takes 93 s in total without the 
 were proofs.
 
 **On these 88 files,** Ethos accepts all proofs as `correct`. Solving and printing take 1.4 s in the median, and Ethos
-takes 0.5 s, and 4 s at most. A proof has 11,600 steps in the median and 127,000 at most, which are 1.3 and 16 MB. Of 112
-files of SMT-LIB with bit-vectors and arrays, 57 are refuted in 10 s, and all of these have a complete proof.
+takes 0.5 s, and 4 s at most. A proof has 11,600 steps in the median and 127,000 at most, which are 1.3 and 16 MB. Of
+112 files of SMT-LIB with bit-vectors and arrays, 57 are refuted in 10 s, and all of these have a complete proof. The
+same goes for all 182 files that are refuted among 435 files with strings. Of 15,128 refutations of random scripts,
+15,098 have a complete proof, and no step is wrong.
 
 **Steps:**
 
@@ -1749,8 +1768,9 @@ files of SMT-LIB with bit-vectors and arrays, 57 are refuted in 10 s, and all of
 | **c. Linear arithmetic** (done) | intervals, sums with weights, `div` and `mod` by numbers | the files above have proofs, with times of Ethos next to those of the solver |
 | **d. Theories of data** (done) | datatypes, arrays, finite sets | random scripts about them have proofs |
 | **e. Bit-vectors and circuits** (done) | bounds, sums and known bits of bit-vectors, gates, clauses | the circuit engine's refutations have proofs |
-| **f. The rest** | roots, and strings (`read` knows their operators already) | no step is left without a rule |
-| **g. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
+| **f. Strings** (done) | operators, characters at positions, regular expressions | random scripts and files with strings have proofs |
+| **g. The rest** | bounds of real numbers from products, some bounds of bit-vectors, operators that replace what an expression matches | no step is left without a rule |
+| **h. A theorem** | the signature compiled to Lean | its rules are proven in Logos's semantics |
 
 A step without a rule yet is printed with one that is marked `:sorry`. Ethos then answers `incomplete` and not `correct`,
 so every stage can print proofs for all files, and the share of such steps measures what is missing.
@@ -1760,11 +1780,11 @@ so every stage can print proofs for all files, and the share of such steps measu
 - **Eremos has a calculus of its own, named Skepe**, in [`proofs/eo/`](../proofs/eo/README.md), next to the code that prints its
   steps, so that both change together.
 - **The theory files are a copy of CPC's**, and are maintained separately. Terms start out the same as in CPC, and
-  can change if a rule needs it. A change of what an operator means has to agree with Logos, or step g is lost.
+  can change if a rule needs it. A change of what an operator means has to agree with Logos, or step h is lost.
 - **Rules are free to differ from CPC's.** Those about domains and covers have no counterpart there. Instantiation,
   congruence and sums of inequalities do, and a rule can be copied where it fits. The Lean code still imports
   nothing of CPC.
-- **Every rule says why it is sound in Logos's semantics.** That is what step g has to prove.
+- **Every rule says why it is sound in Logos's semantics.** That is what step h has to prove.
 
 **Still open:**
 

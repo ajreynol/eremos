@@ -2,6 +2,7 @@
 (include "../theories/Ints.eo")
 (include "../theories/Reals.eo")
 (include "../theories/ArithBvConv.eo")
+(include "../theories/Strings.eo")
 (include "../programs/Facts.eo")
 
 ; =============================================
@@ -88,13 +89,19 @@
 ; args:
 ; - t T: A term, an integer or a real number.
 ; return: The sum that it is.
-(program $sum ((T Type) (t T) (a T) (b T :list) (i Int) (m Int) (w (BitVec m)))
+(program $sum
+  ((T Type) (t T) (a T) (b T :list) (i Int) (m Int) (w (BitVec m)) (s String) (u String :list))
   :signature (T) @Sum
   (
   (($sum (ubv_to_int w))
     (eo::ite (eo::is_bin w)
       (@sum.number (eo::to_q (eo::to_z w)))
       (@sum.term (ubv_to_int w) 1/1 (@sum.number 0/1))))
+  (($sum (str.len (str.++ s u))) ($sum_add ($sum (str.len s)) ($sum (str.len u))))
+  (($sum (str.len s))
+    (eo::ite (eo::is_str s)
+      (@sum.number (eo::to_q (eo::len s)))
+      (@sum.term (str.len s) 1/1 (@sum.number 0/1))))
   (($sum (to_real i)) ($sum i))
   (($sum (+ a b)) ($sum_add ($sum a) ($sum b)))
   (($sum (* a b)) ($sum_mul ($sum a) ($sum b) (* a b)))

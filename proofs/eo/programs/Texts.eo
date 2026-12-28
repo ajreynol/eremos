@@ -1,0 +1,216 @@
+(include "../programs/Linear.eo")
+(include "../programs/Strings.eo")
+
+; =============================================
+;  Terms about strings
+; =============================================
+
+; define: $are_same_sum
+; args:
+; - a Int: A term.
+; - b Int: A term.
+; return: true if both are the same sum.
+(define $are_same_sum ((a Int) (b Int))
+  (eo::eq ($sum_sub a b) (@sum.number 0/1)))
+
+; define: $is_character
+; args:
+; - c Int: A term.
+; return: true iff it is the code of a character.
+(define $is_character ((c Int))
+  (eo::ite (eo::is_z c)
+    (eo::not (eo::or (eo::is_neg c) (eo::gt c eo::max_code_point)))
+    false))
+
+; program: $in_range
+; args:
+; - F Bool: A bound (<= n t) or (<= t n), where n is a literal.
+; return: >
+;   true if it holds for all values of t. A length is not negative. An index, the number for a
+;   string and its code are -1 or not negative, and no code is above that of the last
+;   character.
+(program $in_range ((T Type) (a (Seq T)) (b (Seq T)) (s String) (r RegLan) (i Int) (n Int))
+  :signature (Bool) Bool
+  (
+  (($in_range (<= n (str.len a)))            ($ge 0 n))
+  (($in_range (<= n (str.indexof a b i)))    ($ge -1 n))
+  (($in_range (<= n (str.indexof_re s r i))) ($ge -1 n))
+  (($in_range (<= n (str.to_int s)))         ($ge -1 n))
+  (($in_range (<= n (str.to_code s)))        ($ge -1 n))
+  (($in_range (<= (str.to_code s) n))        ($ge n eo::max_code_point))
+  )
+)
+
+; program: $is_same_string
+; args:
+; - a String: A term.
+; - b String: A term.
+; return: >
+;   true if they are equal for one of these reasons: nothing is put before or after a string, or a
+;   part of it is replaced by the same string, or all of it is, or the empty string is, which is at
+;   the start; or the part is the whole string; or both are the strings for the same number.
+(program $is_same_string ((a String) (b String) (i Int) (n Int))
+  :signature (String String) Bool
+  (
+  (($is_same_string (str.++ "" a) a)                      true)
+  (($is_same_string (str.++ a "") a)                      true)
+  (($is_same_string (str.replace a b b) a)                true)
+  (($is_same_string (str.replace b b a) a)                true)
+  (($is_same_string (str.replace a "" b) (str.++ b a))    true)
+  (($is_same_string (str.substr a i n) a)
+    (eo::and ($are_same_sum i 0) ($are_same_sum n (str.len a))))
+  (($is_same_string (str.from_int i) (str.from_int n))    ($are_same_sum i n))
+  (($is_same_string a b)                                  false)
+  )
+)
+
+; define: $are_around
+; args:
+; - a String: A term.
+; - b String: A term.
+; - i Int: A term.
+; - n Int: A term.
+; - j Int: A term.
+; - m Int: A term.
+; return: >
+;   true if (str.substr a i n) is what is before the first place of b in a, and
+;   (str.substr a j m) what is after it, if there is one.
+(define $are_around ((a String) (b String) (i Int) (n Int) (j Int) (m Int))
+  (eo::define ((k (str.indexof a b 0)))
+    (eo::and
+      (eo::and ($are_same_sum i 0) ($are_same_sum n k))
+      (eo::and
+        ($are_same_sum j (+ k (str.len b)))
+        ($are_same_sum (+ j m) (str.len a))))))
+
+; =============================================
+;  Characters of a literal
+; =============================================
+
+; program: $is_run
+; args:
+; - a String: A literal.
+; - c String: A literal.
+; - lo Int: A number.
+; - hi Int: A number.
+; return: true iff c is the character of a at all positions from lo to hi.
+(program $is_run ((a String) (c String) (lo Int) (hi Int))
+  :signature (String String Int Int) Bool
+  (
+  (($is_run a c lo hi)
+    (eo::ite (eo::gt lo hi)
+      true
+      (eo::ite (eo::eq (eo::extract a lo lo) c) ($is_run a c (eo::add lo 1) hi) false)))
+  )
+)
+
+; define: $is_without
+; args:
+; - a String: A literal.
+; - c String: A literal of one character.
+; - lo Int: A number.
+; - hi Int: A number.
+; return: >
+;   true iff lo is not negative and c is not the character of a at any position from lo
+;   to hi.
+(define $is_without ((a String) (c String) (lo Int) (hi Int))
+  (eo::ite (eo::is_neg lo)
+    false
+    (eo::define ((j (eo::find ($string_from a lo) c)))
+      (eo::or (eo::is_neg j) (eo::gt (eo::add lo j) hi)))))
+
+; =============================================
+;  What a string is made of
+;
+; The pieces of a string are the arguments of all str.++ in it, in order. They are a list
+; (str.++ p1 ... pn).
+; =============================================
+
+; program: $pieces
+; args:
+; - a String: A term.
+; - ps String: Pieces.
+; return: The pieces of a, and then these.
+(program $pieces ((a String) (as String :list) (ps String))
+  :signature (String String) String
+  (
+  (($pieces (str.++ a as) ps)
+    ($pieces a (eo::ite (eo::eq as "") ps ($pieces as ps))))
+  (($pieces a ps) (_ str.++ a ps))
+  )
+)
+
+; program: $cut
+; args:
+; - last Bool: true or false.
+; - n Int: A number that is not negative.
+; - ps String: Pieces.
+; return: All but the first n pieces if last is true, and else only these.
+(program $cut ((last Bool) (n Int) (p String) (ps String :list))
+  :signature (Bool Int String) String
+  (
+  (($cut true 0 ps)               ps)
+  (($cut false 0 ps)              "")
+  (($cut true n (str.++ p ps))    ($cut true (eo::add n -1) ps))
+  (($cut false n (str.++ p ps))   (_ str.++ p ($cut false (eo::add n -1) ps)))
+  )
+)
+
+; program: $literals_in
+; args:
+; - ps String: Pieces.
+; return: All pieces that are literals, as one literal.
+(program $literals_in ((p String) (ps String :list))
+  :signature (String) String
+  (
+  (($literals_in "") "")
+  (($literals_in (str.++ p ps))
+    (eo::ite (eo::is_str p) (eo::concat p ($literals_in ps)) ($literals_in ps)))
+  )
+)
+
+; program: $terms_in
+; args:
+; - ps String: Pieces.
+; return: All others.
+(program $terms_in ((p String) (ps String :list))
+  :signature (String) String
+  (
+  (($terms_in "") "")
+  (($terms_in (str.++ p ps))
+    (eo::ite (eo::is_str p) ($terms_in ps) (_ str.++ p ($terms_in ps))))
+  )
+)
+
+; program: $times_in
+; args:
+; - a String: A literal.
+; - c String: A literal of one character.
+; return: How often c is in a.
+(program $times_in ((a String) (c String))
+  :signature (String String) Int
+  (
+  (($times_in a c)
+    (eo::define ((j (eo::find a c)))
+      (eo::ite (eo::is_neg j)
+        0
+        (eo::add 1 ($times_in ($string_from a (eo::add j 1)) c)))))
+  )
+)
+
+; define: $have_other_count
+; args:
+; - ps String: Pieces.
+; - qs String: Pieces.
+; - c String: A literal of one character.
+; - whole Bool: true or false.
+; return: >
+;   true if c is not equally often in the literals of both, but the other pieces are the same ones,
+;   in any order. If whole is false, then the literals also have the same length together.
+(define $have_other_count ((ps String) (qs String) (c String) (whole Bool))
+  (eo::define ((s ($literals_in ps)) (u ($literals_in qs)))
+    (eo::and
+      (eo::and (eo::eq (eo::len c) 1) (eo::or whole (eo::eq (eo::len s) (eo::len u))))
+      (eo::and
+        (eo::not (eo::eq ($times_in s c) ($times_in u c)))
+        (eo::list_meq str.++ ($terms_in ps) ($terms_in qs))))))

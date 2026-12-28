@@ -1,6 +1,7 @@
 (include "../theories/BitVectors.eo")
 (include "../theories/ArithBvConv.eo")
 (include "../programs/Linear.eo")
+(include "../programs/Literals.eo")
 
 ; =============================================
 ;  Terms about bit-vectors
@@ -35,58 +36,6 @@
   (($highest_from w 0 m) (eo::to_bin m 0))
   (($highest_from w k m)
     (ite (= (extract k k w) #b1) (eo::to_bin m k) ($highest_from w (eo::add k -1) m)))
-  )
-)
-
-; define: $is_literal
-; args:
-; - t T: A term.
-; return: true iff it is a number, a bit-vector or a string that is given.
-(define $is_literal ((T Type :implicit) (t T))
-  (eo::or (eo::is_bin t) (eo::or (eo::is_str t) ($is_num t))))
-
-; program: $result
-; args:
-; - t T: A term.
-; return: >
-;   The literal that it is, if it is an operator on bit-vectors and all of its
-;   arguments are literals. Else this is the term, or does not evaluate. A division by zero
-;   is what SMT-LIB says: all bits of the quotient are one, and the remainder is
-;   the first argument.
-(program $result
-  ((T Type) (t T) (m Int) (n Int) (a (BitVec m)) (b (BitVec m)) (as (BitVec m) :list)
-    (cs (BitVec n) :list) (h Int) (l Int))
-  :signature (T) T
-  (
-  (($result (bvnot a))     (eo::not a))
-  (($result (bvneg a))     (eo::neg a))
-  (($result (bvand a as)) (eo::and a ($result as)))
-  (($result (bvor a as))  (eo::or a ($result as)))
-  (($result (bvxor a as)) (eo::xor a ($result as)))
-  (($result (bvadd a as)) (eo::add a ($result as)))
-  (($result (bvmul a as)) (eo::mul a ($result as)))
-  (($result (bvudiv a b))  (eo::zdiv a b))
-  (($result (bvurem a b))  (eo::zmod a b))
-  (($result (bvshl a b))
-    (eo::ite (eo::gt (eo::len a) (eo::to_z b))
-      (eo::to_bin (eo::len a) (eo::mul (eo::to_z a) (eo::pow 2 (eo::to_z b))))
-      (eo::to_bin (eo::len a) 0)))
-  (($result (bvlshr a b))
-    (eo::ite (eo::gt (eo::len a) (eo::to_z b))
-      (eo::to_bin (eo::len a) (eo::zdiv (eo::to_z a) (eo::pow 2 (eo::to_z b))))
-      (eo::to_bin (eo::len a) 0)))
-  (($result (concat a cs))      (eo::concat a ($result cs)))
-  (($result (extract h l a))    (eo::extract a l h))
-  (($result (zero_extend h a))  (eo::concat (eo::to_bin h 0) a))
-  (($result (sign_extend h a))
-    (eo::concat
-      (eo::ite (eo::eq (eo::extract a (eo::add (eo::len a) -1) (eo::add (eo::len a) -1)) #b1)
-        (eo::not (eo::to_bin h 0))
-        (eo::to_bin h 0))
-      a))
-  (($result (ubv_to_int a))     (eo::to_z a))
-  (($result (int_to_bv h l))    (eo::to_bin h (eo::zmod l (eo::pow 2 h))))
-  (($result t)                  t)
   )
 )
 
