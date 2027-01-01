@@ -7,9 +7,9 @@ part of `bash scripts/run-ci.sh proofs`.
 ## Lean source inventory
 
 ```sh
-scripts/loc-summary.sh
-scripts/loc-summary.sh --files
-scripts/loc-summary.sh --json --files
+scripts/loc-summary.py
+scripts/loc-summary.py --files
+scripts/loc-summary.py --json --files
 ```
 
 The report needs Python 3.8 or later and runs without a build. It shows lines of

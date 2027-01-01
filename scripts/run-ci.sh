@@ -41,7 +41,7 @@ pins() {
 solver() { LEAN_ABORT_ON_PANIC=1 lake build; }
 
 tools() {
-  scripts/loc-summary.sh > /dev/null
+  scripts/loc-summary.py > /dev/null
   scripts/audit-cover.sh <<'EOF'
 (declare-fun f (Int) Int)
 (assert (forall ((x Int)) (>= (f x) 0)))
