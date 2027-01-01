@@ -78,6 +78,7 @@ bash scripts/cache-mathlib.sh    # once: download Mathlib for the proofs
 lake -d verification build       # the soundness proofs and their audit
 ```
 
+`./install_eremos.sh` builds the solver and copies it to `~/bin`, or to a folder that it is given.
 `bash scripts/run-ci.sh` runs the checks that CI runs.
 
 By default, [Repair, Cover and Circuit take turns](docs/engines.md) on a problem. `--steps N` limits the work
