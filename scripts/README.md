@@ -78,6 +78,8 @@ scripts/check-proofs.py problem.smt2
 * **Without files,** it loads each file of the signature, tests the rules with the steps in
   [`test/proofs/rules.txt`](../test/proofs/rules.txt), and checks the proofs of the scripts next to it. These have to
   be complete, unless the first line of a script says `; incomplete:` and which steps have no rule.
+  For the scripts in [`test/proofs/incremental/`](../test/proofs/incremental), which have several questions, it checks
+  each proof that `--dump-proofs` prints.
 * **With `--random`,** it takes scripts of `compare.py`, and makes one file for each of their questions.
 * **With files,** it prints for each one what Ethos says, and the times. A file should have one question.
 

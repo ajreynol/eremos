@@ -26,6 +26,10 @@ eremos --proof example.proof example.smt2
   marked `:sorry`. The first argument of such a step says what is missing.
 - Everything else is an error in a step.
 
+`--dump-proofs` prints the same text to standard output after each `unsat`, between a line `(` and a line `)`. Ethos
+needs it without these two lines. It reads no scripts with `push` or several questions, so the reference for a proof
+from such a script is one with only the assertions for its question.
+
 In a script that is only about real numbers, such as one with the logic `QF_LRA`, a numeral stands for a real number,
 and Ethos needs the option `--normalize-num`.
 [`scripts/check-proofs.py`](../../scripts/README.md#proofs) does all of this for many files.

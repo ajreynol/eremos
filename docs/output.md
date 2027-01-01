@@ -1,12 +1,15 @@
 # Seeing what Eremos does
 
-Three options show how Eremos gets to an answer, and what it does when it does not get there:
+Five options show how Eremos gets to an answer, and what it does when it does not get there:
 
 - `-o strategy` prints a line for each step of the strategy as soon as it is done: which engine runs, and what its
   parts do. These lines go to standard output, among the answers.
 - `--stats` prints numbers about the whole run to standard error at the end. It also does so if the program
   is told to stop, for example by `timeout`. They then say what was running.
 - `--proof FILE` writes a proof of the first `unsat` to a file. [Another program can check it](../proofs/eo/README.md).
+- `--dump-proofs` prints a proof after each `unsat`, between a line `(` and a line `)`, as in cvc5.
+- `--check-proofs` makes a proof after each `unsat` without printing it. It says on standard error if there is none, or
+  if some steps have no rule. It does not check the steps, which only Ethos does.
 
 None of them changes the search or an answer. Names and lines can change when the solver does, so a script
 that reads them has to be ready for others.
@@ -105,6 +108,11 @@ braces say how much each part has.
 | `circuit::conflicts`, `::decisions`, `::propagations`, `::restarts`, `::pivots`, `::checked` | as for covers |
 | `repair::moves`, `::restarts` | as in the trace |
 | `driver::checks`, `::assertions`, `::terms`, `::quantifiers`, `::rounds` | questions to the solver, what they had, and the rounds in which engines took turns |
+| `proof::rules`, `::rules::total` | only with `--check-proofs`, `--dump-proofs` or `--proof`: the steps of the proofs, by their rule |
+| `proof::assertions` | assertions that the proofs need. `driver::assertions` has all of them |
+| `proof::missing`, `::missing::total` | steps with the rule `todo`, by what is missing. Without such steps, there is no such line |
+| `proof::made` | proofs |
+| `proof::time`, `::time::total` | the time to `explain` the evidence as steps, and to `print` these |
 | `driver::filename` | the file with the script |
 | `driver::running`, `::pending` | only if the program was stopped: the engine at that time, and the time since the last event |
 | `global::totalTime` | the time since the program started |
@@ -119,6 +127,8 @@ Some have a counterpart in other solvers. They do not count exactly the same, so
 | `cover::conflicts`, `circuit::conflicts` | | `:conflicts` |
 | `::decisions`, `::propagations`, `::restarts` | | `:decisions`, `:propagations`, `:restarts` |
 | `ENGINE::steps` | `resource::resourceUnitsUsed` | `:rlimit-count` |
+| `proof::rules`, `::rules::total` (`--check-proofs`) | `finalProof::ruleCount`, `::totalRuleCount` | |
+| `proof::made` | `finalProofs::numFinalProofs` | |
 | `global::totalTime` | `global::totalTime` | `:total-time` |
 
 A decision of the cover engine can split the values of a number or a bit-vector, and not only those of a Boolean.
@@ -130,10 +140,26 @@ A proof says why the assertions contradict each other, in steps that each follow
 [calculus](../proofs/eo/README.md) has an example, and says how to check a proof with Ethos.
 
 - **It is made after the answer.** The search does not know whether somebody wants a proof. The program prints `unsat`
-  and then works out the proof from the evidence that the checker accepted. Without the option, this never happens.
+  and then works out the proof from the evidence that the checker accepted. Without one of the three
+  options for proofs, this never happens, so `--stats` alone says nothing about them.
 - **It has only what the contradiction needs.** Steps on which nothing depends are left out.
 - **It can have gaps.** A step without a rule has the rule `todo`, and Ethos then answers `incomplete`.
-- **It belongs to the first question.** A script can have `push`, `pop` and more questions after it, but not before.
+- **It belongs to one question,** and has the assertions that are in force there. A script can have several, and `push`
+  and `pop`. Ethos compares a proof only with a script that has one question.
+
+To see only what a proof is made of:
+
+```console
+$ eremos --check-proofs --stats example.smt2 2>&1 | grep proof::
+proof::assertions = 3
+proof::made = 1
+proof::rules = { chain: 1, clash: 2, cong: 1, cover: 3, exclude: 6, instance: 3, linear: 1, linear_goal: 5, read: 3, select: 1 }
+proof::rules::total = 26
+proof::time = { explain: 0.754ms, other: 0.003ms, print: 0.277ms }
+proof::time::total = 1.035ms
+```
+
+This proof uses 3 instances of quantifiers, of the 5 that `cover::instances::total` counts for the search.
 
 ## How it works
 

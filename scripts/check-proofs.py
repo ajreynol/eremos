@@ -10,6 +10,7 @@ import argparse
 import collections
 import concurrent.futures
 import importlib.util
+import itertools
 import os
 import pathlib
 import re
@@ -154,6 +155,12 @@ def check(options, path, folder):
         return answer, "", {}, solved - start, 0
     if not proof.exists():
         return answer, "no proof: " + output.splitlines()[-1], {}, solved - start, 0
+    result, missing = ask_ethos(options, proof, path)
+    return answer, result, missing, solved - start, time.time() - solved
+
+
+def ask_ethos(options, proof, path):
+    """What Ethos says about a proof for a file with one question, and the kinds of steps without a rule."""
     missing = collections.Counter(re.findall(r':rule todo .*:args \("([^"]*)"\)\)$', proof.read_text(), re.M))
     text = path.read_text(errors="replace")
     reference = path
@@ -168,7 +175,7 @@ def check(options, path, folder):
                          options.timeout))
     if result.startswith(f"Error: {reference}:"):
         result = "unreadable: " + result
-    return answer, result, dict(missing), solved - start, time.time() - solved
+    return result, dict(missing)
 
 
 def is_wrong(result):
@@ -248,6 +255,51 @@ def check_examples(options, folder):
     return not wrong
 
 
+def dumps(output):
+    """The answers in the output of `--dump-proofs`, each with the lines of its proof."""
+    lines = iter(output.splitlines())
+    result = []
+    for line in lines:
+        if line in ("sat", "unsat", "unknown"):
+            result.append((line, None))
+        elif line == "(":
+            result[-1] = (result[-1][0], list(itertools.takewhile(lambda x: x != ")", lines)))
+    return result
+
+
+def check_dumps(options, paths, folder, complete=True):
+    """Scripts can have several questions. Each proof has to be right for a script with only its question."""
+    def test(path):
+        output = run([options.eremos, *(["--steps", options.steps] if options.steps else []), "--dump-proofs", path],
+                     options.timeout)
+        answers = dumps(output or "")
+        scripts = list(questions(readable(parse(path.read_text()))))
+        if len(answers) != len(scripts):
+            return 0, [f"{path.name}: {len(answers)} answers for {len(scripts)} questions: {(output or 'timeout')[-300:]}"]
+        wrong = []
+        for number, ((answer, lines), script) in enumerate(zip(answers, scripts), 1):
+            if answer != "unsat":
+                continue
+            if lines is None:
+                wrong.append(f"{path.name}, question {number}: no proof")
+                continue
+            question = folder / f"{path.stem}-question-{number}.smt2"
+            question.write_text("\n".join(map(show, script)) + "\n")
+            proof = question.with_suffix(".proof")
+            proof.write_text("\n".join(lines) + "\n")
+            result, _ = ask_ethos(options, proof, question)
+            if is_wrong(result) or complete and result != "correct":
+                wrong.append(f"{path.name}, question {number}: {result[:500]}")
+        return sum(answer == "unsat" for answer, _ in answers), wrong
+
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        results = list(pool.map(test, paths))
+    wrong = [w for _, some in results for w in some]
+    print(*wrong, f"{sum(n for n, _ in results)} proofs in {len(paths)} scripts with several questions, "
+          f"{len(wrong)} wrong", sep="\n")
+    return not wrong
+
+
 def random_scripts(options, folder):
     spec = importlib.util.spec_from_file_location("compare", ROOT / "scripts" / "compare.py")
     compare = importlib.util.module_from_spec(spec)
@@ -290,7 +342,9 @@ def main():
                 print(f"{path}: {answer} {'wrong' if is_wrong(result) else result}{gaps} "
                       f"[{solving:.2f} s, Ethos {checking:.2f} s]")
             return report(results)
-        return all([check_signature(options), check_rules(options, folder), check_examples(options, folder)])
+        several = sorted((TESTS / "incremental").glob("*.smt2"))
+        return all([check_signature(options), check_rules(options, folder), check_examples(options, folder),
+                    check_dumps(options, several, folder)])
 
 
 if __name__ == "__main__":

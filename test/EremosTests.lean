@@ -3,6 +3,7 @@ import EremosTests.Circuit
 import EremosTests.Core
 import EremosTests.Differences
 import EremosTests.Game
+import EremosTests.Proofs
 import EremosTests.Reader
 import EremosTests.Rewrite
 import EremosTests.Roots

@@ -85,7 +85,8 @@ By default, [Repair, Cover and Circuit take turns](docs/engines.md) on a problem
 per turn, and `--engine NAME` runs one engine alone. `-o strategy` prints which engines run and what their
 parts do, and `--stats` prints statistics, such as the number of instances of quantifiers.
 [Seeing what Eremos does](docs/output.md) explains both. `--proof FILE` writes a proof of the first `unsat`, which
-[Ethos](https://github.com/cvc5/ethos) can [check](proofs/eo/README.md). Use the limits of the shell for time and
+[Ethos](https://github.com/cvc5/ethos) can [check](proofs/eo/README.md), and `--dump-proofs` prints one after each
+`unsat`. With `--check-proofs`, `--stats` also counts the rules in the proofs. Use the limits of the shell for time and
 memory. Lean reserves 1 GB of addresses for the stack of each of three threads, which is hardly used, so a
 limit on addresses such as `ulimit -v` should be about 8 GB.
 

@@ -1,5 +1,6 @@
 import Eremos.Proof
 import Eremos.Script
+import Eremos.Statistics
 
 /-!
 # Printing proofs
@@ -41,14 +42,17 @@ partial def namesIn (t : Sexp) : List (String × Sexp) :=
   | .list ts => ts.flatMap namesIn
   | _ => []
 
-/-- Read a script up to the first question. Ethos knows no scripts with several, or with `push`. -/
-partial def Source.read (input : ByteArray) : Except String Source :=
-  go 0 {} { builder := {} }
+/-- Read a script up to a question, which comes after `question` others. This has to do with the builder what
+running the script does, because a proof refers to its nodes by number. -/
+partial def Source.read (input : ByteArray) (question : Nat := 0) : Except String Source :=
+  go question 0 {} { builder := {} } []
 where
-  go (pos : Nat) (s : Script) (source : Source) : Except String Source := do
+  /-- `outer` has the definitions from before each `push` that is in force. -/
+  go (left pos : Nat) (s : Script) (source : Source) (outer : List (Std.HashMap String (List Sexp × Sexp))) :
+      Except String Source := do
     match Sexp.next input pos with
     | .error e => throw e.message
-    | .ok none => throw "the script asks nothing"
+    | .ok none => throw "the script does not ask this"
     | .ok (some (t, next)) =>
       let source := match t with
         | .list [.reserved "define-fun", .symbol f, .list ps, _, body] =>
@@ -58,26 +62,40 @@ where
         | _ => source
       let source := { source with
         definitions := (namesIn t).foldl (fun all (x, t) => all.insert x ([], t)) source.definitions }
-      let answer (extra : List Sexp) : Except String Source := do
-        if s.blocked.isSome then throw "the script has something that is not supported"
-        match (extra.mapM (Reader.readTerm · .bool)).run s.builder with
-        | .ok (nodes, builder) =>
-          return { source with builder, assertions := source.assertions ++ (extra.zip nodes).toArray }
-        | .error _ => throw "an assumption that cannot be read"
+      let ask (extra : List Sexp) : Except String Source := do
+        if left != 0 then
+          match s.read (extra.mapM (Reader.readTerm · .bool)) fun _ s => s.done with
+          | .continue s _ => go (left - 1) next s source outer
+          | _ => throw "an assumption that cannot be read"
+        else if s.blocked.isSome then throw "the script has something that is not supported"
+        else match (extra.mapM (Reader.readTerm · .bool)).run s.builder with
+          | .ok (nodes, builder) =>
+            return { source with builder, assertions := source.assertions ++ (extra.zip nodes).toArray }
+          | .error _ => throw "an assumption that cannot be read"
       match t with
-      | .list [.reserved "check-sat"] => answer []
-      | .list [.reserved "check-sat-assuming", .list ts] => answer ts
-      | .list (.reserved "push" :: _) | .list (.reserved "pop" :: _) => throw "the script uses push"
-      | .list (.reserved "reset-assertions" :: _) | .list (.reserved "reset" :: _) =>
-        throw "the script starts again"
+      | .list [.reserved "check-sat"] => ask []
+      | .list [.reserved "check-sat-assuming", .list ts] => ask ts
       | _ => match s.step t with
         | .error m => throw m
-        | .exit | .answer .. => throw "the script asks nothing"
-        | .continue s _ =>
-          let source := match t, s.asserts.back? with
-            | .list [.reserved "assert", t], some a => { source with assertions := source.assertions.push (t, a) }
-            | _, _ => source
-          go next s source
+        | .exit | .answer .. => throw "the script does not ask this"
+        | .continue s _ => match t with
+          | .list [.reserved "assert", t] =>
+            let source := match s.asserts.back? with
+              | some a => { source with assertions := source.assertions.push (t, a) }
+              | none => source
+            go left next s source outer
+          | .list (.reserved "reset" :: _) | .list (.reserved "reset-assertions" :: _) =>
+            go left next s { builder := {} } []
+          | _ =>
+            -- After `push` there are more scopes, and after `pop` fewer.
+            let depth := s.scopes.length
+            if outer.length < depth then
+              go left next s source (List.replicate (depth - outer.length) source.definitions ++ outer)
+            else match outer.drop (outer.length - depth - 1) with
+              | definitions :: rest =>
+                if depth == outer.length then go left next s source outer
+                else go left next s { source with definitions, assertions := source.assertions.take s.asserts.size } rest
+              | [] => go left next s source outer
 
 /-! ## Names and literals -/
 
@@ -461,8 +479,37 @@ partial def isRenumbered (nodes : Array Node) (root : Nat) : Bool :=
     | _ => n.args.anyM (go · depth)
   (go root 0).run' {}
 
+/-- A proof as text, and what the statistics say about it. -/
+structure Printed where
+  lines : Array String := #[]
+  /-- How many assertions the proof needs. -/
+  assertions : Nat := 0
+  /-- How many steps there are for each rule. -/
+  rules : Shares := {}
+  /-- What the steps with the rule `todo` say is missing, and how often. -/
+  missing : Shares := {}
+
+namespace Printed
+
+private def plus (all : Shares) (name : String) : Shares := all.alter name fun n => some (n.getD 0 + 1)
+
+/-- Add a line with a step. -/
+def step (p : Printed) (text rule : String) (missing : Option String := none) : Printed :=
+  { p with
+    lines := p.lines.push text, rules := plus p.rules rule
+    missing := (missing.map (plus p.missing)).getD p.missing }
+
+/-- The numbers, as an engine tells its own. The last event is for the time that printing takes. -/
+def events (p : Printed) : List Event :=
+  let shares (name : String) (all : Shares) : List Event :=
+    all.toList.map fun (part, n) => { part, shares := [(name, n)], inner := true }
+  shares "rules" p.rules ++ shares "missing" p.missing ++
+    [{ part := "print", counts := [("made", 1), ("assertions", p.assertions)] }]
+
+end Printed
+
 /-- The text of a proof, line by line. -/
-def showProof (source : Source) (p : Proof) : Except String (Array String) := do
+def showProof (source : Source) (p : Proof) : Except String Printed := do
   let names := Names.ofBuilder source.builder
   let used := usedGates p
   let (texts, definitions) ← showTerms names p used
@@ -500,7 +547,7 @@ def showProof (source : Source) (p : Proof) : Except String (Array String) := do
   let same := p.nodes.size.fold (init := Array.mkEmpty p.nodes.size) fun i _ (same : Array Bool) =>
     same.push (before.nodes[i]? == some p.nodes[i] && p.nodes[i].args.all (same.getD · false))
   let mut state : Raw := {}
-  let mut lines := #[]
+  let mut printed : Printed := {}
   let mut assumptions := #[]
   for h : i in [0:p.lines.size] do
     match p.lines[i] with
@@ -511,18 +558,25 @@ def showProof (source : Source) (p : Proof) : Except String (Array String) := do
       assumptions := assumptions.push s!"(assume @a{k} {text})"
       let rule := if (p.nodes.getD f.term default).op matches .distinct then "read_distinct" else "read"
       let kept := !next.strange && same.getD (before.asserts.getD k 0) false
-      lines := lines.push <|
+      printed :=
         if kept && isRenumbered p.nodes f.term then
-          s!"(step {line i} {fact f} :rule read_as :premises (@a{k}) :args ({fact f}))"
-        else if kept then s!"(step {line i} {fact f} :rule {rule} :premises (@a{k}))"
-        else s!"(step {line i} {fact f} :rule todo :premises () :args (\"read\"))"
-    | .assume f => lines := lines.push s!"(assume-push {line i} {fact f})"
-    | .step rule what premises args => lines := lines.push (step "step" i (says what) rule premises args)
-    | .close _ last f what => lines := lines.push (step "step-pop" i (says what) "cover" [last] [.fact f])
-  return state.lines ++ assumptions ++ definitions ++ gateDefinitions ++ lines
+          printed.step s!"(step {line i} {fact f} :rule read_as :premises (@a{k}) :args ({fact f}))" "read_as"
+        else if kept then printed.step s!"(step {line i} {fact f} :rule {rule} :premises (@a{k}))" rule
+        else printed.step s!"(step {line i} {fact f} :rule todo :premises () :args (\"read\"))" "todo" "read"
+    | .assume f => printed := { printed with lines := printed.lines.push s!"(assume-push {line i} {fact f})" }
+    | .step rule what premises args =>
+      let missing := match rule, args with
+        | "todo", .text why :: _ => some why
+        | _, _ => none
+      printed := printed.step (step "step" i (says what) rule premises args) rule missing
+    | .close _ last f what =>
+      printed := printed.step (step "step-pop" i (says what) "cover" [last] [.fact f]) "cover"
+  return { printed with
+    lines := state.lines ++ assumptions ++ definitions ++ gateDefinitions ++ printed.lines
+    assertions := assumptions.size }
 
-/-- The text of a proof that belongs to the first question of a script. -/
-def print (input : ByteArray) (p : Proof) : Except String (Array String) := do
-  showProof (← Source.read input) p
+/-- The text of a proof that belongs to a question of a script, which comes after `question` others. -/
+def print (input : ByteArray) (p : Proof) (question : Nat := 0) : Except String Printed := do
+  showProof (← Source.read input question) p
 
 end Eremos.ProofPrinter

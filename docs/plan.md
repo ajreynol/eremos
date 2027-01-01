@@ -1757,7 +1757,7 @@ again, which is what makes such a proof a check of the reader. `let` and `define
 expands both in the file, the second with `--reference-define-fun=macro`.
 
 **Proofs cost nothing if nobody asks for one.** The search does not know of them: the last event of the cover engine
-has a function that works out the proof from the accepted evidence, and only the option `--proof` calls it.
+has a function that works out the proof from the accepted evidence, and only the options for proofs call it.
 On 88 verification conditions of Verus, solving takes 93 s in total without the option, as it did before there
 were proofs.
 
